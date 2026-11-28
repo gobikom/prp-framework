@@ -36,6 +36,11 @@ case "$1 $2" in
   'api repos/{owner}/{repo}/issues/7/comments') ;;
   'pr comment')
     if [[ ${FAIL_POST:-0} == 1 && "$*" == *-security-reviewer.md ]]; then exit 1; fi
+    if [[ ${REPLACE_POSTED:-0} == 1 && "$5" == *-security-reviewer.md ]]; then
+      grep -Fx '### Important Issues (1 found)' "$5" > "$D/posted-count" || exit 1
+      sed 's/Important Issues (1 found)/Important Issues (0 found)/' "$5" > "$D/replacement"
+      mv "$D/replacement" "$D/pr-7-l2-security-reviewer.md"
+    fi
     echo 'https://github.com/o/r/pull/7#issuecomment-1' ;;
   *) exit 99 ;;
 esac
@@ -102,7 +107,18 @@ prepare_step_c() {
   [ "$status" -eq 0 ]
   grep -Fxq "MARK-READY: done $REVIEWED_HEAD_SHA" <<< "$output"
   [ "$(grep '^pr ' "$GH_CALLS" | cut -d' ' -f1,2)" = $'pr view\npr comment\npr comment\npr comment\npr view\npr ready' ]
-  [ "$(grep '^pr comment ' "$GH_CALLS" | cut -d' ' -f5)" = "$D/pr-7-l2-code-reviewer.md"$'\n'"$D/pr-7-l2-security-reviewer.md"$'\n'"$D/pr-7-l2-silent-failure-hunter.md" ]
+  [ "$(grep '^pr comment ' "$GH_CALLS" | cut -d' ' -f5 | xargs -n1 basename)" = $'pr-7-l2-code-reviewer.md\npr-7-l2-security-reviewer.md\npr-7-l2-silent-failure-hunter.md' ]
+}
+
+@test 'K2 integration: replacing a shared body after posting does not change readiness' {
+  prepare_step_c
+  sed -i 's/Important Issues (0 found)/Important Issues (1 found)/' "$D/pr-7-l2-security-reviewer.md"
+  REPLACE_POSTED=1 run bash stepC.sh
+  [ "$status" -eq 0 ]
+  grep -Fxq '### Important Issues (1 found)' "$D/posted-count"
+  grep -Fxq '### Important Issues (0 found)' "$D/pr-7-l2-security-reviewer.md"
+  grep -Fxq 'MARK-READY: skipped not-clean' <<< "$output"
+  no_ready
 }
 
 @test 'K3: a failure posting pass two prevents the ready tail' {
@@ -119,7 +135,8 @@ prepare_step_c() {
     VIEW=$(printf '%s\ttrue\t%s' "$s" "$REVIEWED_HEAD_SHA") check_tail "skipped state=$s"; no_ready
   done
   VIEW=$(printf 'OPEN\ttrue\t%s' "$OTHER_SHA") check_tail "skipped head-moved $REVIEWED_HEAD_SHA -> $OTHER_SHA"; no_ready
-  VIEW_RC=7 VIEW_ERR='fixture lookup error' check_tail 'skipped lookup-failed (exit 7)'; no_ready
+  VIEW_RC=7 VIEW_ERR=$'fixture\tlookup error' check_tail 'skipped lookup-failed (exit 7): fixture lookup error'; no_ready
+  [[ "$output" != *'not the first line'* ]]
   VIEW=broken check_tail 'skipped lookup-malformed'; no_ready
   VIEW="$VIEW"$'\n\n' check_tail 'skipped lookup-malformed'; no_ready
 }

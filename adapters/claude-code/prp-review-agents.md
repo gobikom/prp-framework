@@ -1724,10 +1724,16 @@ if [ "$TIER" = trivial ]; then
     || { echo "FATAL: pr-risk-tier no longer says trivial at $REVIEWED_HEAD_SHA — re-run the review from 2.0b (three passes), nothing posted" >&2; exit 1; }
   PASSES="code-reviewer"; SUFFIX=" tier=trivial"
 fi
+RID_DIR=$(mktemp -d) || { echo "FATAL: mktemp failed — nothing posted" >&2; exit 1; }
+BODY_DIR="$RID_DIR/bodies"
+mkdir -m 700 "$BODY_DIR" || { echo "FATAL: cannot create body snapshot directory — nothing posted" >&2; exit 1; }
+trap 'rm -rf -- "$BODY_DIR"' EXIT
 BAD=""
 for PASS in $PASSES; do
-  F="$D/pr-{NUMBER}-l2-$PASS.md"
-  [ -s "$F" ] || { echo "FATAL: $F missing — nothing posted" >&2; exit 1; }
+  SOURCE="$D/pr-{NUMBER}-l2-$PASS.md"
+  F="$BODY_DIR/pr-{NUMBER}-l2-$PASS.md"
+  [ -s "$SOURCE" ] || { echo "FATAL: $SOURCE missing — nothing posted" >&2; exit 1; }
+  cp -- "$SOURCE" "$F" || { echo "FATAL: cannot snapshot $SOURCE — nothing posted" >&2; exit 1; }
   why=""
   [ "$(sed -n 1p "$F")" = "Reviewed head: $REVIEWED_HEAD_SHA" ] || why="line 1"
   [ "$(sed -n 2p "$F")" = "Passes run: $PASS" ] || why="$why line 2"
@@ -1749,7 +1755,6 @@ for PASS in $PASSES; do
 done
 [ -z "$BAD" ] || { echo "FATAL: nothing posted; bad pass(es):$BAD — the other bodies and the run file are kept" >&2; exit 1; }
 TRUSTED_LOGIN=$(gh api user --jq '.login') && [ -n "$TRUSTED_LOGIN" ] || { echo "FATAL: cannot read the trusted login; nothing posted" >&2; exit 1; }
-RID_DIR=$(mktemp -d) || { echo "FATAL: mktemp failed; nothing posted" >&2; exit 1; }
 gh api "repos/{owner}/{repo}/pulls/{NUMBER}/commits" --paginate --jq '.[].sha' > "$RID_DIR/shas" || { echo "FATAL: cannot list PR commits; nothing posted" >&2; exit 1; }
 printf '%s\n' "$NOW_HEAD" >> "$RID_DIR/shas"
 LISTING="$RID_DIR/prior-comments"
@@ -1789,7 +1794,7 @@ bash "$PRP_DIR/scripts/review/round-guard.sh" --cap 2 < "$RID_DIR/prior-footers"
 mv "$ENV_F" "$ENV_F.used" || { echo "FATAL: cannot consume the run file — nothing posted" >&2; exit 1; }
 POSTED=""
 for PASS in $PASSES; do
-  URL=$(gh pr comment {NUMBER} --body-file "$D/pr-{NUMBER}-l2-$PASS.md") \
+  URL=$(gh pr comment {NUMBER} --body-file "$BODY_DIR/pr-{NUMBER}-l2-$PASS.md") \
     || { echo "FATAL: posting the $PASS comment failed — run $RUN_ID is abandoned (already posted: ${POSTED:-none}); post one plain comment saying so and stop" >&2; exit 1; }
   POSTED="$POSTED $URL"
   echo "$PASS: $URL"
@@ -1802,7 +1807,7 @@ if ! [[ "${REVIEWED_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 nonzero=0
 for PASS in $PASSES; do
-  F="$D/pr-{NUMBER}-l2-$PASS.md"
+  F="${BODY_DIR:-$D}/pr-{NUMBER}-l2-$PASS.md"
   for KIND in Critical Important; do
     heading="### $KIND Issues"
     count_re="^$heading "'\(([0-9]+) found\)[[:blank:]]*$'
@@ -1816,10 +1821,12 @@ if (( nonzero )); then echo 'MARK-READY: skipped not-clean'; exit 0; fi
 
 # Preserve extra trailing records (command substitution otherwise strips trailing LF).
 LOOKUP_RC=0
-LIVE=$(gh pr view {NUMBER} --json state,isDraft,headRefOid -q '[.state,(.isDraft|tostring),.headRefOid]|@tsv' 2>/dev/null && printf ':') || LOOKUP_RC=$?
+LIVE=$(gh pr view {NUMBER} --json state,isDraft,headRefOid -q '[.state,(.isDraft|tostring),.headRefOid]|@tsv' 2>&1 && printf ':') || LOOKUP_RC=$?
 LIVE=${LIVE%:}; LIVE=${LIVE%$'\n'}
 view_re='^(OPEN|CLOSED|MERGED)'$'\t''(true|false)'$'\t''([0-9a-f]{40})$'
-if (( LOOKUP_RC )); then printf 'MARK-READY: skipped lookup-failed (exit %s)\n' "$LOOKUP_RC"; exit 0
+if (( LOOKUP_RC )); then
+  LOOKUP_ERR=${LIVE%%$'\n'*}; LOOKUP_ERR=${LOOKUP_ERR//[[:cntrl:]]/ }
+  printf 'MARK-READY: skipped lookup-failed (exit %s): %.240s\n' "$LOOKUP_RC" "${LOOKUP_ERR:-no diagnostic}"; exit 0
 elif ! [[ "$LIVE" =~ $view_re ]]; then echo 'MARK-READY: skipped lookup-malformed'; exit 0
 elif [[ "${BASH_REMATCH[1]}" != OPEN ]]; then printf 'MARK-READY: skipped state=%s\n' "${BASH_REMATCH[1]}"; exit 0
 elif [[ "${BASH_REMATCH[2]}" != true ]]; then echo 'MARK-READY: skipped already-ready'; exit 0
@@ -1842,7 +1849,7 @@ Report the posted URLs (they are what the L2 report links, one per pass: three, 
 
 #### Mark ready after a clean round
 
-After all `--l2-comments` passes post, Step C tries to mark an eligible draft ready at the reviewed head. Report the `MARK-READY:` line alongside the links. `done` means GitHub accepted the request, not that CI is green. `skipped` means no ready request was sent. If counts are unreadable, check the posted bodies before considering manual readiness. If the lookup or ready request failed, check `isDraft`; if the same reviewed PR is still an open draft with a clean round, mark it ready before L2 verify. Do not rerun the review just to mark it ready. This is best-effort and does not change the merge gates.
+After all `--l2-comments` passes post, Step C tries to mark an eligible draft ready at the reviewed head. Report the `MARK-READY:` line alongside the links. `done` means GitHub accepted the request, not that CI is green. `skipped` means no ready request was sent. If counts are unreadable, check the posted bodies before considering manual readiness. If the lookup or ready request failed, run `gh pr view {NUMBER} --json state,isDraft,headRefOid`; mark it ready before L2 verify only if it is still OPEN, still a draft, and at the exact head of the posted clean round. Do not rerun the review just to mark it ready. This is best-effort and does not change the merge gates.
 
 ### Post to GitHub
 
