@@ -1776,9 +1776,55 @@ for PASS in $PASSES; do
   POSTED="$POSTED $URL"
   echo "$PASS: $URL"
 done
+
+# mark-ready: begin
+# Reached only after every per-pass comment was posted. Readiness is not a merge gate.
+if ! [[ "${REVIEWED_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+  echo 'MARK-READY: skipped reviewed-head-unknown'; exit 0
+fi
+nonzero=0
+for PASS in $PASSES; do
+  F="$D/pr-{NUMBER}-l2-$PASS.md"
+  for KIND in Critical Important; do
+    heading="### $KIND Issues"
+    count_re="^$heading "'\(([0-9]+) found\)[[:space:]]*$'
+    if ! COUNT=$(grep "^$heading" "$F" 2>/dev/null) || ! [[ "$COUNT" =~ $count_re ]]; then
+      printf 'MARK-READY: skipped counts-unreadable %s\n' "$PASS"; exit 0
+    fi
+    if [[ "${BASH_REMATCH[1]}" == *[1-9]* ]]; then nonzero=1; fi
+  done
+done
+if (( nonzero )); then echo 'MARK-READY: skipped not-clean'; exit 0; fi
+
+# Preserve extra trailing records (command substitution otherwise strips trailing LF).
+LOOKUP_RC=0
+LIVE=$(gh pr view {NUMBER} --json state,isDraft,headRefOid -q '[.state,(.isDraft|tostring),.headRefOid]|@tsv' 2>/dev/null && printf ':') || LOOKUP_RC=$?
+LIVE=${LIVE%:}; LIVE=${LIVE%$'\n'}
+view_re='^(OPEN|CLOSED|MERGED)'$'\t''(true|false)'$'\t''([0-9a-f]{40})$'
+if (( LOOKUP_RC )); then printf 'MARK-READY: skipped lookup-failed (exit %s)\n' "$LOOKUP_RC"; exit 0
+elif ! [[ "$LIVE" =~ $view_re ]]; then echo 'MARK-READY: skipped lookup-malformed'; exit 0
+elif [[ "${BASH_REMATCH[1]}" != OPEN ]]; then printf 'MARK-READY: skipped state=%s\n' "${BASH_REMATCH[1]}"; exit 0
+elif [[ "${BASH_REMATCH[2]}" != true ]]; then echo 'MARK-READY: skipped already-ready'; exit 0
+elif [[ "${BASH_REMATCH[3]}" != "$REVIEWED_HEAD_SHA" ]]; then
+  printf 'MARK-READY: skipped head-moved %s -> %s\n' "$REVIEWED_HEAD_SHA" "${BASH_REMATCH[3]}"; exit 0
+fi
+
+if READY_ERR=$(gh pr ready {NUMBER} 2>&1 >/dev/null); then
+  printf 'MARK-READY: done %s\n' "$REVIEWED_HEAD_SHA"
+else
+  READY_RC=$?; READY_ERR=${READY_ERR%%$'\n'*}
+  printf 'MARK-READY: failed (exit %s): %.240s; draft state unknown\n' "$READY_RC" "${READY_ERR:-no diagnostic}"
+  echo 'WARNING: check gh pr view {NUMBER} --json isDraft; if it is still a draft, mark it ready before L2 verify (CI does not run on drafts in repositories that skip draft CI).' >&2
+fi
+exit 0
+# mark-ready: end
 ```
 
 Report the posted URLs (they are what the L2 report links, one per pass: three, or one at the trivial tier). If a post fails after an earlier one succeeded, the round is incomplete: say so on the PR (one plain comment naming the abandoned `RUN_ID`) and stop. A later authorized review must re-enter Phase 2.0 and pass the cap guard before dispatch.
+
+#### Mark ready after a clean round (draft-until-clean, agent-devops#1457)
+
+The Step C tail runs only in `--l2-comments` mode after all the comments were posted. Report its `MARK-READY:` line alongside the links. `done` means GitHub accepted the ready request, not that CI is green. `skipped` means no ready request was made. `failed` leaves the draft state unknown: follow the warning before L2, without rerunning the review just to mark the PR ready. This is best-effort and does not change the review or the exact-head merge gates.
 
 ### Post to GitHub
 
@@ -1986,7 +2032,8 @@ If implementation report references a Source PRD:
 7. **Run validation.** Don't skip automated checks.
 8. **Check patterns.** Read existing similar code to understand expectations.
 9. **Think about edge cases.** What happens with null, empty, very large, concurrent?
-10. **Check implementation report.** Documented deviations are intentional, not issues.
+10. **Run mark-ready only at the end of Step C**, after every per-pass comment has posted.
+11. **Check implementation report.** Documented deviations are intentional, not issues.
 
 ---
 

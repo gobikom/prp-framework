@@ -32,6 +32,7 @@ Create a well-formatted pull request from the current branch, using repository P
 
 Extract from `{{args}}`:
 - `NO_INTERACT` = true if `--no-interact` found
+- `READY` = true if `--ready` found. Open as a draft unless `--ready` is passed.
 - `BASE_BRANCH` = first non-flag argument, default "main"
 
 **Autonomous mode (`--no-interact`)**: NEVER ask user questions. Auto-resolve decisions:
@@ -228,12 +229,16 @@ Read the template and fill in each section based on:
 - Implementation report (if loaded in Phase 2.6)
 - Any linked issues (look for `#123` or `Fixes #123` in commits)
 
-For a batch PR, include all Phase 2.5a sections regardless of the template.
+For a batch PR, include all Phase 2.5a sections regardless of the template. Use the same `DRAFT_ARGS` and create command as below, with the filled-in template as the body.
 
 ### 4.2 If No Template — Use Default Format
 
+Set `READY=1` only if Step 0 found `--ready`; otherwise set it to `0`. Set the draft arguments in the same shell that creates the PR.
+
 ```bash
-gh pr create \\
+DRAFT_ARGS=(--draft)
+if [ "${READY:-0}" = 1 ]; then DRAFT_ARGS=(); fi
+gh pr create "${DRAFT_ARGS[@]}" \\
   --title "{title}" \\
   --base "{base-branch}" \\
   --body "$(cat <<'EOF'
@@ -294,10 +299,12 @@ EOF
 
 ```bash
 # Get the created PR info
-gh pr view --json number,url,title,state
+gh pr view --json number,url,title,state,isDraft
 ```
 
-### 5.2 Verify PR is Ready
+### 5.2 Verify PR State and Checks
+
+For a newly created PR, expect `isDraft=true` unless `--ready` was passed; with `--ready`, expect `isDraft=false`. If reusing a PR, report its existing draft state without changing it. Draft CI may be skipped until the PR is marked ready.
 
 ```bash
 # Check PR status
@@ -346,10 +353,10 @@ gh pr checks
 
 ### Next Steps
 
-- Start `/review-agents {PR_NUMBER} --l2-comments` now; it may run while CI is pending. Merge needs CI green and a clean linked round at the same head.
+- Start `/review-agents {PR_NUMBER} --l2-comments` now. A clean round marks an eligible draft ready after posting its comments. Merge needs CI green and a clean linked round at the same head.
 - Request review if needed: `gh pr edit --add-reviewer @username`
 - View PR: `gh pr view --web`
-- Merge: `safe-merge {PR_NUMBER} --squash` (preferred — CI + review gates). Fallback: `gh pr merge --squash`
+- Merge: `safe-merge {PR_NUMBER} --squash --wait-ci`
 ```
 
 > **Note for orchestrators**: The "Next Steps" above are for standalone usage only. If this command was invoked as part of run-all, the orchestrator should ignore these suggestions and proceed to its next step.
@@ -379,11 +386,9 @@ ls .github/PULL_REQUEST_TEMPLATE/
   - **Default**: Ask user which template to use
   - **If `--no-interact`**: Auto-select the default template (first one alphabetically, or `default.md` if it exists). Do NOT ask.
 
-### Draft PR requested
+### Non-draft PR requested (`--ready`)
 
-```bash
-gh pr create --draft --title "{title}" --body "{body}"
-```
+Use the Phase 4 create command with `READY=1` to omit `--draft`. This opts out of draft-first creation; it does not waive review or CI.
 
 ---
 
@@ -392,6 +397,7 @@ gh pr create --draft --title "{title}" --body "{body}"
 ```
 /pr                    # Create PR to main
 /pr develop            # Create PR to develop branch
+/pr --ready            # Open a non-draft PR
 /pr --no-interact      # Fully autonomous, no questions
 /pr main --no-interact # Autonomous to main
 ```

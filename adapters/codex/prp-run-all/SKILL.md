@@ -459,7 +459,8 @@ Use `$prp-commit`.
 
 ### Step 5: CREATE PR (skip if NO_PR or RESUME_FROM > 5)
 
-Use `$prp-pr` (pass `--no-interact` if NO_INTERACT).
+Use `$prp-pr` with `--ready` (also pass `--no-interact` if NO_INTERACT).
+Run-all uses a non-L2 review loop that requires local artifacts, so it keeps opening non-draft PRs.
 
 If ISSUE_NUMBER is set: ensure the PR body includes `Fixes #{ISSUE_NUMBER}` so the issue auto-closes on merge.
 

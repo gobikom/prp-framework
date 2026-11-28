@@ -864,6 +864,60 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     grep -qF 'Refuse batch mode for any gate/security/parser/policy path: `.github/**`, `scripts/review/**`, `**/merger-policy.yaml`, gate rules, parsers/validators/scanners, or anything `pr-risk-tier` rates gate.' "$PROMPTS_DIR/pr.md"
 }
 
+# Draft-until-clean: verify the six generated adapters, decoding the Gemini prompt.
+load ../helpers/fence.bash
+draft_adapter() {
+    local root="${PROMPTS_DIR%/prompts}/adapters" name="$1" adapter="$2"
+    case "$adapter" in
+      antigravity|claude-code) echo "$root/$adapter/prp-$name.md";;
+      codex|thclaws) echo "$root/$adapter/prp-$name/SKILL.md";;
+      gemini) echo "$root/$adapter/$name.toml";;
+      opencode) echo "$root/$adapter/$name.md";;
+    esac
+}
+
+@test 'S1: every PR adapter defaults to draft unless --ready' {
+    for a in antigravity claude-code codex thclaws gemini opencode; do
+        p=$(prompt_text "$(draft_adapter pr "$a")")
+        grep -Fq 'unless `--ready` is passed' <<< "$p"
+        grep -Fq 'gh pr create "${DRAFT_ARGS[@]}"' <<< "$p"
+        grep -Fq 'DRAFT_ARGS=(--draft)' <<< "$p"
+    done
+}
+
+@test 'S2: every review adapter documents mark-ready' {
+    for a in antigravity claude-code codex thclaws gemini opencode; do
+        prompt_text "$(draft_adapter review-agents "$a")" | grep -F 'Mark ready after a clean round' >/dev/null
+    done
+}
+
+@test 'S3: the sole ready call is inside Step C after the posting loop' {
+    for a in antigravity claude-code codex thclaws gemini opencode; do
+        f=$(draft_adapter review-agents "$a")
+        [ "$(prompt_text "$f" | grep -c 'gh pr ready')" -eq 1 ]
+        fence "$f" '**Step C' | awk '
+            /POSTED="\$POSTED \$URL"/ { posted=1 }
+            posted && /^done$/ { loop=1 }
+            /^# mark-ready: begin$/ { inside=loop }
+            /^# mark-ready: end$/ { ended=inside; inside=0 }
+            /gh pr ready/ { if (!inside) exit 1; ready++ }
+            END { if (!ended || ready!=1) exit 1 }
+        '
+    done
+}
+
+@test 'S4: every PR adapter waits for CI in its safe-merge instruction' {
+    for a in antigravity claude-code codex thclaws gemini opencode; do
+        prompt_text "$(draft_adapter pr "$a")" | grep -F 'safe-merge {PR_NUMBER} --squash --wait-ci' >/dev/null
+    done
+}
+
+@test 'S5: run-all keeps opening non-draft PRs' {
+    for a in antigravity claude-code codex thclaws gemini opencode; do
+        prompt_text "$(draft_adapter run-all "$a")" | grep -E '^Use .*pr` with `--ready`' >/dev/null
+    done
+}
+
 @test "ship-faster B6: generated adapters have no drift" {
     local root="${PROMPTS_DIR%/prompts}" tree="$BATS_TEST_TMPDIR/repo"
     # Validate a copy so a regression in --diff cannot repair the checkout.
