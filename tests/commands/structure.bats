@@ -864,6 +864,39 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     grep -qF 'Refuse batch mode for any gate/security/parser/policy path: `.github/**`, `scripts/review/**`, `**/merger-policy.yaml`, gate rules, parsers/validators/scanners, or anything `pr-risk-tier` rates gate.' "$PROMPTS_DIR/pr.md"
 }
 
+# Mark-ready placement across generated review adapters.
+load ../helpers/fence.bash
+review_adapters() {
+    local root="${PROMPTS_DIR%/prompts}/adapters"
+    printf '%s\n' "$root"/{antigravity,claude-code}/prp-review-agents.md \
+        "$root"/{codex,thclaws}/prp-review-agents/SKILL.md \
+        "$root/gemini/review-agents.toml" "$root/opencode/review-agents.md"
+}
+
+@test 'S2: every review adapter has a mark-ready block' {
+    local f text
+    while IFS= read -r f; do
+        text=$(prompt_text "$f")
+        [ "$(grep -c '^# mark-ready: begin$' <<< "$text")" -eq 1 ]
+        [ "$(grep -c '^# mark-ready: end$' <<< "$text")" -eq 1 ]
+    done < <(review_adapters)
+}
+
+@test 'S3: the sole ready call is inside Step C after the posting loop' {
+    local f
+    while IFS= read -r f; do
+        [ "$(prompt_text "$f" | grep -c 'gh pr ready')" -eq 1 ]
+        fence "$f" '**Step C' | awk '
+            /POSTED="\$POSTED \$URL"/ { posted=1 }
+            posted && /^done$/ { loop=1 }
+            /^# mark-ready: begin$/ { inside=loop }
+            /^# mark-ready: end$/ { ended=inside; inside=0 }
+            /gh pr ready/ { if (!inside) exit 1; ready++ }
+            END { if (!ended || ready!=1) exit 1 }
+        '
+    done < <(review_adapters)
+}
+
 @test "ship-faster B6: generated adapters have no drift" {
     local root="${PROMPTS_DIR%/prompts}" tree="$BATS_TEST_TMPDIR/repo"
     # Validate a copy so a regression in --diff cannot repair the checkout.
