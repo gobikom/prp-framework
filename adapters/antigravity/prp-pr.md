@@ -73,8 +73,10 @@ git log origin/main..HEAD --oneline
 ### 1.2 Check for Existing PR
 
 ```bash
-gh pr list --head $(git branch --show-current) --json number,url
+gh pr list --head $(git branch --show-current) --json number,url,isDraft
 ```
+
+**If the existing PR is a draft and `--ready` was passed:** STOP before reuse or push. Report the PR number and tell the caller to run `gh pr ready {PR_NUMBER}` and retry this step (or resume run-all at Step 5). Do not automatically promote an existing PR. If its draft status cannot be determined, stop and ask the caller to check it before continuing.
 
 **If PR exists + `NO_INTERACT`:**
 - Reuse the existing PR — set `PR_NUMBER` and `PR_URL` from the result.

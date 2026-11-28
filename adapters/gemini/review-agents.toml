@@ -1803,10 +1803,15 @@ if (( nonzero )); then echo 'MARK-READY: skipped not-clean'; exit 0; fi
 
 # Preserve extra trailing records (command substitution otherwise strips trailing LF).
 LOOKUP_RC=0
-LIVE=$(gh pr view {NUMBER} --json state,isDraft,headRefOid -q '[.state,(.isDraft|tostring),.headRefOid]|@tsv' 2>/dev/null && printf ':') || LOOKUP_RC=$?
+LOOKUP_ERR_FILE=$(mktemp) || { echo 'MARK-READY: skipped lookup-diagnostic-unavailable'; exit 0; }
+LIVE=$(gh pr view {NUMBER} --json state,isDraft,headRefOid -q '[.state,(.isDraft|tostring),.headRefOid]|@tsv' 2>"$LOOKUP_ERR_FILE" && printf ':') || LOOKUP_RC=$?
+LOOKUP_ERR=''
+if (( LOOKUP_RC )); then IFS= read -r LOOKUP_ERR < "$LOOKUP_ERR_FILE" || :; fi
+rm -f "$LOOKUP_ERR_FILE" || :
 LIVE=${LIVE%:}; LIVE=${LIVE%$'\\n'}
 view_re='^(OPEN|CLOSED|MERGED)'$'\\t''(true|false)'$'\\t''([0-9a-f]{40})$'
-if (( LOOKUP_RC )); then printf 'MARK-READY: skipped lookup-failed (exit %s)\\n' "$LOOKUP_RC"; exit 0
+if (( LOOKUP_RC )); then
+  printf 'MARK-READY: skipped lookup-failed (exit %s): %.240s\\n' "$LOOKUP_RC" "${LOOKUP_ERR:-no diagnostic}"; exit 0
 elif ! [[ "$LIVE" =~ $view_re ]]; then echo 'MARK-READY: skipped lookup-malformed'; exit 0
 elif [[ "${BASH_REMATCH[1]}" != OPEN ]]; then printf 'MARK-READY: skipped state=%s\\n' "${BASH_REMATCH[1]}"; exit 0
 elif [[ "${BASH_REMATCH[2]}" != true ]]; then echo 'MARK-READY: skipped already-ready'; exit 0
@@ -1829,7 +1834,7 @@ Report the posted URLs (they are what the L2 report links, one per pass: three, 
 
 #### Mark ready after a clean round (draft-until-clean, agent-devops#1457)
 
-The Step C tail runs only in `--l2-comments` mode after all the comments were posted. Report its `MARK-READY:` line alongside the links. `done` means GitHub accepted the ready request, not that CI is green. `skipped` means no ready request was made. `failed` leaves the draft state unknown: follow the warning before L2, without rerunning the review just to mark the PR ready. This is best-effort and does not change the review or the exact-head merge gates.
+The Step C tail runs only in `--l2-comments` mode after all the comments were posted. Report its `MARK-READY:` line alongside the links. `done` means GitHub accepted the ready request, not that CI is green. `skipped` means no ready request was made. `failed` leaves the draft state unknown. For a failed ready request or a failed, malformed, or unavailable lookup, check the PR state and, if it is still a draft, mark it ready before L2; do not rerun the review just to mark the PR ready. This is best-effort and does not change the review or the exact-head merge gates.
 
 ### Post to GitHub
 

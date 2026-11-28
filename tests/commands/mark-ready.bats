@@ -20,15 +20,22 @@ setup() {
 printf '%s\n' "$*" >> "$GH_CALLS"
 case "$1 $2" in
   'pr view')
-    if [[ " $* " == *' --json headRefOid '* ]]; then echo "$REVIEWED_HEAD_SHA"; else printf '%s\n' "$VIEW"; fi
-    exit "${VIEW_RC:-0}" ;;
+    if [[ " $* " == *' --json headRefOid '* ]]; then
+      echo "$REVIEWED_HEAD_SHA"
+    elif [[ -n ${VIEW_RC:-} ]]; then
+      printf '%s\n' "$VIEW_ERR" 'not the first line' >&2; exit "$VIEW_RC"
+    elif [[ ${VIEW_FIXTURE:-0} == 1 ]]; then
+      jq -nr --arg head "$REVIEWED_HEAD_SHA" '{state:"OPEN",isDraft:true,headRefOid:$head} | '"$7"
+    else
+      printf '%s\n' "$VIEW"
+    fi ;;
   'pr ready')
     if [[ -n ${READY_RC:-} ]]; then printf '%s\n' "$READY_ERR" 'not the first line' >&2; exit "$READY_RC"; fi ;;
   'api user') echo bot ;;
   'api repos/{owner}/{repo}/pulls/7/commits') echo "$REVIEWED_HEAD_SHA" ;;
   'api repos/{owner}/{repo}/issues/7/comments') ;;
   'pr comment')
-    [[ "$*" != *-security-reviewer.md ]] || exit 1
+    if [[ ${FAIL_POST:-0} == 1 && "$*" == *-security-reviewer.md ]]; then exit 1; fi
     echo 'https://github.com/o/r/pull/7#issuecomment-1' ;;
   *) exit 99 ;;
 esac
@@ -69,7 +76,7 @@ no_calls() { [ ! -s "$GH_CALLS" ]; }
   check_tail "skipped counts-unreadable $p"; no_calls
 }
 
-@test 'K3: a failure posting pass two prevents the ready tail' {
+prepare_step_c() {
   [ -s tail.sh ]
   git init -q .
   git init -q prp
@@ -87,7 +94,20 @@ no_calls() { [ ! -s "$GH_CALLS" ]; }
     printf 'Reviewed head: %s\nPasses run: %s\nReview-mode: full\n\n### Critical Issues (0 found)\n\n### Important Issues (0 found)\n\n### Suggestions (0 found)\n\n### Could not verify\nNone.\n\nGenerated-by: prp-review-agents v9.9.9 run=%s pass=%s\n' \
       "$REVIEWED_HEAD_SHA" "$p" "$id" "$p" > "$D/pr-7-l2-$p.md"
   done
-  run bash stepC.sh
+}
+
+@test 'K1 integration: Step C posts all comments before looking up and marking ready' {
+  prepare_step_c
+  VIEW_FIXTURE=1 run bash stepC.sh
+  [ "$status" -eq 0 ]
+  grep -Fxq "MARK-READY: done $REVIEWED_HEAD_SHA" <<< "$output"
+  [ "$(grep '^pr ' "$GH_CALLS" | cut -d' ' -f1,2)" = $'pr view\npr comment\npr comment\npr comment\npr view\npr ready' ]
+  [ "$(grep '^pr comment ' "$GH_CALLS" | cut -d' ' -f5)" = "$D/pr-7-l2-code-reviewer.md"$'\n'"$D/pr-7-l2-security-reviewer.md"$'\n'"$D/pr-7-l2-silent-failure-hunter.md" ]
+}
+
+@test 'K3: a failure posting pass two prevents the ready tail' {
+  prepare_step_c
+  FAIL_POST=1 run bash stepC.sh
   [ "$status" -eq 1 ]; [[ "$output" == *'posting the security-reviewer comment failed'* ]]
   [[ "$output" != *'MARK-READY:'* ]]; no_ready
   [ "$(grep -c '^pr comment ' "$GH_CALLS")" -eq 2 ]
@@ -99,7 +119,10 @@ no_calls() { [ ! -s "$GH_CALLS" ]; }
     VIEW=$(printf '%s\ttrue\t%s' "$s" "$REVIEWED_HEAD_SHA") check_tail "skipped state=$s"; no_ready
   done
   VIEW=$(printf 'OPEN\ttrue\t%s' "$OTHER_SHA") check_tail "skipped head-moved $REVIEWED_HEAD_SHA -> $OTHER_SHA"; no_ready
-  VIEW_RC=7 check_tail 'skipped lookup-failed (exit 7)'; no_ready
+  local first
+  first=$(printf 'x%.0s' {1..240})
+  VIEW_RC=7 VIEW_ERR="${first}overflow" check_tail "skipped lookup-failed (exit 7): $first"; no_ready
+  [[ "$output" != *'overflow'* && "$output" != *'not the first line'* ]]
   VIEW=broken check_tail 'skipped lookup-malformed'; no_ready
   VIEW="$VIEW"$'\n\n' check_tail 'skipped lookup-malformed'; no_ready
 }
