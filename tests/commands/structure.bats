@@ -870,9 +870,9 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
         "$root"/adapters/{codex,thclaws}/prp-review-agents/SKILL.md \
         "$root"/adapters/{gemini/review-agents.toml,opencode/review-agents.md,claude-code-plugin/plugins/prp-core/skills/prp-review-agents/SKILL.md}; do
         l2=$(grep -n '^### Per-pass L2 comments' "$file")
-        call=$(grep -n '^bash .*scripts/review/mark-ready.sh' "$file")
+        call=$(grep -n '^ *bash .*scripts/review/mark-ready.sh' "$file")
         [ "${call%%:*}" -gt "${l2%%:*}" ]
-        grep -qF 'Only with `--l2-comments`, after Step C successfully posts' "$file"
+        grep -qF 'Only with `--l2-comments`, pass `yes` as the first positional argument' "$file"
     done
 }
 
@@ -892,6 +892,8 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
         "$root"/adapters/{codex,thclaws}/prp-run-all/SKILL.md \
         "$root"/adapters/{gemini/run-all.toml,opencode/run-all.md,claude-code-plugin/plugins/prp-core/skills/prp-run-all/SKILL.md}; do
         grep -qF 'pr --ready` (pass `--no-interact` if NO_INTERACT)' "$file"
+        grep -qF 'Draft guard (also on `--resume` before continuing past Step 5' "$file"
+        grep -qF 'Continue only with `false`' "$file"
     done
 }
 

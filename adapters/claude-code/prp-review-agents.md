@@ -1794,6 +1794,13 @@ for PASS in $PASSES; do
   POSTED="$POSTED $URL"
   echo "$PASS: $URL"
 done
+# Use the checked head of this posting run, never reread the shared head file.
+if [ -r "$PRP_DIR/scripts/review/mark-ready.sh" ]; then
+  bash "$PRP_DIR/scripts/review/mark-ready.sh" {NUMBER} --clean "${1:-no}" --reviewed-head "$REVIEWED_HEAD_SHA" \
+    || echo 'MARK-READY: skipped invalid-helper-input'
+else
+  echo 'MARK-READY: skipped helper-unavailable'
+fi
 ```
 
 Report the posted URLs (they are what the L2 report links, one per pass: three, or one at the trivial tier). If a post fails after an earlier one succeeded, the round is incomplete: say so on the PR (one plain comment naming the abandoned `RUN_ID`) and stop. A later authorized review must re-enter Phase 2.0 and pass the cap guard before dispatch.
@@ -1822,16 +1829,9 @@ If `PR_AUTHOR == CURRENT_USER`: skip `gh pr review` (GitHub blocks self-approval
 
 ### Mark PR ready (draft-until-ready, agent-devops#1457)
 
-Only with `--l2-comments`, after Step C successfully posts every required core pass of this round, run this from the caller repository (not the review clone). Substitute `yes` for `{CLEAN}` only when the verdict above is READY TO MERGE and each required core pass of this round was posted (none missing, void or timeboxed); otherwise use `no`. Do not run this step after a failed or incomplete post.
+Only with `--l2-comments`, pass `yes` as the first positional argument to the Step C Bash script only when the aggregated verdict is READY TO MERGE, otherwise pass `no` (the default). Run Step C in the caller repository, not the review clone. The script invokes the helper only after every required core pass posts successfully, with the SHA already validated for that posting run.
 
-```bash
-PRP_DIR=$(readlink -f .prp) && [ -L .prp ] && [ -r "$PRP_DIR/scripts/review/mark-ready.sh" ] || { echo 'MARK-READY: skipped helper-unavailable'; exit 0; }
-TRACKED=$(git ls-files -- .prp) && [ -z "$TRACKED" ] || { echo 'MARK-READY: skipped untrusted-framework'; exit 0; }
-REVIEWED=$(cat .prp-output/reviews/pr-{NUMBER}-reviewed-head) || { echo 'MARK-READY: skipped missing-reviewed-head'; exit 0; }
-bash "$PRP_DIR/scripts/review/mark-ready.sh" {NUMBER} --clean {CLEAN} --reviewed-head "$REVIEWED"
-```
-
-Quote the `MARK-READY:` line in the summary. `done` starts CI in draft-gated repos; wait for green before pinging merger. `skipped head-moved` or `reverted head-moved` means the round is void for the new head. If `failed`, verify the PR still has the reviewed head before running `gh pr ready {NUMBER}` manually. A `failed-revert` warning requires restoring draft status, not retrying ready. A concurrent push can trigger one CI run before the helper reverts; readiness is not merge evidence.
+Quote the `MARK-READY:` line in the summary. `done` starts CI in draft-gated repos; wait for green before pinging merger. `skipped head-moved` or `reverted head-moved` means the round is void for the new head. If readiness failed or could not run, use the existing posted round: confirm every required pass posted clean at the current GitHub head, then run the installed helper against that exact posted SHA. Do not start another round just to recover readiness. A `failed-revert` warning requires restoring draft status, not retrying ready. A concurrent push can trigger one CI run before the helper reverts; readiness is not merge evidence.
 
 ---
 

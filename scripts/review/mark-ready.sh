@@ -27,15 +27,25 @@ if [[ $head != "$reviewed" ]]; then
   exit 0
 fi
 
+ready_failed=no
 if ! err=$(gh pr ready "$n" 2>&1 >/dev/null); then
-  verdict "failed ${err%%$'\n'*}"
-  printf "WARNING: run 'gh pr ready %s' by hand\n" "$n" >&2
-  exit 0
+  ready_failed=yes
+  printf 'gh pr ready: %s\n' "${err:-unknown error}" >&2
 fi
 
-# GitHub has no expected-head option for ready. Recheck and revert if needed.
+# A failed response need not mean the server rejected the mutation.
 if ! lookup; then
   reason=lookup-failed
+elif [[ $state != OPEN ]]; then
+  verdict "skipped state=$state"
+  exit 0
+elif [[ $draft == true ]]; then
+  if [[ $ready_failed == yes ]]; then
+    verdict "failed ${err%%$'\n'*}"
+  else
+    verdict 'skipped still-draft'
+  fi
+  exit 0
 elif [[ $head != "$reviewed" ]]; then
   reason="head-moved reviewed=$reviewed current=$head"
 else

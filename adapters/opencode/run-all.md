@@ -463,8 +463,10 @@ run-all opens a ready PR: its review loop does not run the `--l2-comments` mark-
 
 If ISSUE_NUMBER is set: ensure the PR body includes `Fixes #{ISSUE_NUMBER}` so the issue auto-closes on merge.
 
-**Variable update**: `PR_NUMBER = {created PR number}`
+**Variable update**: `PR_NUMBER = {created or reused PR number}`
 **Failure** → STOP.
+
+**Draft guard (also on `--resume` before continuing past Step 5 when a PR is in use):** Read `gh pr view {PR_NUMBER} --json isDraft --jq .isDraft`. Continue only with `false`. If `true`, STOP: "PR #{PR_NUMBER} is still a draft. Mark it ready explicitly if appropriate, then run `--resume`." If lookup fails or returns anything else, STOP and resolve the lookup before resuming. Do not promote an existing draft automatically.
 
 **DO NOT**: Run gh pr create directly, manually craft PR body.
 **CHECKPOINT**: Did you invoke `/prp:pr`? If not → STOP → invoke it.

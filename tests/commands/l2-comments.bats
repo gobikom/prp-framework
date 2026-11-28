@@ -74,7 +74,11 @@ if [ "$1 $2" = "pr comment" ]; then
   f=""; while [ $# -gt 0 ]; do [ "$1" = "--body-file" ] && f="$2"; shift; done
   [ -n "${FAIL_POST:-}" ] && grep -q "Passes run: $FAIL_POST" "$f" && exit 1
   jq -Rs --arg login "${FAKE_LOGIN:-bot}" '{user: {login: $login}, body: .}' "$f" >> "$WORK/posted.jsonl"
-  echo "$f" >> "$WORK_LOG"; echo "https://github.com/o/r/pull/7#issuecomment-$(wc -l < "$WORK_LOG")"; exit 0
+  echo "$f" >> "$WORK_LOG"
+  if [ "$(wc -l < "$WORK_LOG")" -eq 3 ] && [ -n "${REPLACE_HEAD_AFTER_POST:-}" ]; then
+    printf '%s\n' "$REPLACE_HEAD_AFTER_POST" > .prp-output/reviews/pr-7-reviewed-head
+  fi
+  echo "https://github.com/o/r/pull/7#issuecomment-$(wc -l < "$WORK_LOG")"; exit 0
 fi
 exit 2
 EOF
@@ -135,6 +139,19 @@ post() { run bash stepC.sh; }
   run bash -c 'for f in .prp-output/reviews/pr-7-l2-*-*.md; do tail -n1 "$f"; done | sed -E "s/.* run=([^ ]+) pass=.*/\1/" | sort -u | wc -l'
   [ "$output" -eq 1 ]
   grep -q 'Generated-by: prp-review-agents v9.9.9 run=' .prp-output/reviews/pr-7-l2-code-reviewer.md
+}
+
+@test "Step C readiness uses the posted SHA even when the shared head is overwritten" {
+  start; write_all
+  # The stub logs the actual arguments rather than exercising GitHub state.
+  cat > prp/scripts/review/mark-ready.sh <<'EOF'
+printf '%s\n' "$*" > "$WORK/ready.args"
+EOF
+  REPLACE_HEAD_AFTER_POST=fedcba9876543210fedcba9876543210fedcba98 run bash stepC.sh yes
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$WORK_LOG")" -eq 3 ]
+  [ "$(cat .prp-output/reviews/pr-7-reviewed-head)" != "$HEAD_SHA" ]
+  [ "$(cat "$WORK/ready.args")" = "7 --clean yes --reviewed-head $HEAD_SHA" ]
 }
 
 @test "a bad later body posts nothing, not even the earlier passes" {

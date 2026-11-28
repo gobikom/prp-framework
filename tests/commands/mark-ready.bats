@@ -97,13 +97,14 @@ lookup_failed() {
 }
 
 @test 'B6: ready failure is reported without losing the round' {
+  export FAKE_VIEW2="$FAKE_VIEW"
   export READY_RC=1
   check
   [ "$status" -eq 0 ]
   [ "$output" = 'MARK-READY: failed ready denied' ]
-  [ "$stderr" = "WARNING: run 'gh pr ready 7' by hand" ]
+  [ "$stderr" = $'gh pr ready: ready denied\nextra error detail' ]
   [ "$(grep -cx 'pr ready 7' "$WORK/gh.log")" -eq 1 ]
-  [ "$(grep -c '^pr view 7 ' "$WORK/gh.log")" -eq 1 ]
+  [ "$(grep -c '^pr view 7 ' "$WORK/gh.log")" -eq 2 ]
   ! grep -q -- '--undo' "$WORK/gh.log"
 }
 
@@ -142,6 +143,28 @@ lookup_failed() {
   [ "$output" = "MARK-READY: failed-revert head-moved reviewed=$SHA current=$MOVED" ]
   [ "$stderr" = $'undo denied\n'"WARNING: PR 7 may be ready at an unreviewed head; run 'gh pr ready 7 --undo'" ]
   [ "$(grep -cx 'pr ready 7 --undo' "$WORK/gh.log")" -eq 1 ]
+}
+
+@test 'Ready response lost after mutation at a moved head still rolls back' {
+  export READY_RC=1 FAKE_VIEW2=$'OPEN\tfalse\t'"$MOVED"
+  check
+  [ "$status" -eq 0 ]
+  [ "$output" = "MARK-READY: reverted head-moved reviewed=$SHA current=$MOVED" ]
+  [[ "$stderr" == 'gh pr ready: ready denied'* ]]
+  [ "$(grep -cx 'pr ready 7 --undo' "$WORK/gh.log")" -eq 1 ]
+}
+
+@test 'Ready success requires open and non-draft at the post-check' {
+  export FAKE_VIEW2="$FAKE_VIEW"
+  check
+  [ "$status" -eq 0 ]
+  [ "$output" = 'MARK-READY: skipped still-draft' ]
+  rm -f "$WORK/view.n"
+  export FAKE_VIEW2=$'CLOSED\tfalse\t'"$SHA"
+  check
+  [ "$status" -eq 0 ]
+  [ "$output" = 'MARK-READY: skipped state=CLOSED' ]
+  ! grep -q -- '--undo' "$WORK/gh.log"
 }
 
 @test 'ARGS: bad number, head, clean value, or arity makes no gh calls' {
