@@ -1820,7 +1820,7 @@ if READY_ERR=$(gh pr ready {NUMBER} 2>&1 >/dev/null); then
 else
   READY_RC=$?; READY_ERR=${READY_ERR%%$'\n'*}
   printf 'MARK-READY: failed (exit %s): %.240s; draft state unknown\n' "$READY_RC" "${READY_ERR:-no diagnostic}"
-  echo 'WARNING: check gh pr view {NUMBER} --json isDraft; if it is still a draft, mark it ready before L2 verify (CI does not run on drafts in repositories that skip draft CI).' >&2
+  echo "WARNING: check gh pr view {NUMBER} --json state,isDraft,headRefOid; only if it is still an open draft at reviewed head $REVIEWED_HEAD_SHA, mark it ready before L2 verify (CI does not run on drafts in repositories that skip draft CI)." >&2
 fi
 exit 0
 # mark-ready: end
@@ -1830,7 +1830,7 @@ Report the posted URLs (they are what the L2 report links, one per pass: three, 
 
 #### Mark ready after a clean round
 
-After all `--l2-comments` passes post, Step C tries to mark an eligible draft ready at the reviewed head. Report the `MARK-READY:` line alongside the links. `done` means GitHub accepted the request, not that CI is green. `skipped` means no ready request was sent. If counts are unreadable, check the posted bodies before considering manual readiness. If the lookup or ready request failed, check `isDraft`; if the same reviewed PR is still an open draft with a clean round, mark it ready before L2 verify. Do not rerun the review just to mark it ready. This is best-effort and does not change the merge gates.
+After all `--l2-comments` passes post, Step C tries to mark an eligible draft ready at the reviewed head. Report the `MARK-READY:` line alongside the links. `done` means GitHub accepted the request, not that CI is green. `skipped` means no ready request was sent. If counts are unreadable, check the posted bodies before considering manual readiness. If the lookup or ready request failed, check `gh pr view {NUMBER} --json state,isDraft,headRefOid`. Mark it ready before L2 verify only if it is still open and a draft, the live `headRefOid` equals `$REVIEWED_HEAD_SHA`, and the posted round is clean. If the head moved, leave it draft. Do not rerun the review just to mark it ready. This is best-effort and does not change the merge gates.
 
 ### Post to GitHub
 

@@ -135,7 +135,7 @@ prepare_step_c() {
   local first
   first=$(printf 'x%.0s' {1..240})
   READY_RC=8 READY_ERR="${first}overflow" check_tail "failed (exit 8): $first; draft state unknown"
-  [[ "$output" == *'WARNING:'*'if it is still a draft, mark it ready before L2 verify'* ]]
+  [[ "$output" == *'WARNING:'*'--json state,isDraft,headRefOid'*"open draft at reviewed head $REVIEWED_HEAD_SHA"*'mark it ready before L2 verify'* ]]
   [[ "$output" != *'overflow'* && "$output" != *'not the first line'* ]]
   [ "$(cut -d' ' -f1,2 "$GH_CALLS")" = $'pr view\npr ready' ]
 }
