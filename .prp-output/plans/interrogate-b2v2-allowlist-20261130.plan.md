@@ -437,7 +437,9 @@ There is no change to existing files, `CHANGELOG.md` (B1 owns it), `run.sh` (PR-
 
 ## Baseline
 
-The full suite at origin/main `659d5f4` is `nice -n 19 timeout 1800 bats -r tests`, run in `~/repos/agents/prp-framework-wt-interrogate-b2v2` on 2026-11-30. The result is recorded below the ruler once it finishes.
+The full suite at origin/main `659d5f4` is `nice -n 19 timeout 1800 bats -r tests`, run in `~/repos/agents/prp-framework-wt-interrogate-b2v2` on 2026-11-30.
+- Result, measured 02:07 ICT, log `~/.task-state/psak/tmp/b2v2-baseline.log`: plan `1..1184`, then `ok` 332 and `not ok` 0, with `exit=124`. The 1800 s timeout fired after about 28% of the suite.
+- The suite does not fit in 1800 s under `nice -n 19` on this host, so the full-suite command for T4/T7 is `nice -n 19 timeout 7200 bats -r tests`, expecting 0 `not ok`. CI green at the PR head is the binding full-suite proof.
 - No existing symbol changes (new files only), so there are no callers or stubs to update.
 
 ## Risks and Mitigations
