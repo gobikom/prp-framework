@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 
 
 def update(args):
@@ -44,13 +45,22 @@ def update(args):
     # Serialize the read/merge/replace across helpers without leaving a sidecar file.
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        merge(path, op, key, value)
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError('timed out acquiring timing directory lock') from exc
+                time.sleep(min(0.1, remaining))
+        merge(path, op, key, value, fd)
     finally:
         os.close(fd)
 
 
-def merge(path, op, key, value):
+def merge(path, op, key, value, parent_fd):
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError('expected a regular timing file')
     if path.exists():
@@ -69,8 +79,11 @@ def merge(path, op, key, value):
             tmp = f.name
             json.dump(data, f, allow_nan=False)
             f.write('\n')
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
         tmp = None
+        os.fsync(parent_fd)
     finally:
         if tmp is not None:
             os.unlink(tmp)

@@ -58,3 +58,42 @@ PY
   run bash "$TIMING" stamp "$FILE" r1_end
   [ "$status" -eq 2 ]; [[ "$output" == 'error: '* ]]; cmp before "$FILE"
 }
+@test 'timing update flushes and syncs the temp file, replaces it, then syncs the parent' {
+  python3 -I - "$TIMING" "$FILE" <<'PY'
+import json, os, stat, sys
+from pathlib import Path
+from unittest.mock import patch
+
+script, target = sys.argv[1:]
+source = Path(script).read_text().split("<<'PY'", 1)[1].split('\n', 1)[1].rsplit('\nPY', 1)[0]
+real_sync, real_replace = os.fsync, os.replace
+calls = []
+
+def sync(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+        assert 'r1_end' in json.loads(Path(target).read_text())
+        calls.append('directory sync')
+    else:
+        # Reading through a second handle also checks the stream was flushed first.
+        assert 'r1_end' in json.loads(Path(f'/proc/self/fd/{fd}').read_text())
+        calls.append('file sync')
+    real_sync(fd)
+
+def replace(src, dst):
+    calls.append('replace')
+    real_replace(src, dst)
+
+with patch.object(os, 'fsync', side_effect=sync), patch.object(os, 'replace', side_effect=replace), \
+     patch.object(sys, 'argv', [script, 'stamp', target, 'r1_end']):
+    exec(compile(source, script, 'exec'), {})
+assert calls == ['file sync', 'replace', 'directory sync'], calls
+PY
+}
+@test 'a held timing lock returns an error without touching the file' {
+  printf '{}\n' > "$FILE"
+  cp "$FILE" before
+  exec {held}<"$(dirname -- "$FILE")"
+  flock -x "$held"
+  run timeout 12 bash "$TIMING" stamp "$FILE" r1_end
+  [ "$status" -eq 2 ]; [[ "$output" == 'error: '*lock* ]]; cmp before "$FILE"
+}

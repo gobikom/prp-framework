@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Added
+- Advisory interrogate selector and timing helpers (#283); `timing.sh` now syncs atomic writes and bounds lock waits (#284).
+
 ### Changed
 - install.sh exit code (#137): it now exits 1 whenever a path under the project was not delivered. A regular-file `.prp`, a `.prp` link to a file, a dangling or file `.prp/scripts`, a dangling or file `scripts`, a failed `.prp` repoint, or a failed copy each print one `❌ N path(s) not installed: <paths>` summary and exit 1. Every independent step still runs. A dangling `.prp` or `gen-ai-context.sh` link that was repointed, and a `.prp` link to a foreign directory, still exit 0. A symlink to a directory where install.sh creates its own directory (for example `.claude/skills`) is now reported instead of silently written through. Content writes are in the same rule: an unwritable or symlinked `.gitignore`, an invalid or symlinked `.claude/settings.local.json`, a symlinked version or preset stamp, and a failing CLAUDE.md inject each exit 1 where they used to warn and exit 0 (or abort with no summary). The stamps are still written on an exit 1 run. A recursive directory removal is refused when a parent of the path is a symlink that leaves the project; the leaf-only guarantee for other writes is unchanged.
 - PRP skills now push once at the final head, allow review alongside CI without weakening the merge gate, and support batch PRs within strict theme, size, path and hunk-mapping limits (นุด's 2026-11-21 order; companion PR-A updates soul-orchestra's `protocol.md` and `merger-policy.yaml`).
