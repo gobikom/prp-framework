@@ -82,3 +82,30 @@ expect() { [[ "$status" -eq "$1" && "$output" = "$2" ]]; }
   put source '++Mutex'; commit change
   select_diff; expect 0 'FIRE content:concurrency'
 }
+@test 'non-text diff attributes do not suppress added content' {
+  put .gitattributes 'source.rs -diff'; put source.rs 'Mutex'; commit change
+  select_diff; expect 0 'FIRE content:concurrency'
+}
+@test 'workflow path fires without content markers' {
+  put .github/workflows/foo.yml 'name: foo'; commit change
+  select_diff; expect 0 'FIRE path:^\.github/workflows/'
+}
+@test 'configured patch indicators do not alter added-line detection' {
+  git config diff.noprefix true
+  git config diff.colorMoved plain
+  put source.rs 'Mutex'; commit change
+  select_diff; expect 0 'FIRE content:concurrency'
+}
+@test 'rename settings cannot hide lines of a newly named file' {
+  git config diff.renames true
+  git mv removed.rs moved.rs; commit change
+  select_diff --max-added 0; expect 3 truncated
+}
+@test 'literal pathspec does not omit a file named with pathspec syntax' {
+  put ':(exclude)source.rs' 'Mutex'; commit change
+  select_diff; expect 0 'FIRE content:concurrency'
+}
+@test 'unwritable output is an error rather than a clean skip' {
+  run bash -c 'exec bash "$@" >/dev/full' _ "$SELECT" --repo "$PWD" --base "$BASE" --head "$BASE"
+  [ "$status" -eq 2 ]; [[ "$output" == *'error: selector failed'* ]]
+}

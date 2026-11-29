@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Invariant: merge into the requested timing JSON atomically; the first stamp wins.
+# Boundaries: only known keys; existing data must be a JSON object; the parent must exist.
 # Usage: timing.sh stamp FILE KEY | timing.sh set FILE KEY VALUE
-# Exit 0: written or kept; 2: invalid argument or I/O error.
+# Exit 0: written (quiet) or kept (prints kept); 2: error on stderr.
 set -euo pipefail
 umask 077
-exec python3 -I - "$@" <<'PY'
+command -v python3 >/dev/null || { printf 'error: python3 not found\n' >&2; exit 2; }
+python3 -I - "$@" <<'PY' || exit 2
 import datetime as dt
 import fcntl
 import json
@@ -76,7 +78,7 @@ def merge(path, op, key, value):
 
 try:
     update(sys.argv[1:])
-except (OSError, ValueError) as exc:
+except (OSError, ValueError, RecursionError) as exc:
     print(f'error: {exc}', file=sys.stderr)
     sys.exit(2)
 PY

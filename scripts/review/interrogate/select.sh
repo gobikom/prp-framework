@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Invariant: inspect local Git data only; never run code from the reviewed diff.
+# Boundaries: forced results bypass Git; only kept paths and added lines are scanned.
 # Usage: select.sh --repo DIR --base SHA --head SHA [--interrogate|--no-interrogate] [--max-added N]
-# Exit 0: FIRE; 1: SKIP; 2: usage/read error; 3: truncated scan.
-set -euo pipefail
+# Exit 0: FIRE on stdout; 1: SKIP on stdout; 2: error on stderr; 3: truncated on stderr.
+set -eEuo pipefail
 export LC_ALL=C
 umask 077
-err() { printf 'error: %s\n' "$*" >&2; exit 2; }
+err() { printf 'error: %s\n' "$*" >&2 || :; exit 2; }
+trap 'err "selector failed at line $LINENO"' ERR
 repo='' base='' head='' max=20000 on=0 off=0
 while (( $# )); do
   case "$1" in
@@ -54,7 +56,7 @@ while IFS= read -r -d '' row; do
 done <"$tmp/diff"
 if (( ${#kept[@]} == 0 )); then echo 'SKIP no-hit'; exit 1; fi
 # Override configured prefixes and indicators so the hunk parser sees normal Git framing.
-run_diff --color=never --src-prefix=a/ --dst-prefix=b/ --output-indicator-new=+ \
+run_diff --text --color=never --src-prefix=a/ --dst-prefix=b/ --output-indicator-new=+ \
   --output-indicator-old=- --output-indicator-context=' ' -U0 "$base" "$head" -- "${kept[@]}"
 # Headers outside a hunk are not added lines, including +++ <path>.
 count=0 in_hunk=0

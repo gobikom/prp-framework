@@ -52,3 +52,9 @@ PY
   run bash "$TIMING" stamp "$FILE" r1_end
   [ "$status" -eq 2 ]; [ "$(cat "$FILE")" = invalid ]
 }
+@test 'deeply nested JSON reports an error without touching the file' {
+  python3 -I -c 'print("[" * 2000 + "0" + "]" * 2000)' > "$FILE"
+  cp "$FILE" before
+  run bash "$TIMING" stamp "$FILE" r1_end
+  [ "$status" -eq 2 ]; [[ "$output" == 'error: '* ]]; cmp before "$FILE"
+}
