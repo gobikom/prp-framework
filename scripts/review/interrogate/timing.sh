@@ -56,7 +56,13 @@ def update(args):
                     raise OSError('timed out acquiring timing directory lock') from exc
                 time.sleep(min(0.1, remaining))
         merge(path, op, key, value, fd)
-    finally:
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass  # Keep the original lock or update failure.
+        raise
+    else:
         os.close(fd)
 
 
@@ -86,7 +92,11 @@ def merge(path, op, key, value, parent_fd):
         os.fsync(parent_fd)
     finally:
         if tmp is not None:
-            os.unlink(tmp)
+            # tmp remains only when an earlier operation raised.
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 try:

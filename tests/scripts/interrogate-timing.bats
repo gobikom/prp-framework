@@ -97,3 +97,31 @@ PY
   run timeout 12 bash "$TIMING" stamp "$FILE" r1_end
   [ "$status" -eq 2 ]; [[ "$output" == 'error: '*lock* ]]; cmp before "$FILE"
 }
+@test 'cleanup failures do not mask the original timing sync error' {
+  printf '{}\n' > "$FILE"
+  cp "$FILE" before
+  run python3 -I - "$TIMING" "$FILE" <<'PY'
+import os, stat, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+script, target = sys.argv[1:]
+source = Path(script).read_text().split("<<'PY'", 1)[1].split('\n', 1)[1].rsplit('\nPY', 1)[0]
+# Warm tempfile's process-local directory cache before mocking unlink.
+tempfile.gettempdir()
+real_close = os.close
+
+def close(fd):
+    directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+    real_close(fd)
+    if directory:
+        raise OSError('secondary close failure')
+
+with patch.object(os, 'fsync', side_effect=OSError('primary sync failure')), \
+     patch.object(os, 'unlink', side_effect=OSError('secondary unlink failure')), \
+     patch.object(os, 'close', side_effect=close), \
+     patch.object(sys, 'argv', [script, 'stamp', target, 'r1_end']):
+    exec(compile(source, script, 'exec'), {})
+PY
+  [ "$status" -eq 2 ]; [ "$output" = 'error: primary sync failure' ]; cmp before "$FILE"
+}
