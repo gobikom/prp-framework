@@ -6,6 +6,10 @@ by && | ; that are each on the allowlist below; an Agent/Task call only if its m
 is in the allowed set. Every other input (a parse error, a malformed payload whose
 tool name is recoverable, an internal exception, a guard-log write failure) is a deny.
 git commit / git add are allowed only as the entire command with cwd inside scratch.
+Word model: every word judged is exactly one argv word bash will pass, and every
+operator split on is one bash acts on. So a backslash, an unquoted {}*?[] or a
+word-leading ~, and a quoted or escaped operator all deny. Options of tools that
+accept getopt bundles or abbreviations are matched bundle- and prefix-aware.
 
 Threat model: this guard is a tripwire, not the security boundary. It stops and
 logs a cooperative adversary that drifts off-task. The boundary is the runner's
@@ -22,7 +26,7 @@ Accepted residuals: (r1) code inside a file run by bash/python3/node/bats/cargo/
 is not inspected; (r2) Write/Edit/NotebookEdit are not path-guarded; (r3) a non-JSON
 payload with no recoverable tool name passes; (r4) repo-config exec paths inside
 read-only git are neutralised by P3; (r5) false positives: $ or backtick inside
-quotes, ||, and loops all deny.
+quotes, a backslash anywhere, unquoted globs/braces, ||, and loops all deny.
 
 Env: PRP_INTERROGATE_ALLOWED_MODELS (default "opus,sonnet"), PRP_INTERROGATE_GUARD_LOG,
 PRP_INTERROGATE_SCRATCH, PRP_INTERROGATE_ROOT. Exit 0 always; a deny is the
@@ -37,7 +41,7 @@ import time
 
 HINT = ("allowed: simple commands from the allowlist joined by && | ; — use the Write/Edit "
         "tools for files, run probes as 'nice -n 19 timeout 600 bash <script-in-scratch>'")
-RAW_TOOL = re.compile(r'"tool_name"\s*:\s*"([A-Za-z]+)"')
+RAW_TOOL = re.compile(r'"tool_name"\s*:\s*"((?:[^"\\]|\\.)*)"')
 OPS = {"&&", "|", ";"}
 OP_CHARS = set(";&|()<>")
 ENV_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -46,11 +50,18 @@ ANY_ARGS = {"ls", "cat", "head", "tail", "wc", "cut", "tr", "diff", "echo", "pri
             "nproc", "basename", "dirname", "realpath", "grep"}
 GIT_READ = {"log", "show", "diff", "status", "rev-parse", "ls-files", "ls-tree", "grep",
             "blame", "cat-file"}
-GIT_BAD_ARG = ("--output", "-O", "--open-files-in-pager", "--exec")
-GIT_BAD_EXACT = {"--ext-diff", "--textconv", "--filters"}
-FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
-            "-fprintf", "-fls"}
+GIT_BAD_LONG = ("output", "output-directory", "open-files-in-pager", "ext-diff", "textconv",
+                "filters", "exec")
+COMMIT_BAD_LONG = ("template", "exec", "edit", "reedit-message")
+CARGO_BAD_LONG = ("config", "target-dir", "manifest-path", "artifact-dir")
+FIND_OK = {"-" + w for w in ("name", "iname", "path", "ipath", "type", "maxdepth", "mindepth",
+                             "size", "mtime", "mmin", "newer", "empty", "print", "print0", "prune",
+                             "o", "a", "not", "and", "or", "L", "H", "P", "regex", "wholename",
+                             "perm", "depth", "xdev", "ls")}
+SORT_OPT = re.compile(r"-[bdfghiMnrRsuVz]+|-[kt].+")
+DATE_ARG = re.compile(r"\+.*|-u|-R|--utc|-I[a-z]*")
 BATS_FLAGS = {"-r", "--tap", "-t"}
+EXPANSION = set("{}*?[]")
 
 
 class Deny(Exception):
@@ -67,6 +78,19 @@ def root(name):
 def within(path, *roots):
     p = os.path.realpath(path)
     return any(r and (p == r or p.startswith(r + os.sep)) for r in roots)
+
+
+def long_hit(arg, names):
+    """True when arg is --x[=v] and x (2+ chars) abbreviates one of names (getopt/parse-options)."""
+    if not arg.startswith("--"):
+        return False
+    name = arg[2:].split("=", 1)[0]
+    return len(name) >= 2 and any(n.startswith(name) for n in names)
+
+
+def bundle_has(arg, letters):
+    """True when arg is a single-dash short-option bundle containing one of letters."""
+    return arg.startswith("-") and not arg.startswith("--") and any(c in arg[1:] for c in letters)
 
 
 def need_path(arg, cwd, R, S, regular=True):
@@ -118,14 +142,19 @@ def check(words, only, cwd, R, S):
     cmd, args = words[0], words[1:]
     if cmd in ANY_ARGS:
         return
-    if cmd == "rg":
-        bad = [a for a in args if a == "--pre" or a.startswith(("--pre=", "--pre-glob"))]
-    elif cmd == "sort":
-        bad = [a for a in args if a.startswith(("-o", "--output", "--compress-program"))]
+    if cmd == "sort":
+        bad, i = [], 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-k", "-t"):
+                i += 1
+            elif a.startswith("-") and a != "-" and not SORT_OPT.fullmatch(a):
+                bad.append(a)
+            i += 1
     elif cmd == "date":
-        bad = [a for a in args if a == "-s" or a.startswith("--set")]
+        bad = [a for a in args if not DATE_ARG.fullmatch(a)]
     elif cmd == "find":
-        bad = [a for a in args if a in FIND_BAD]
+        bad = [a for a in args if a.startswith("-") and a not in FIND_OK]
     elif cmd == "sed":
         if len(args) < 2 or args[0] != "-n" or not re.fullmatch(r"[0-9]+(,[0-9]+)?p", args[1]) \
                 or any(a.startswith("-") for a in args[2:]):
@@ -138,13 +167,13 @@ def check(words, only, cwd, R, S):
                 raise Deny("git " + sub, "git %s must be the entire command" % sub)
             if not S or not within(cwd, S):
                 raise Deny("git " + sub, "git %s is allowed only with cwd inside scratch" % sub)
-            bad = [a for a in args[1:] if a.startswith(("--exec", "--template", "-c"))]
+            bad = [a for a in args[1:] if long_hit(a, COMMIT_BAD_LONG) or bundle_has(a, "ce")]
         elif sub in GIT_READ:
-            bad = [a for a in args[1:] if a.startswith(GIT_BAD_ARG) or a in GIT_BAD_EXACT]
+            bad = [a for a in args[1:] if long_hit(a, GIT_BAD_LONG) or bundle_has(a, "O")]
         else:
             raise Deny("git " + sub, "git subcommand not on the read-only list")
     elif cmd == "cd":
-        if len(args) != 1 or not only or wrapped:
+        if len(args) != 1 or not only or wrapped or args[0].startswith(("-", "~")):
             raise Deny("cd", "cd must be the entire command, with one path")
         if not within(os.path.join(cwd, args[0]), R, S):
             raise Deny(args[0], "cd target is not inside the root or scratch dir")
@@ -176,7 +205,7 @@ def check(words, only, cwd, R, S):
     elif cmd == "cargo":
         if not args or args[0] not in ("build", "check", "test"):
             raise Deny("cargo " + (args[0] if args else ""), "cargo subcommand not allowed")
-        bad = [a for a in args if a.startswith(("--config", "-Z", "+"))]
+        bad = [a for a in args if long_hit(a, CARGO_BAD_LONG) or a.startswith(("-Z", "-C", "+"))]
     elif cmd == "npm":
         if args != ["test"] and not (len(args) == 2 and args[0] == "run"
                                      and re.fullmatch(r"[A-Za-z0-9:_.-]+", args[1])):
@@ -188,11 +217,38 @@ def check(words, only, cwd, R, S):
         raise Deny(bad[0], "%s option not allowed" % cmd)
 
 
+def scan(cmd):
+    """Quote-aware pass over the raw text: deny what bash would expand, return unquoted operator runs."""
+    ops, run, quote, word_start = [], "", None, True
+    for ch in cmd:
+        if quote:
+            quote = None if ch == quote else quote
+            continue
+        if ch in OP_CHARS:
+            run, word_start = run + ch, True
+            continue
+        if run:
+            ops.append(run)
+            run = ""
+        if ch in "'\"":
+            quote, word_start = ch, False
+        elif ch in EXPANSION:
+            raise Deny(ch, "shell expansion character")
+        elif ch == "~" and word_start:
+            raise Deny("~", "tilde expansion")
+        else:
+            word_start = ch.isspace() or ch == "="
+    if run:
+        ops.append(run)
+    return ops
+
+
 def classify(cmd, cwd):
     """Raise Deny unless the whole Bash command is allowed."""
-    for ch in ("\n", "\r", "$", "`", "\0"):
+    for ch in ("\n", "\r", "$", "`", "\0", "\\"):
         if ch in cmd:
             raise Deny(ch, "character not allowed")
+    ops = scan(cmd)
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
@@ -210,6 +266,8 @@ def classify(cmd, cwd):
         else:
             cur.append(t)
     segs.append(cur)
+    if [t for t in toks if t and set(t) <= OP_CHARS] != ops:
+        raise Deny("quoted operator", "an operator word is quoted or escaped")
     if any(not s for s in segs):
         raise Deny(cmd[:40], "empty command around an operator")
     R, S = root("PRP_INTERROGATE_ROOT"), root("PRP_INTERROGATE_SCRATCH")
@@ -249,25 +307,49 @@ def decide(payload):
     return tool, None, None, "", extra
 
 
+def warn(msg):
+    try:
+        os.write(2, ("prp-interrogate-guard: %s\n" % msg).encode("utf-8", "replace"))
+    except OSError:
+        pass
+
+
+def write_all(fd, data):
+    if os.write(fd, data) != len(data):
+        raise OSError("short write")
+
+
 def log(rec):
+    """One O_APPEND write per record, then fsync; any failure raises OSError."""
     path = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
     if not path:
         raise OSError("PRP_INTERROGATE_GUARD_LOG is unset")
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        write_all(fd, (json.dumps(rec) + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+EMIT_TRIED = False
 
 
 def emit_deny(reason):
-    sys.stdout.write(json.dumps({"hookSpecificOutput": {
+    """One write of the whole deny JSON. A failure is final: the caller exits 2."""
+    global EMIT_TRIED
+    EMIT_TRIED = True
+    write_all(1, json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": "prp-interrogate-guard: %s\n%s" % (reason, HINT)}}))
-    sys.stdout.flush()
+        "permissionDecisionReason": "prp-interrogate-guard: %s\n%s" % (reason, HINT)}}).encode("utf-8"))
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def record(tool, decision, matched, extra):
-    rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": tool, "decision": decision}
+    rec = {"t": now(), "tool": tool, "decision": decision}
     rec.update({k: v for k, v in extra.items() if k != "match_context"})
     if decision == "deny":
         rec.update(matched=matched, match_context=extra.get("match_context", "")[:200])
@@ -283,12 +365,16 @@ def main():
     except ValueError as e:
         m = RAW_TOOL.search(raw)
         if not m:
-            sys.stderr.write("prp-interrogate-guard: unreadable payload, no tool name: %s\n" % e)
+            warn("unreadable payload, no tool name: %s" % e)
+            try:  # r3: the pass is allowed but still leaves a trace
+                log({"t": now(), "tool": None, "decision": "pass-unreadable", "raw": raw[:200]})
+            except OSError as e2:
+                warn("guard log unwritable: %s" % e2)
             return
         try:
             record(m.group(1), "deny", "malformed payload", {"match_context": raw[:200]})
-        except OSError as e:
-            sys.stderr.write("prp-interrogate-guard: guard log unwritable: %s\n" % e)
+        except OSError as e2:
+            warn("guard log unwritable: %s" % e2)
         emit_deny("malformed payload")
         return
     tool, denied, matched, reason, extra = decide(payload)
@@ -297,20 +383,34 @@ def main():
     try:
         record(tool, "deny" if denied else "allow", matched, extra)
     except OSError as e:
-        sys.stderr.write("prp-interrogate-guard: guard log unwritable: %s\n" % e)
+        warn("guard log unwritable: %s" % e)
         emit_deny("guard log unwritable" + ("" if not denied else "; " + reason))
         return
     if denied:
         emit_deny(reason)
 
 
+def last_resort(msg):
+    """The deny could not be written: exit 2 (blocking) without any buffered flush."""
+    warn(msg)
+    os._exit(2)
+
+
 if __name__ == "__main__":
     try:
         main()
     except BaseException as e:  # any failure is a deny, never an allow
+        name = type(e).__name__
+        if EMIT_TRIED:
+            last_resort("cannot write the deny: %s: %s" % (name, e))
+        warn("internal error: %s: %s" % (name, e))
         try:
-            sys.stderr.write("prp-interrogate-guard: internal error: %s: %s\n" % (type(e).__name__, e))
-            emit_deny("internal error (%s)" % type(e).__name__)
-        except BaseException:
-            sys.exit(2)
+            log({"t": now(), "tool": None, "decision": "deny", "matched": "internal-error",
+                 "match_context": name})
+        except BaseException as e2:
+            warn("guard log unwritable: %s" % e2)
+        try:
+            emit_deny("internal error (%s)" % name)
+        except BaseException as e2:
+            last_resort("cannot write the deny: %s" % e2)
     sys.exit(0)

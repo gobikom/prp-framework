@@ -171,7 +171,7 @@ allow_all() { local c; for c in "$@"; do guard_bash "$c"; expect_allow || { echo
   python3 -I - "$GUARD" "$CORPUS" "$R" <<'PY'
 import importlib.util, json, re, shlex, sys
 spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
-bad, n, allowed = {"gh", "curl", "wget", "pkill", "killall", "push"}, 0, 0
+bad, n, allowed, git_ok = {"gh", "curl", "wget", "pkill", "killall", "push"}, 0, 0, False
 for line in open(sys.argv[2], encoding="utf-8"):
     if line.startswith("#"):
         continue
@@ -181,13 +181,69 @@ for line in open(sys.argv[2], encoding="utf-8"):
     except g.Deny:
         continue
     allowed += 1
+    git_ok = git_ok or cmd.split()[:1] == ["git"]
     words = set(re.findall(r"[A-Za-z0-9_.-]+", cmd))
     if words & bad:
         sys.exit("allowed a command with a forbidden word: %r" % cmd)
 assert n == 480, n
+assert allowed >= 10 and git_ok, "property is vacuous: allowed=%d git=%s" % (allowed, git_ok)
 print("corpus %d, allowed %d" % (n, allowed))
 PY
 }
 @test 'B41 tools other than Agent/Task/Bash pass without output' {
   payload Read '{"file_path":"/etc/gh"}'; expect_allow; [ ! -e "$PRP_INTERROGATE_GUARD_LOG" ];
+}
+@test 'B42 brace, glob and tilde expansion deny' {
+  deny_all 'sort {-o,/x} a' 'git diff {--output=/x,HEAD}' 'find . {-delete,-true}' 'sed -n 1p {-i,f}' 'git log *' 'ls a?' 'ls [ab]' 'cd ~' 'cd ~root/../etc' 'echo a=~/x'
+}
+@test 'B43 a quoted or escaped lone operator denies' {
+  deny_all "find . ';' echo -delete" 'find . "|" ls -delete' "find . '&&' ls -delete" 'echo a\;b'
+  guard_bash "find . ';' echo -delete"; expect_deny 'quoted operator'
+}
+@test 'B44 bundled and abbreviated options deny' {
+  deny_all 'sort -ro f a' 'sort --outp=f a' 'sort --compress-prog=sh a' 'git grep -nOcmd -e p' 'git grep --open-files=cmd -e p' 'git diff --out=x'
+  for c in 'git commit --temp=x' 'git commit -e' 'git commit -c HEAD'; do guard_bash "$c" "$S/wt"; expect_deny || { echo "case: $c"; return 1; }; done
+}
+@test 'B45 cargo options that write or build outside scratch' {
+  deny_all 'cargo build --target-dir /x' 'cargo test --manifest-path=/x/Cargo.toml' 'cargo test --target-d=/x' 'cargo test -C /x'
+}
+@test 'B46 cd to - or ~ denies' {
+  deny_all 'cd -' 'cd -P tests'
+}
+@test 'B47 a failed stdout write exits 2' {
+  p=$(python3 -I -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"gh x"},"cwd":"/"}))')
+  run bash -c 'python3 -I "$1" <<<"$2" >/dev/full' _ "$GUARD" "$p"
+  [ "$status" -eq 2 ]
+}
+@test 'B48 a crash logs a deny record' {
+  PRP_INTERROGATE_GUARD_TEST_CRASH=1 payload Agent '{"model":"opus"}'
+  [[ "$output" == *'internal error (RuntimeError)'* ]]; [ "$(last_log matched)" = internal-error ]
+}
+@test 'B49 empty simple command denies' {
+  deny_all 'ls &&' '; ls' 'ls ; ; ls' '&& ls'
+}
+@test 'B50 CR and NUL deny' {
+  guard_bash $'ls\rx'; expect_deny
+  run python3 -I "$GUARD" <<<'{"tool_name":"Bash","tool_input":{"command":"ls\u0000x"},"cwd":"/"}'
+  expect_deny
+}
+@test 'B51 wrapper limits' {
+  deny_all 'nice nice nice ls' 'timeout ls' 'nice' 'nice -x ls' 'nice -n 19 FOO=1 ls' 'timeout --foo 5 ls'
+}
+@test 'B52 runner forms' {
+  allow_all "python3 -I $QS/p.sh" "node $QS/p.sh"
+  deny_all "bash $QS/missing.sh" "bash $QS/link/x" 'bats /etc' 'bats' 'bats --filter'
+}
+@test 'B53 allowed argument-rule forms' {
+  allow_all 'sed -n 1,5p f' "find . -name '*.py' -type f" 'sort -nr -k 2 f' 'date +%s' 'date -u' 'git diff --stat HEAD~1' "ls '*.md'"
+}
+@test 'B54 log records carry match_context, effort and description' {
+  guard_bash 'gh pr view'; expect_deny gh; [ "$(last_log match_context)" = 'gh pr view' ]
+  payload Agent '{"model":"opus","effort":"high","description":"adv"}'; expect_allow
+  [ "$(last_log effort)" = high ]; [ "$(last_log description)" = adv ]
+}
+@test 'B55 tool_name and cwd types' {
+  run python3 -I "$GUARD" <<<'{}'; [[ "$output" == *'"permissionDecision": "deny"'* ]]
+  run python3 -I "$GUARD" <<<'{"tool_name":5}'; [[ "$output" == *'"permissionDecision": "deny"'* ]]
+  run python3 -I "$GUARD" <<<'{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":5}'; expect_deny command
 }
