@@ -496,3 +496,21 @@ g.os.write = w'
 @test 'C2a-L9 a character device guard log denies' {
   PRP_INTERROGATE_GUARD_LOG=/dev/null gt 'ls -la'; denied_as guard-log
 }
+
+# C2b rows (agent-devops#1456): a hard-linked log denies; a denied call keeps its reason when the log fails.
+@test 'C2b-M1 a hard-linked guard log denies and the other name is unchanged' {
+  printf 'keep\n' > "$BATS_TEST_TMPDIR/t"; cp "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/t0"
+  ln "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/h"
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/h" gt 'ls -la'
+  denied_as guard-log; (( took < 5000 )); [[ "$output" == *'more than one link'* ]]
+  cmp "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/t0"
+}
+
+@test 'C2b-M3 a denied command with an unwritable guard log keeps its own reason and token' {
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/no/such/dir/log" gt 'rm x'
+  denied_as rm; [[ "$output" == *'guard log unwritable'* ]]; [[ "$output" == *'not in the table'* ]]
+}
+
+@test 'C2b-B1 the guard allows the exact wait command the runner prompt gives' {
+  printf 'echo x\n' > "$S/.chela-wait.sh"; gt "bash $S/.chela-wait.sh"; [ "$status" -eq 0 ]; [ -z "$output" ]
+}

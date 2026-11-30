@@ -325,16 +325,19 @@ def warn(msg):
         pass
 
 def open_log():
-    """A link, a reader-less FIFO or a directory fails the open; any other non-regular file fails
-    the fstat. Never waits on another process, so it is safe to call with CAUGHT blocked."""
+    """A link, a reader-less FIFO or a directory fails the open; any other non-regular file, or a
+    hard link (more than one link: the line would reach another file), fails the fstat. Never waits on another process, so it is safe to call with CAUGHT blocked."""
     path = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
     if not path:
         raise OSError("PRP_INTERROGATE_GUARD_LOG is unset")
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
                  | os.O_CLOEXEC, 0o600)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             raise OSError("guard log is not a regular file")
+        if st.st_nlink != 1:
+            raise OSError("guard log has more than one link")
     except BaseException:
         os.close(fd)
         raise
@@ -411,8 +414,9 @@ def main():
         if not denied:  # blocked before the allow line is written: no signal can then turn it into a deny
             signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
         record(fd, tool, decision, matched, extra)
-    except OSError as e:
-        deny("guard log unwritable: %s" % e, matched or "guard-log")
+    except OSError as e:  # a denied call keeps its own reason and token; an allow denies as guard-log
+        deny("%s; guard log unwritable: %s" % (reason, e) if denied else "guard log unwritable: %s" % e,
+             matched or "guard-log")
     if denied:
         deny(reason, matched)
 
