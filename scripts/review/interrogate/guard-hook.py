@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for headless interrogate adversaries (agent-devops#1456, PR-B2 v4).
+"""PreToolUse guard for headless interrogate adversaries (agent-devops#1456, PR-B2 v4 + C1).
+
+C1 Invariant: registered with matcher "*", it allows a call only if (a) the tool is one of
+Agent, Task, Bash, Read, Grep, Glob, Write, Edit; (b) for Agent/Task the input keys are a subset
+of description, prompt, model, effort, subagent_type, the model is allowed, and subagent_type is
+absent or exactly general-purpose; (c) for Bash the rules below hold (cargo takes no -- tail, a
+git --format=/--pretty= value has no %G); (d) every Agent/Task/Bash allow is logged before exit 0.
+Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
+every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
+Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -43,6 +52,19 @@ def rx(p):
     return re.compile(p + r"\Z")
 
 INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\x1f]{0,200}")
+# %G* (also with git's %+ %- "% " modifiers) makes git run gpg on the PR's signature data
+GFMT = rx(r"(?!.*%[-+ ]?G)[^\x00-\x1f]{0,200}")
+# Signal coverage is derived, never listed: every valid signal except those whose default action
+# neither ends nor stops the guard (CHLD/WINCH/URG are ignored, CONT continues) and KILL/STOP,
+# which cannot be caught; glibc's reserved 32/33 are outside valid_signals() and cannot be caught
+# either (C2 keeps the guard out of reach of sandboxed code). A real interpreter
+# fault (SEGV/BUS/FPE/ILL raised by the guard itself) re-faults after the C handler and is out of
+# contract, like a kernel-blocked fsync; an externally sent one is caught and denies.
+EXCLUDED = frozenset((signal.SIGKILL, signal.SIGSTOP, signal.SIGCHLD, signal.SIGWINCH,
+                      signal.SIGURG, signal.SIGCONT))
+CAUGHT = frozenset(signal.valid_signals()) - EXCLUDED
+TOOLS = ("Agent", "Task", "Bash", "Read", "Grep", "Glob", "Write", "Edit")
+AGENT_KEYS = ("description", "prompt", "model", "effort", "subagent_type")
 NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.][A-Za-z0-9:_.-]{0,63}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
 LIST, SIG, RANGE = rx(r"[0-9,-]{1,20}"), rx(r"[A-Z0-9]{1,10}"), rx(r"[0-9]+,[0-9]+")
 NUMOPT = rx(r"-[0-9]{1,6}")
@@ -83,10 +105,10 @@ GIT = {
     "status": (flags("-s", "--short", "-b", "-sb", "--porcelain", "-uno"), "none", False, False),
     "log": (flags("--oneline", "--stat", "--name-only", "--name-status", "-p", "--graph", "--all",
                   "--decorate", "--reverse", "--first-parent", "--no-merges", "--follow",
-                  **{"-n": INT, "--format=": FMT, "--pretty=": FMT, "--since=": FMT, "--until=": FMT,
+                  **{"-n": INT, "--format=": GFMT, "--pretty=": GFMT, "--since=": FMT, "--until=": FMT,
                      "--author=": FMT, "--grep=": FMT}), "any", True, True),
     "show": (flags("--stat", "--name-only", "--name-status", "--oneline", "-s", "--no-patch",
-                   **{"--format=": FMT, "--pretty=": FMT}), "any", False, True),
+                   **{"--format=": GFMT, "--pretty=": GFMT}), "any", False, True),
     "diff": (flags("--stat", "--name-only", "--name-status", "--cached", "--staged", "--numstat",
                    "--shortstat", "--no-color", "-w", **{"--unified=": INT}), "any", False, True),
     "rev-parse": (flags("--abbrev-ref", "--short", "--show-toplevel", "--verify"), "any", False, False),
@@ -218,10 +240,11 @@ def runner(cmd, args, cwd):
     elif cmd == "cargo":
         if not args or args[0] not in ("test", "check", "build"):
             raise Deny(args[0] if args else cmd, "cargo subcommand not allowed")
-        pre = args[1:args.index("--")] if "--" in args else args[1:]
-        operands = parse(pre, CARGO, False, False)
+        if "--" in args:  # the libtest tail (--logfile PATH, ...) is never judged
+            raise Deny("--", "cargo: no -- tail")
+        operands = parse(args[1:], CARGO, False, False)
         if operands:
-            raise Deny(operands[0], "cargo operand not allowed before --")
+            raise Deny(operands[0], "cargo operand not allowed")
     elif args != ["test"] and not (len(args) == 2 and args[0] == "run" and NAME.match(args[1])):
         raise Deny(" ".join(args)[:80] or cmd, "npm: only 'test' or 'run NAME'")
 
@@ -257,11 +280,18 @@ def decide(payload):
     tool, inp = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool, str):
         return str(tool), True, "tool_name", "malformed payload: tool_name", {}
+    if tool not in TOOLS:
+        return tool, True, tool[:80] or "tool_name", "tool not allowed", {}
     if tool not in ("Agent", "Task", "Bash"):
         return tool, None, None, "", {}
     if not isinstance(inp, dict):
         return tool, True, "tool_input", "malformed payload: tool_input", {}
     if tool in ("Agent", "Task"):
+        extra_keys = sorted(k for k in inp if k not in AGENT_KEYS)
+        if extra_keys:
+            return tool, True, str(extra_keys[0])[:80], "Agent/Task input key not allowed", {}
+        if "subagent_type" in inp and inp["subagent_type"] != "general-purpose":
+            return tool, True, "subagent_type", "subagent_type must be general-purpose", {}
         allowed = {m.strip() for m in os.environ.get(
             "PRP_INTERROGATE_ALLOWED_MODELS", "opus,sonnet").split(",") if m.strip()}
         model = inp.get("model")
@@ -307,7 +337,9 @@ def log(rec):
 
 def deny(reason, matched):
     """C3: one write of the deny JSON, the reason on stderr, exit 2 whatever happens."""
-    signal.alarm(0)  # a deny in progress is never re-entered by the time bound
+    signal.alarm(0)  # a deny in progress is never re-entered by the time bound or a signal
+    for sig in CAUGHT:
+        signal.signal(sig, signal.SIG_IGN)
     text = "prp-interrogate-guard: %s (matched: %s)\n%s" % (reason, matched, HINT)
     data = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                        "permissionDecision": "deny", "permissionDecisionReason": text}}).encode()
@@ -327,6 +359,8 @@ def record(tool, decision, matched, extra):
 
 def main():
     # Bounds every step (a stalled log fsync, a slow read): past it, deny rather than time out.
+    for sig in CAUGHT - {signal.SIGALRM}:  # a signalled guard must not fail open
+        signal.signal(sig, lambda *_: deny("guard interrupted by signal", "signal"))
     signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
     signal.alarm(TIME_BOUND)
     raw = sys.stdin.read()
@@ -335,22 +369,20 @@ def main():
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
     except ValueError as e:
-        m = RAW_TOOL.search(raw)
-        if not m:  # r3: an unreadable payload with no tool name is not ours to judge
-            warn("unreadable payload, no tool name: %s" % e)
-            return
+        m = RAW_TOOL.search(raw)  # with matcher "*" every unreadable payload denies (was r3)
         try:
-            record(m.group(1), "deny", "malformed payload", {"match_context": raw[:200]})
+            record(m.group(1) if m else None, "deny", "malformed payload", {"match_context": raw[:200]})
         except OSError as e2:
             warn("guard log unwritable: %s" % e2)
         deny("malformed payload", "payload")
     tool, denied, matched, reason, extra = decide(payload)
     if denied is None and tool != "Bash":
         return
+    if not denied:  # blocked before the allow line is written: no signal can then turn it into a deny
+        signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
     decision = "deny" if denied else "allow"
-    try:
-        if denied or tool != "Bash":
-            record(tool, decision, matched, extra)
+    try:  # (d): every Agent/Task/Bash decision, allows included, is logged before exit
+        record(tool, decision, matched, extra)
     except OSError as e:
         deny("guard log unwritable: %s" % e, matched or "guard-log")
     if denied:

@@ -112,7 +112,7 @@ matched() {
   matched 'empty' ''; deny 'ls;' ';ls' 'ls && && ls' '   '
 }
 @test 'G27 runner rows run scripts from scratch' {
-  allow "timeout 600 bash $S/p.sh a b" "python3 -I $S/p.py" "bats -r $R/tests" 'cargo test -p x -- --nocapture' 'npm run lint'
+  allow "timeout 600 bash $S/p.sh a b" "python3 -I $S/p.py" "bats -r $R/tests" 'cargo test -p x' 'npm run lint'
 }
 @test 'G28 the runner file rule' {
   matched '-c' 'bash -c x'; deny "bash $R/x.sh" "bash $S/link" "python3 $S/p.py" 'node -e x' "bash $S/missing.sh" 'bats' 'bats /etc'
@@ -130,9 +130,9 @@ matched() {
   payload '{"tool_name": "Agent", "tool_input": {"model": "fable"}}'; [ "$status" -eq 2 ]
   python3 -I -c 'import json,sys; d=[json.loads(l)["decision"] for l in open(sys.argv[1])]; assert d==["allow","deny","deny"], d' "$LOG"
 }
-@test 'G32 a non-JSON payload denies only when it names a tool' {
+@test 'G32 a non-JSON payload denies, with or without a tool name' {
   payload '{"tool_name": "Bash", oops'; [ "$status" -eq 2 ]
-  payload 'not json'; [ "$status" -eq 0 ]; [ -z "$output" ]; [[ "$stderr" == *'no tool name'* ]]
+  payload 'not json'; [ "$status" -eq 2 ]  # matcher "*": an unreadable payload denies (was r3)
 }
 @test 'G33 malformed tool_input or command denies' {
   payload '{"tool_name": "Bash", "tool_input": []}'; [ "$status" -eq 2 ]
@@ -150,8 +150,9 @@ matched() {
   [ "$status" -eq 2 ]; [[ "$output" == *'cannot write the deny'* ]]
   g 'rm x'; [ "$status" -eq 2 ]; python3 -I -c 'import json,sys; json.loads(sys.argv[1])' "$output"
 }
-@test 'G37 tools other than Bash, Agent and Task are not guarded' {
+@test 'G37 tools other than Bash, Agent, Task and the read/write set deny' {
   payload '{"tool_name": "Read", "tool_input": {}}'; [ "$status" -eq 0 ]; [ -z "$output" ]
+  payload '{"tool_name": "Monitor", "tool_input": {}}'; [ "$status" -eq 2 ]
 }
 
 @test 'T3 key set: no write, network or shell-escape command is in the table' {
@@ -274,4 +275,152 @@ assert checked >= 20, checked
 planted = (g.flags("-print", **{"-name": g.GLOB}), "any", False, False)
 assert not holds([".", "-name", "a", ",", "-print"], planted)
 PY
+}
+
+# C1 rows (PR-C plan): tool allowlist, Agent/Task keys, signals, cargo tail, %G, Bash allows logged.
+agent() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[1], "tool_input": json.loads(sys.argv[2])}))' "$1" "$2")"; }
+last() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert eval(sys.argv[2]), r' "$LOG" "$1"; }
+denied_as() { [ "$status" -eq 2 ]; python3 -I -c 'import json,sys; h=json.loads(sys.argv[1])["hookSpecificOutput"]; assert h["permissionDecision"]=="deny" and "(matched: %s)" % sys.argv[2] in h["permissionDecisionReason"], h' "$output" "$1"; }
+# sig_guard SIGNAL [PAYLOAD]: block the guard on stdin, signal it once its handlers are set (the
+# ALRM handler is installed last; a caught SIGNAL also needs its own bit), then write PAYLOAD if any.
+sig_guard() {
+  n=$(kill -l "$1") || return 1; need=$(( 1 << 13 ))
+  case "$1" in KILL|STOP|CHLD|WINCH|URG|CONT) ;; *) need=$(( need | (1 << (n - 1)) )) ;; esac
+  rm -f "$BATS_TEST_TMPDIR/in"; mkfifo "$BATS_TEST_TMPDIR/in"
+  python3 -I "$GUARD" < "$BATS_TEST_TMPDIR/in" > "$BATS_TEST_TMPDIR/out" 2> /dev/null & pid=$!
+  exec 4> "$BATS_TEST_TMPDIR/in"
+  ready=0
+  for _ in $(seq 600); do
+    m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & need) == need )) && { ready=1; break; }
+    sleep 0.1
+  done
+  (( ready )) || { kill -9 "$pid"; wait "$pid"; exec 4>&-; status=not-ready; echo "guard handlers never installed" >&2; return 1; }
+  kill -"$1" "$pid"
+  [ -n "${2:-}" ] && { printf %s "$2" >&4; exec 4>&-; }
+  for _ in $(seq 300); do kill -0 "$pid" 2> /dev/null || break; sleep 0.1; done
+  kill -0 "$pid" 2> /dev/null && { kill -9 "$pid"; echo "guard did not exit after SIG$1" >&2; }
+  rc=0; wait "$pid" || rc=$?; exec 4>&-
+  output=$(cat "$BATS_TEST_TMPDIR/out"); status=$rc
+}
+
+@test 'C1-1 tools outside the allowlist deny with the tool name' {
+  for t in Monitor ScheduleWakeup ToolSearch ListAgents WebFetch NotebookEdit CronCreate; do
+    agent "$t" '{}'; denied_as "$t"; last 'r["tool"]=="'"$t"'" and r["decision"]=="deny"'
+  done
+}
+
+@test 'C1-2 Read, Grep, Glob, Write and Edit are allowed and not logged' {
+  for t in Read Grep Glob Write Edit; do agent "$t" '{"file_path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]; done
+  [ ! -e "$LOG" ]
+}
+
+@test 'C1-3 tool names are exact: case variants and empty deny' {
+  agent bash '{"command": "ls"}'; denied_as bash; agent agent '{}'; denied_as agent; agent '' '{}'; denied_as tool_name
+}
+
+@test 'C1-4 C1-7 Agent and Task with general-purpose or no subagent_type are allowed and logged' {
+  for t in Agent Task; do
+    agent "$t" '{"model": "opus", "subagent_type": "general-purpose", "prompt": "p"}'; [ "$status" -eq 0 ]
+    last 'r["tool"]=="'"$t"'" and r["decision"]=="allow" and r["model"]=="opus"'
+    agent "$t" '{"model": "sonnet", "description": "d", "effort": "high"}'; [ "$status" -eq 0 ]
+    last 'r["tool"]=="'"$t"'" and r["decision"]=="allow" and r["model"]=="sonnet"'
+  done
+}
+
+@test 'C1-5 C1-7 any other subagent_type denies' {
+  for t in Agent Task; do
+    for v in '"Explore"' '"claude"' null 1; do agent "$t" '{"model": "opus", "subagent_type": '"$v"'}'; denied_as subagent_type; done
+  done
+}
+
+@test 'C1-6 C1-7 isolation, background, cwd or any unknown key denies, first key sorted' {
+  for t in Agent Task; do
+    agent "$t" '{"model": "opus", "isolation": "worktree"}'; denied_as isolation
+    agent "$t" '{"model": "opus", "run_in_background": true}'; denied_as run_in_background
+    agent "$t" '{"model": "opus", "zeta": 1, "cwd": "/"}'; denied_as cwd
+  done
+}
+
+@test 'C1-8 SIGTERM while blocked on stdin denies with exit 2' {
+  sig_guard TERM; denied_as signal
+}
+
+@test 'C1-9 SIGHUP, SIGINT and SIGQUIT deny with exit 2' {
+  sig_guard HUP; denied_as signal; sig_guard INT; denied_as signal; sig_guard QUIT; denied_as signal
+}
+
+@test 'C1b-1 every catchable standard signal denies with exit 2' {
+  fails=""
+  for n in $(seq 31); do
+    name=$(kill -l "$n"); case "$name" in KILL|STOP|CHLD|WINCH|URG|CONT) continue ;; esac
+    want=signal; [ "$name" = ALRM ] && want=timeout
+    sig_guard "$name" && [ "$status" -eq 2 ] && denied_as "$want" 2> /dev/null || fails="$fails $name($status)"
+  done
+  [ -z "$fails" ] || { echo "not denied:$fails" >&2; return 1; }
+}
+
+@test 'C1b-2 SIGRTMIN and SIGRTMAX deny with exit 2' {
+  for name in RTMIN RTMAX; do sig_guard "$name"; denied_as signal; done
+}
+
+@test 'C1b-3 SIGTSTP denies with exit 2 and does not stop the guard' {
+  sig_guard TSTP; denied_as signal
+}
+
+@test 'C1b-4 SIGWINCH and SIGCHLD leave the verdict alone: a valid ls is allowed and logged' {
+  p=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": "ls"}}))' "$R")
+  for name in WINCH CHLD; do
+    sig_guard "$name" "$p"; [ "$status" -eq 0 ]; [ -z "$output" ]
+    last 'r["tool"]=="Bash" and r["decision"]=="allow" and r["command"]=="ls"'
+  done
+}
+
+@test 'C1b-5 CAUGHT is derived from valid_signals and used at all three sites' {
+  python3 -I - "$GUARD" <<'EOF'
+import importlib.util, inspect, re, signal as S, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+assert g.CAUGHT == frozenset(S.valid_signals()) - {S.SIGKILL, S.SIGSTOP, S.SIGCHLD, S.SIGWINCH, S.SIGURG, S.SIGCONT}
+src = re.sub(r"EXCLUDED = frozenset\(\(.*?\)\)", "", open(sys.argv[1]).read(), flags=re.S)
+assert not re.search(r"signal\.SIG[A-Z]*\s*,\s*signal\.SIG", src), "hand-written signal list"
+assert set(range(1, S.NSIG)) - g.CAUGHT == set(g.EXCLUDED) | {32, 33}, "uncatchable set is KILL, STOP, 32, 33"
+assert "for sig in CAUGHT:" in inspect.getsource(g.deny)
+m = inspect.getsource(g.main)
+assert "for sig in CAUGHT - {signal.SIGALRM}:" in m and "pthread_sigmask(signal.SIG_BLOCK, CAUGHT)" in m
+EOF
+}
+
+@test 'C1b-6 a signal right after the allow line is written leaves the allow, exit 0' {
+  p=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": "ls"}}))' "$R")
+  run bash -c 'printf %s "$1" | python3 -I -c "$2" "$3"' _ "$p" '
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g); real = g.log
+def log(rec): real(rec); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGALRM)
+g.log = log; g.main()' "$GUARD"
+  [ "$status" -eq 0 ]; [ -z "$output" ]; last 'r["decision"]=="allow" and r["command"]=="ls"'
+}
+
+@test 'C1-10 cargo takes no -- tail' {
+  matched '--' 'cargo test -- --logfile /tmp/x'; deny 'cargo build --' 'cargo test --'
+}
+
+@test 'C1-11 cargo without a tail is allowed' {
+  allow 'cargo test' 'cargo test -p name' 'cargo check'
+}
+
+@test 'C1-12 a git format with a percent-G placeholder, with or without a modifier, denies' {
+  matched '--format=%G?' "git log --format='%G?'"; matched '--format=%GS' 'git show --format=%GS'
+  matched '--pretty=format:%GK' 'git show --pretty=format:%GK'
+  matched '--format=%+GS' 'git log --format=%+GS -n 1'; matched '--format=%-GK' 'git log --format=%-GK'
+  matched '--format=% GG' "git log '--format=% GG'"
+  allow 'git log --format=%h -n 1' 'git log --format=%g -n 1' 'git show --format=%h' 'git log --pretty=format:%h'
+}
+
+@test 'C1-13 an allowed Bash call is logged' {
+  allow 'ls -la'; last 'r=={**r, "tool": "Bash", "decision": "allow", "command": "ls -la"}'
+}
+
+@test 'C1-14 an allowed Bash call with an unwritable guard log denies' {
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/no/such/dir/log" g 'ls -la'; denied_as guard-log
 }

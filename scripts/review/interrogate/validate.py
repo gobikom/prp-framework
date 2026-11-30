@@ -258,8 +258,11 @@ def read_guard(out, reasons):
                     raise r
                 decision = take(r, "decision", one_of("allow", "deny"), "F12")
                 if decision == "allow":
-                    if take(r, "tool", k_str, "F13") in AGENT_TOOLS:
+                    tool = take(r, "tool", k_str, "F13")
+                    if tool in AGENT_TOOLS:
                         allows.add(take(r, "model", k_model, "F13"))
+                    elif tool != "Bash":  # Bash allows are logged without a model (C1)
+                        raise Void("F13", "allow for tool %s" % show(tool))
                     continue
                 count += 1
                 if len(denies) < CAP:  # F14: string fields only, each capped at 80
