@@ -384,3 +384,8 @@ chela() { fresh "$@"; run_v --expect-chela "$OUT/chela"; }
   fresh; printf '{"tool": "Monitor", "decision": "allow"}\n' >> "$OUT/guard.log"; run_v; expect void "F13 allow for tool 'Monitor'"
   fresh; printf '{"tool": "Monitor", "decision": "deny", "matched": "Monitor"}\n' >> "$OUT/guard.log"; run_v; expect valid
 }
+
+@test 'C2b-M4 a torn last guard.log line after a short write voids the run with its line number' {
+  fresh; run_v; expect valid
+  printf '{"t": "x", "tool": "Ba' >> "$OUT/guard.log"; run_v; expect void 'guard.log line 5: F11 unparseable'
+}

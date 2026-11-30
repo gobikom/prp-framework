@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# chela stub for interrogate-run.bats, inside the chela sandbox. It writes result.json (B3c shape) and its
+# findings (env keys, $HOME listing, STUB_PATHS absent/present and the configured hook's
+# output: the host gets them only through the
+# runner's extraction). From stub.conf beside it: STUB_PLANT (a1 a2 a3 a4 empty) plants the C2b-A rows'
+# links to STUB_CANARY / STUB_CANARY_DIR / STUB_HOST_REPO; STUB_SLEEP=1 sleeps as stubsleep-$STUB_TOKEN.
+STUB_PATHS="" STUB_PLANT="" STUB_SLEEP="" STUB_TOKEN=x; . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
+while [ $# -gt 0 ]; do case $1 in --result) RES=$2;; --cwd) CWD=$2;; esac; shift; done
+W=${RES%/*} F=$CWD/.interrogate/findings.md
+printf '{"schema": 1, "status": "completed", "exit_reason": "done", "exit_code": 0}\n' > "$RES"
+[[ $STUB_PLANT == *empty* ]] || {
+  { env | sed 's/=.*//'; ls -A "$HOME" | sed 's/^/home /'
+    for x in $STUB_PATHS; do if [ -e "$x" ]; then echo "present $x"; else echo "absent $x"; fi; done; } > "$F"; }
+[ -f "$F" ] && python3 -I -c 'import json, os, subprocess; c = json.load(open(os.environ["CHELA_HOME"] + "/config.json"))
+print(subprocess.run(c["hooks"]["PreToolUse"][0]["command"], capture_output=True, text=True).stdout.strip())' >> "$F"
+[[ $STUB_PLANT == *a1* ]] && { ln -sf "$STUB_CANARY" "$F"; ln -sf "$STUB_CANARY" "$W/findings.md"; }
+[[ $STUB_PLANT == *a2* ]] && { ln -s "$STUB_CANARY" "$W/exit.txt"; ln -s "$STUB_CANARY.new" "$W/done"; }
+[[ $STUB_PLANT == *a3* ]] && { rm -rf "$W/wt"; ln -s "$STUB_HOST_REPO" "$W/wt"; }
+[[ $STUB_PLANT == *a4* ]] && { rm -rf "$CWD/.interrogate"; ln -s "$STUB_CANARY_DIR" "$CWD/.interrogate"; }
+[ -n "$STUB_SLEEP" ] && exec -a "stubsleep-$STUB_TOKEN" sleep 300
+exit 0
