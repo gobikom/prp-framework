@@ -8,8 +8,10 @@ unknown option, an unparseable string) and every internal failure denies with ex
   C1 raw rejects anywhere: $ ` \\ newline CR NUL; unquoted: { } * ? [ ] # ! and a ~ where bash
      expands it (word start, after = or :); an operator
      run of ; & | ( ) < > other than && | ; denies. Quoted text is never an operator.
-  C2 a token whose value starts with - must equal a table entry exactly (or --name=VALUE
-     with the value's regex); an option taking a value consumes the next token.
+  C2 roles match the program's parser: a token starting with - must equal a table entry
+     exactly; a spaced key (-n) consumes the next token as getopt does; a joined key (--x=)
+     is one token, never the next (a bare --x= has the value ""); names never start with -;
+     no allowed command has an operand it writes (uniq is stdin only).
   C3 a deny is one os.write of the JSON to stdout plus the reason on stderr, exit 2.
 Read-only commands only: no directory change and no repo writes (the runner records the
 model's scratch work after the child exits, PR-C). Runner rows
@@ -22,9 +24,11 @@ PRP_INTERROGATE_GUARD_TEST_CRASH=1, PRP_INTERROGATE_GUARD_DUMP_TOKENS=1 (tokens 
 import json
 import os
 import re
+import signal
 import sys
 import time
 
+MAX_COMMAND, TIME_BOUND = 16384, 10  # bytes; seconds before the guard denies on its own
 HINT = ("allowed: read-only commands from the table, absolute paths, joined by && | ; — "
         "write files with Write/Edit; run probes as 'timeout 600 bash <script in scratch>'")
 RAW_TOOL = re.compile(r'"tool_name"\s*:\s*"((?:[^"\\]|\\.)*)"')
@@ -34,7 +38,7 @@ def rx(p):
     return re.compile(p + r"\Z")
 
 INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\x1f]{0,200}")
-NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.-]{1,64}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
+NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.][A-Za-z0-9:_.-]{0,63}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
 LIST, SIG, RANGE = rx(r"[0-9,-]{1,20}"), rx(r"[A-Z0-9]{1,10}"), rx(r"[0-9]+,[0-9]+")
 NUMOPT, PATHLIKE = rx(r"-[0-9]{1,6}"), rx(r"[A-Za-z0-9._/@%+=:,-]{1,4096}")
 SED_SCRIPT = rx(r"[0-9]{1,6}(,[0-9]{1,6})?p")
@@ -59,7 +63,7 @@ TABLE = {
     "cut": (flags(**{"-d": CH, "-f": LIST, "-c": LIST}), "any", False, False),
     "tr": (flags("-d", "-s"), "any", False, False),
     "sort": (flags("-n", "-r", "-u", "-rn", "-nr", **{"-k": FMT, "-t": CH}), "any", False, False),
-    "uniq": (flags("-c"), "any", False, False),
+    "uniq": (flags("-c"), "none", False, False),  # stdin only: uniq IN OUT writes OUT
     "diff": (flags("-u", "-r", "-q"), "any", False, False),
     "echo": (flags("-n"), "any", False, False),
     "printf": (flags(), "any", False, False),
@@ -131,7 +135,8 @@ def lex(cmd):
         elif c in UNQUOTED_REJECT or (c == "~" and (word is None or word[-1:] in (["="], [":"]))):
             raise Deny(c, "unquoted shell expansion character")
         else:
-            word = (word or []) + [c]
+            word = word if word is not None else []
+            word.append(c)
         i += 1
     if quote:
         raise Deny("unparseable", "unterminated quote")
@@ -152,7 +157,7 @@ def parse(args, opts, numeric, dashdash):
             out.append(a)
         elif a in opts and opts[a] is None:
             pass
-        elif a in opts:
+        elif a in opts and not a.endswith("="):  # a joined key never takes the next token
             if i + 1 >= len(args) or not opts[a].match(args[i + 1]):
                 raise Deny(a, "option value not allowed")
             i += 1
@@ -270,6 +275,8 @@ def decide(payload):
         return tool, True, "command", "malformed payload: command or cwd", {}
     extra = {"command": cmd[:200], "match_context": cmd[:200]}
     try:
+        if len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND:
+            raise Deny("length", "command too long (over %d bytes)" % MAX_COMMAND)
         cmds = lex(cmd)
         if os.environ.get("PRP_INTERROGATE_GUARD_DUMP_TOKENS") == "1":
             warn(json.dumps(cmds))
@@ -319,6 +326,9 @@ def record(tool, decision, matched, extra):
     log(rec)
 
 def main():
+    # Bounds every step (a stalled log fsync, a slow read): past it, deny rather than time out.
+    signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
+    signal.alarm(TIME_BOUND)
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw)

@@ -15,11 +15,18 @@ setup() {
     "git log --grep=push --oneline -n 5" "grep curlew f" "echo ghost" "git status && git diff --stat"
     "cat a | grep -n b" "ls -la; wc -l f" "git log --format='%h %s' -- src" "git show --stat HEAD~1"
     'grep -n "a; b" f' "head -20 f" "tail -n 5 f" "date +%F" "timeout 600 bash $S/p.sh a b"
-    "python3 -I $S/p.py" "bats -r $R/tests")
+    "python3 -I $S/p.py" "bats -r $R/tests" "git log --format= --since= -n 1" "sort x | uniq -c"
+    "echo a\"b c\"d ''" "ls&&ls" "cat a|grep b;ls" "sed -n 1,5p f")
 }
 payload() { run --separate-stderr bash -c 'printf %s "$1" | python3 -I "$2"' _ "$1" "$GUARD"; }
 g() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))' "$1" "$R")"; }
-deny() { for c in "$@"; do g "$c"; [ "$status" -eq 2 ] || { echo "not denied: $c" >&2; return 1; }; done; }
+# deny CMD...: exit 2, the deny JSON on stdout, and a logged reason that is not an internal error.
+deny() {
+  for c in "$@"; do
+    g "$c"; [ "$status" -eq 2 ] || { echo "not denied: $c" >&2; return 1; }
+    python3 -I -c 'import json,sys; h=json.loads(sys.argv[1])["hookSpecificOutput"]; assert h["permissionDecision"]=="deny" and "matched:" in h["permissionDecisionReason"], h; r=json.loads(open(sys.argv[2]).read().splitlines()[-1]); assert r["decision"]=="deny" and r["matched"]!="internal-error", r' "$output" "$LOG"
+  done
+}
 allow() { for c in "$@"; do g "$c"; [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "not allowed: $c: $stderr" >&2; return 1; }; done; }
 # matched TOKEN CMD: CMD denies and the guard log names TOKEN.
 matched() {
@@ -172,4 +179,45 @@ got = sorted(open(os.path.join(sys.argv[2], f), "rb").read().decode().split("\0"
 assert got == want, (got, want)
 PY
   done
+}
+
+@test 'AM G30 a joined key never consumes the next token' {
+  matched '--output=/tmp/x' 'git log --format= --output=/tmp/x'
+}
+
+@test 'AM G31 git show joined pretty with an output option denies' {
+  matched '--output=/tmp/x' 'git show --pretty= --output=/tmp/x HEAD'
+}
+
+@test 'AM G32 roles match git: bare joined keys take an empty value' {
+  allow 'git log --since= --author=x' 'git log --grep= -p'
+  matched '-q' 'git log --grep= -q'
+}
+
+@test 'AM G33 grep include with an empty glob denies' {
+  matched '--include=' 'grep --include= -f /etc/passwd x'
+}
+
+@test 'AM G34 uniq reads stdin only' {
+  matched 'a' 'uniq a b'; deny 'uniq -c a'; allow 'sort x | uniq -c'
+}
+
+@test 'AM G35 names never start with a dash' {
+  matched 'run -x' 'npm run -x'; matched '-p' 'cargo test -p -x'
+}
+
+@test 'AM G36 an over-long command or word denies quickly as length' {
+  long=$(printf 'a%.0s' $(seq 16385)); word=$(printf 'A%.0s' $(seq 80000))
+  start=$SECONDS; matched 'length' "$long"; matched 'length' "echo $word"; (( SECONDS - start < 5 ))
+}
+
+@test 'AM G37 joined forms still work' {
+  allow 'git log --format=%H -n 3' 'git show --stat --format= HEAD'
+}
+
+
+@test 'AM a stalled guard log still denies within the time bound' {
+  mkfifo "$BATS_TEST_TMPDIR/fifo"; start=$SECONDS
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/fifo" g 'rm x'
+  [ "$status" -eq 2 ]; [[ "$stderr" == *'guard took too long'* ]]; (( SECONDS - start < 20 ))
 }
