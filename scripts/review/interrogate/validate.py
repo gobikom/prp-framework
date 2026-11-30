@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Post-run validity check for an interrogate run (agent-devops#1456, PR-B3 v2).
+"""Post-run validity check for an interrogate run (agent-devops#1456, PR-B3 v2 + B3c).
 
-Usage: validate.py <out> [--expect-models opus,sonnet]
+Usage: validate.py <out> [--expect-models opus,sonnet] [--expect-chela <out>/chela]
 The default models are the constant opus,sonnet; PRP_INTERROGATE_ALLOWED_MODELS is not read.
---expect-chela is reserved: it is a usage error (VOID) until PR-B3c adds chela validation.
+With --expect-chela the verdict is valid only if the Claude part is valid and every chela row
+CH1-CH9 holds; Claude valid with a failing chela row is partial; Claude void stays void. Chela
+files are opened relative to the chela dir's fd (O_DIRECTORY|O_NOFOLLOW), so a symlinked dir or
+file, a non-regular file, an over-cap read, a mistyped value or one outside a closed set fails.
 
 Invariant: parsed JSON is read only through take()/take_opt(). take returns obj[key] only if
 obj is a dict, key is present, and the value passes the kind's exact check (bool is never an
@@ -52,6 +55,17 @@ def k_model(v): return type(v) is str and MODEL_RE.fullmatch(v) is not None
 def k_false(v): return v is False
 def k_any(v): return True
 def one_of(*allowed): return lambda v: type(v) is str and v in allowed
+def k_one(v): return type(v) is int and v == 1
+def k_zero(v): return type(v) is int and v == 0
+
+
+# chela @b988c32: WorkerStatus and stop_reason_for; only these two pairs are a success (CH6).
+CH_STATUS = ("completed", "stopped", "failed", "context_exhausted", "migrated", "blocked", "error")
+CH_REASON = ("done", "done_failure", "assistant_stopped", "context_exhausted", "duplicate_skipped",
+             "interrupted")
+TIMESTAMP = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?"
+                       rb"(Z|[+-][0-9]{2}:[0-9]{2})\n?\Z")
+MIB = 1 << 20
 
 
 def take(obj, key, kind, label):
@@ -112,14 +126,18 @@ def write_validity(out, doc):
 
 
 def void_doc(reason):
-    return {"verdict": "void", "reasons": [reason], "models_spawned": [], "evidence": {},
+    return {"verdict": "void", "reasons": [reason], "models_spawned": [], "evidence": {}, "chela": None,
             "guard_denies": {"count": 0, "first": []}, "cost_usd_claude": None,
             "stream_lines": 0, "unparsed_lines": 0}
 
 
-def open_regular(path):
+class OverCap(Exception):
+    pass
+
+
+def open_regular(path, dir_fd=None):
     """F17: open without following a symlink or blocking on a FIFO; regular files only."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("%s: not a regular file" % os.path.basename(path))
@@ -127,6 +145,21 @@ def open_regular(path):
     except BaseException:
         os.close(fd)
         raise
+
+
+def read_capped(path, cap, dir_fd=None):
+    """The whole file as bytes, or OverCap if it holds more than cap bytes (a +1 probe read)."""
+    with open_regular(path, dir_fd) as f:
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        raise OverCap(path)
+    return data
+
+
+def why(e):
+    if isinstance(e, FileNotFoundError):
+        return "missing"
+    return "over cap" if isinstance(e, OverCap) else "not regular or unreadable"
 
 
 def file_size(path):
@@ -240,21 +273,85 @@ def read_guard(out, reasons):
     return allows, {"count": count, "first": denies}
 
 
+def check_chela(out, cdir):
+    """CH1-CH9: return ({"ok", "status", "exit_reason"}, reasons). A failure never voids."""
+    info, bad = {"ok": False, "status": None, "exit_reason": None}, []
+    try:
+        dfd = os.open(cdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return info, ["chela: CH1 dir missing or not a directory"]
+    try:
+        try:
+            if not TIMESTAMP.match(read_capped("done", 4096, dfd)):
+                bad.append("chela: CH2 done not a timestamp")
+        except (OSError, OverCap) as e:
+            bad.append("chela: CH2 done %s" % why(e))
+        try:
+            ex = read_capped("exit.txt", 4096, dfd)
+            if ex not in (b"exit=0\n", b"exit=0"):
+                bad.append("chela: CH3 exit.txt %s" % show(ex.decode("utf-8", "replace")))
+        except (OSError, OverCap) as e:
+            bad.append("chela: CH3 exit.txt %s" % why(e))
+        result = None
+        try:
+            result = json.loads(read_capped("result.json", 65536, dfd).decode("utf-8"))
+            if type(result) is not dict:
+                bad.append("chela: CH4 result.json not an object")
+                result = None
+        except (OSError, OverCap) as e:
+            bad.append("chela: CH4 result.json %s" % why(e))
+        except (ValueError, RecursionError):
+            bad.append("chela: CH4 result.json unparseable")
+        if result is not None:
+            for label, step in (("CH5", lambda: take(result, "schema", k_one, "CH5")),
+                                ("CH6", lambda: chela_pair(result, info)),
+                                ("CH7", lambda: take(result, "exit_code", k_zero, "CH7"))):
+                try:
+                    step()
+                except Void as v:
+                    bad.append("chela: %s" % v)
+        try:
+            if not read_capped("findings.md", MIB, dfd).decode("utf-8").strip():
+                bad.append("chela: CH8 findings.md empty")
+        except (OSError, OverCap) as e:
+            bad.append("chela: CH8 findings.md %s" % why(e))
+        except UnicodeDecodeError:
+            bad.append("chela: CH8 findings.md not utf-8")
+    finally:
+        os.close(dfd)
+    try:
+        if read_capped(os.path.join(out, "interrogate-report.md"), MIB).find(b"gpt-sol") < 0:
+            bad.append("chela: CH9 report never mentions gpt-sol")
+    except (OSError, OverCap) as e:
+        bad.append("chela: CH9 report %s" % why(e))
+    info["ok"] = not bad
+    return info, bad
+
+
+def chela_pair(result, info):
+    """CH6: status and exit_reason from the closed sets, and one of the two success pairs."""
+    status = take(result, "status", one_of(*CH_STATUS), "CH6")
+    reason = take(result, "exit_reason", one_of(*CH_REASON), "CH6")
+    info["status"], info["exit_reason"] = status, reason
+    if (status, reason) not in (("completed", "done"), ("stopped", "assistant_stopped")):
+        raise Void("CH6", "(%s, %s) not a success" % (status, reason))
+
+
 def parse_args(argv):
-    """Return the expected models; raise ValueError with a usage reason."""
-    models, seen, rest = DEFAULT_MODELS, set(), list(argv)
+    """Return (expected models, chela dir or None); raise ValueError with a usage reason."""
+    found, rest = {}, list(argv)
     while rest:
         flag = rest.pop(0)
-        if flag == "--expect-chela":
-            raise ValueError("usage: chela validation not implemented (agent-devops#1456 PR-B3c)")
-        if flag != "--expect-models" or flag in seen or not rest:
+        if flag not in ("--expect-models", "--expect-chela") or flag in found or not rest:
             raise ValueError("usage: bad or repeated argument %s" % show(flag))
-        seen.add(flag)
-        models = rest.pop(0)
+        found[flag] = rest.pop(0)
+    models = found.get("--expect-models", DEFAULT_MODELS)
     names = models.split(",")
     if not all(MODEL_RE.fullmatch(m) for m in names):
         raise ValueError("usage: bad --expect-models %s" % show(models))
-    return list(dict.fromkeys(names))
+    if found.get("--expect-chela") == "":
+        raise ValueError("usage: empty --expect-chela")
+    return list(dict.fromkeys(names)), found.get("--expect-chela")
 
 
 def validate(out, argv):
@@ -264,7 +361,7 @@ def validate(out, argv):
     except OSError as e:
         reasons.add("stale validity.json not removed: %s" % type(e).__name__)
     try:
-        expect = parse_args(argv)
+        expect, chela_dir = parse_args(argv)
     except ValueError as e:
         doc = void_doc(str(e))
         doc["reasons"] = reasons.items + doc["reasons"]
@@ -285,12 +382,13 @@ def validate(out, argv):
             reasons.add("%s: no top-level Agent/Task call" % m)
         if m not in allows:
             reasons.add("%s: no guard allow" % m)
-    try:
-        with open_regular(os.path.join(out, "exit.txt")) as f:  # F15
-            ex = f.read(READ_CAP).decode("utf-8").strip()
-        if ex != "exit=0":
-            reasons.add("exit.txt: F15 %s" % show(ex))
-    except (OSError, ValueError):
+    try:  # F15: the same exact-bytes contract as CH3, no strip, no truncation
+        ex = read_capped(os.path.join(out, "exit.txt"), READ_CAP)
+        if ex not in (b"exit=0\n", b"exit=0"):
+            reasons.add("exit.txt: F15 %s" % show(ex.decode("utf-8", "replace")))
+    except OverCap:
+        reasons.add("exit.txt: F15 over cap")
+    except OSError:
         reasons.add("exit.txt: F15 missing or unreadable")
     size = file_size(os.path.join(out, "interrogate-report.md"))  # F16
     if not size:
@@ -310,8 +408,14 @@ def validate(out, argv):
                 cost = None
         except OverflowError:
             cost = None
-    doc = {"verdict": "void" if reasons.items else "valid", "reasons": reasons.items,
-           "models_spawned": sorted({m for m in calls.values() if m}),
+    verdict, chela = "void" if reasons.items else "valid", None
+    if chela_dir is not None:  # chela never voids the Claude part: that is the partial arm
+        chela, chela_bad = check_chela(out, chela_dir)
+        verdict = "partial" if verdict == "valid" and chela_bad else verdict
+        for text in chela_bad:
+            reasons.add(text)
+    doc = {"verdict": verdict, "reasons": reasons.items,
+           "models_spawned": sorted({m for m in calls.values() if m}), "chela": chela,
            "evidence": evidence, "guard_denies": denies, "cost_usd_claude": cost}
     doc.update(info)
     return doc
@@ -319,7 +423,7 @@ def validate(out, argv):
 
 def main(argv):
     if len(argv) < 2 or not os.path.isdir(argv[1]) or not os.access(argv[1], os.W_OK | os.X_OK):
-        say(2, "VOID usage: validate.py <writable out dir> [--expect-models a,b]")
+        say(2, "VOID usage: validate.py <writable out dir> [--expect-models a,b] [--expect-chela dir]")
         return 0
     out = argv[1]
     try:

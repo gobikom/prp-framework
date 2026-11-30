@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# One @test per Field Contract row F1-F18 and Corollary C1-C8 of the PR-B3 v2 plan (amendment 1:
+# One @test per Field Contract row F1-F18, C1-C7 and chela rows CH1-CH9, C9-C11 (PR-B3c) (amendment 1:
 # typed reads, every call completes, chela cut), plus the ast read audit T3. mkstream.py builds
 # the valid run and applies one named mutation.
 bats_require_minimum_version 1.5.0
@@ -126,7 +126,7 @@ PY
 }
 
 @test 'F15 exit.txt must say exit 0 exactly' {
-  fresh exit124; run_v; expect void "exit.txt: F15 'exit=124'"
+  fresh exit124; run_v; expect void "exit.txt: F15 'exit=124\\n'"
   fresh no_exit; run_v; expect void 'exit.txt: F15 missing or unreadable'
 }
 
@@ -219,18 +219,10 @@ with patch.object(mod, "walk_stream", side_effect=RuntimeError("forced crash")):
   field 'v["models_spawned"] == ["opus", "sonnet"] and v["guard_denies"]["count"] == 1 and v["unparsed_lines"] == 0'
 }
 
-@test 'C8 chela is not validated here, so --expect-chela fails closed' {
-  fresh; run_v --expect-chela "$OUT/chela"
-  expect void 'usage: chela validation not implemented (agent-devops#1456 PR-B3c)'
-  fresh; run_v --expect-models; expect void 'usage: bad or repeated argument'
-  fresh; run_v --expect-models 'opus,,x'; expect void 'usage: bad --expect-models'
-  ! python3 -I "$MK" "$OUT" not_a_mutation 2>/dev/null
-}
-
 @test 'T3 parsed JSON is read only through take and take_opt, with real row labels' {
   python3 -I - "$VALIDATE" <<'PY'
 import ast, sys
-ROWS = {"F%d" % n for n in range(1, 19)} | {"F5.message", "F5.content", "F5.input"}
+ROWS = {"F%d" % n for n in range(1, 19)} | {"F5.message", "F5.content", "F5.input"} | {"CH%d" % n for n in range(1, 10)}
 # Non-JSON names that may be subscripted, .get()-ed or used with in, and why.
 ALLOW = {
     "argv": "command-line list", "self": "Reasons internals", "info": "line counters",
@@ -238,7 +230,7 @@ ALLOW = {
     "status": "id to status-set map", "view": "memoryview of the output bytes",
     "allowed": "one_of closure tuple", "text": "a str already checked by type()",
     "AGENT_TOOLS": "constant tuple", "repr": "slice of a repr() string",
-    "allows": "set of guard-allowed models", "seen": "set of argv flags seen",
+    "allows": "set of guard-allowed models", "found": "parsed argv flags",
 }
 def root(node):
     while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
@@ -274,4 +266,81 @@ assert not found, found
 planted = audit('d = {}\nx = d.get("k")\ny = take(d, "k", k_str, "F99")\n')
 assert len(planted) == 2 and "get" in planted[0] and "label" in planted[1], planted
 PY
+}
+
+# chela rows (PR-B3c): partial when the Claude part is valid and a chela row fails.
+chela() { fresh "$@"; run_v --expect-chela "$OUT/chela"; }
+
+@test 'CH1 the chela dir must be a real directory' {
+  chela no_chela_dir; expect partial 'chela: CH1 dir missing or not a directory'
+  chela chela_dir_link; expect partial 'chela: CH1 dir missing or not a directory'
+}
+
+@test 'CH2 done must be a regular file holding one timestamp' {
+  chela done_missing; expect partial 'chela: CH2 done missing'
+  for m in done_link done_dir; do chela "$m"; expect partial 'chela: CH2 done not regular or unreadable'; done
+  for m in done_empty done_garbage; do chela "$m"; expect partial 'chela: CH2 done not a timestamp'; done
+}
+
+@test 'CH3 exit.txt must be exactly exit 0 with an optional newline' {
+  chela exit1; expect partial "chela: CH3 exit.txt 'exit=1\\n'"
+  chela exit_space; expect partial "chela: CH3 exit.txt 'exit=0 \\n'"
+  chela exit_long; expect partial 'chela: CH3 exit.txt over cap'
+  chela exit_link; expect partial 'chela: CH3 exit.txt not regular or unreadable'
+}
+
+@test 'CH4 result.json must be a JSON object' {
+  chela result_garbage; expect partial 'chela: CH4 result.json unparseable'
+  chela result_list; expect partial 'chela: CH4 result.json not an object'
+  chela result_missing; expect partial 'chela: CH4 result.json missing'
+}
+
+@test 'CH5 schema must be the int 1' {
+  chela schema_true; expect partial 'chela: CH5 schema invalid True'
+  chela schema_2; expect partial 'chela: CH5 schema invalid 2'
+}
+
+@test 'CH6 status and exit_reason must be a success pair from the closed sets' {
+  chela status_ok; expect partial "chela: CH6 status invalid 'ok'"
+  chela status_failed; expect partial 'chela: CH6 (failed, done_failure) not a success'
+  chela status_interrupted; expect partial 'chela: CH6 (stopped, interrupted) not a success'
+  chela status_dup; expect partial 'chela: CH6 (stopped, duplicate_skipped) not a success'
+}
+
+@test 'CH7 exit_code must be the int 0' {
+  chela exitcode_true; expect partial 'chela: CH7 exit_code invalid True'
+  chela exitcode_1; expect partial 'chela: CH7 exit_code invalid 1'
+  chela exitcode_str; expect partial "chela: CH7 exit_code invalid '0'"
+}
+
+@test 'CH8 findings.md must be a non-blank regular file' {
+  for m in findings_empty findings_ws; do chela "$m"; expect partial 'chela: CH8 findings.md empty'; done
+  chela findings_missing; expect partial 'chela: CH8 findings.md missing'
+}
+
+@test 'CH9 the report must mention gpt-sol' {
+  chela no_gptsol; expect partial 'chela: CH9 report never mentions gpt-sol'
+  [[ "$output" == PARTIAL* ]]
+}
+
+@test 'C9 the real-sample chela shapes are valid' {
+  chela chela_ok; expect valid; field 'v["chela"] == {"ok": True, "status": "stopped", "exit_reason": "assistant_stopped"}'
+  chela status_completed; expect valid; field 'v["chela"]["status"] == "completed"'
+}
+
+@test 'C10 a void Claude part stays void whatever chela says' {
+  chela chela_ok exit124; expect void "exit.txt: F15 'exit=124\\n'"
+  chela done_missing exit124; expect void 'chela: CH2 done missing'
+}
+
+@test 'C11 --expect-chela takes one non-empty path at most once' {
+  fresh chela_ok; run_v --expect-chela "$OUT/chela" --expect-chela "$OUT/chela"; expect void 'usage: bad or repeated argument'
+  fresh; run_v --expect-chela; expect void 'usage: bad or repeated argument'
+  fresh; run_v --expect-chela ''; expect void 'usage: empty --expect-chela'
+  fresh; run_v; field 'v["chela"] is None'
+}
+
+@test 'F15 top-level exit.txt is checked as exact bytes' {
+  fresh top_exit_space; run_v; expect void "exit.txt: F15 'exit=0 \\n'"
+  fresh top_exit_long; run_v; expect void 'exit.txt: F15 over cap'
 }
