@@ -26,7 +26,9 @@ CHELA = {"chela_ok", "no_chela_dir", "chela_dir_link", "done_missing", "done_lin
          "result_list", "result_missing", "schema_true", "schema_2", "status_ok", "status_failed",
          "status_interrupted", "status_dup", "status_completed", "exitcode_true", "exitcode_1",
          "exitcode_str", "findings_empty", "findings_ws", "findings_missing", "no_gptsol",
-         "top_exit_space", "top_exit_long"}
+         "top_exit_space", "top_exit_long", "ts_bogus", "findings_nul", "exit_nonl", "top_exit_nonl",
+         "status_cross_a", "status_cross_b", "schema_missing", "exitcode_missing", "reason_bogus",
+         "result_dupkey"}
 KNOWN |= CHELA
 assert muts <= KNOWN, sorted(muts - KNOWN)
 S = "sess-1"
@@ -111,6 +113,7 @@ if "report_empty" in muts: report = ""
 if "no_gptsol" in muts: report = "# Report\nfindings\n"
 if "top_exit_space" in muts: exit_txt = "exit=0 \n"
 if "top_exit_long" in muts: exit_txt = "exit=0\n" + " " * 5000
+if "top_exit_nonl" in muts: exit_txt = "exit=0"
 
 lines = [json.dumps(e) for e in ev]
 glines = [json.dumps(g) for g in guard]
@@ -145,20 +148,28 @@ if muts & CHELA and "no_chela_dir" not in muts:
               "cost": {"usd": None}, "duration_secs": 1.5, "truncated": True, "persisted": True}
     for m, key, value in (("schema_true", "schema", True), ("schema_2", "schema", 2),
                           ("status_ok", "status", "ok"), ("exitcode_true", "exit_code", True),
-                          ("exitcode_1", "exit_code", 1), ("exitcode_str", "exit_code", "0")):
+                          ("exitcode_1", "exit_code", 1), ("exitcode_str", "exit_code", "0"),
+                          ("reason_bogus", "exit_reason", "bogus")):
         if m in muts:
             result[key] = value
     for m, pair in (("status_failed", ("failed", "done_failure")), ("status_interrupted", ("stopped", "interrupted")),
-                    ("status_dup", ("stopped", "duplicate_skipped")), ("status_completed", ("completed", "done"))):
+                    ("status_dup", ("stopped", "duplicate_skipped")), ("status_completed", ("completed", "done")),
+                    ("status_cross_a", ("completed", "assistant_stopped")), ("status_cross_b", ("stopped", "done"))):
         if m in muts:
             result["status"], result["exit_reason"] = pair
+    for m, key in (("schema_missing", "schema"), ("exitcode_missing", "exit_code")):
+        if m in muts:
+            del result[key]
     files = {"done": "2026-11-29T18:32:57+07:00\n", "exit.txt": "exit=0\n",
              "findings.md": "# Findings\n- one\n", "result.json": json.dumps(result)}
     for m, name, text in (("done_empty", "done", ""), ("done_garbage", "done", "garbage\n"),
                           ("exit1", "exit.txt", "exit=1\n"), ("exit_space", "exit.txt", "exit=0 \n"),
                           ("exit_long", "exit.txt", "exit=0\n" + "x" * 5000),
                           ("result_garbage", "result.json", "{not json"), ("result_list", "result.json", "[]"),
-                          ("findings_empty", "findings.md", ""), ("findings_ws", "findings.md", " \n\t\n")):
+                          ("findings_empty", "findings.md", ""), ("findings_ws", "findings.md", " \n\t\n"),
+                          ("ts_bogus", "done", "2026-99-99T99:99:99Z\n"), ("findings_nul", "findings.md", "\0\n"),
+                          ("exit_nonl", "exit.txt", "exit=0"),
+                          ("result_dupkey", "result.json", json.dumps(result)[:-1] + ', "exit_code": 0}')):
         if m in muts:
             files[name] = text
     for m, name in (("done_missing", "done"), ("result_missing", "result.json"),

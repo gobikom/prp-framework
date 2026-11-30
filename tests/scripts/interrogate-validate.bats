@@ -344,3 +344,30 @@ chela() { fresh "$@"; run_v --expect-chela "$OUT/chela"; }
   fresh top_exit_space; run_v; expect void "exit.txt: F15 'exit=0 \\n'"
   fresh top_exit_long; run_v; expect void 'exit.txt: F15 over cap'
 }
+
+@test 'CH1 a trailing slash or dot cannot make a symlinked chela dir followed' {
+  fresh chela_dir_link; run_v --expect-chela "$OUT/chela/"; expect partial 'chela: CH1 dir missing or not a directory'
+  fresh chela_dir_link; run_v --expect-chela "$OUT/chela/."; expect partial 'chela: CH1 dir missing or not a directory'
+  fresh chela_ok; run_v --expect-chela "$OUT/chela/"; expect valid
+}
+
+@test 'R1 rows: real dates, printable findings, exact pairs, missing keys, duplicate keys' {
+  chela ts_bogus; expect partial 'chela: CH2 done not a timestamp'
+  chela findings_nul; expect partial 'chela: CH8 findings.md empty (no printable text)'
+  chela status_cross_a; expect partial 'chela: CH6 (completed, assistant_stopped) not a success'
+  field 'v["chela"] == {"ok": False, "status": "completed", "exit_reason": "assistant_stopped"}'
+  chela status_cross_b; expect partial 'chela: CH6 (stopped, done) not a success'
+  chela reason_bogus; expect partial "chela: CH6 exit_reason invalid 'bogus'"; field 'v["chela"]["exit_reason"] is None'
+  chela schema_missing; expect partial 'chela: CH5 schema missing'
+  chela exitcode_missing; expect partial 'chela: CH7 exit_code missing'
+  chela result_dupkey; expect partial 'chela: CH4 result.json unparseable'
+}
+
+@test 'R1 rows: every failing row is listed, skipped rows are named, exit 0 without a newline passes' {
+  chela done_missing exit1 findings_empty no_gptsol
+  expect partial 'chela: CH2 done missing' 'chela: CH3 exit.txt' 'chela: CH8 findings.md empty' 'chela: CH9 report never'
+  chela result_missing; expect partial 'chela: CH5-CH7 not evaluated (CH4 failed)'
+  chela exit_nonl; expect valid
+  fresh top_exit_nonl; run_v; expect valid
+  fresh done_missing; run_v; expect valid; field 'v["chela"] is None'
+}

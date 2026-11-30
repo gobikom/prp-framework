@@ -20,6 +20,7 @@ A stale validity.json is unlinked first; then the full doc, else a minimal void 
 one stderr VOID line is written. The process always exits 0. The session binding (F2/F3)
 is a consistency check, not a security boundary: that is PR-C precondition P6.
 """
+import datetime
 import json
 import math
 import os
@@ -276,13 +277,23 @@ def read_guard(out, reasons):
 def check_chela(out, cdir):
     """CH1-CH9: return ({"ok", "status", "exit_reason"}, reasons). A failure never voids."""
     info, bad = {"ok": False, "status": None, "exit_reason": None}, []
+    # CH1: open the last component relative to its parent, O_NOFOLLOW, so a trailing "/" or
+    # "/." cannot turn a symlinked chela dir into a followed one.
+    parent, base = os.path.split(cdir.rstrip("/"))
     try:
-        dfd = os.open(cdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        return info, ["chela: CH1 dir missing or not a directory"]
+        if base in ("", ".", ".."):
+            raise NotADirectoryError("no final component")
+        pfd = os.open(parent or ".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            dfd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)
+        finally:
+            os.close(pfd)
+    except OSError as e:
+        return info, ["chela: CH1 dir missing or not a directory (%s)" % (e.strerror or type(e).__name__)]
     try:
         try:
-            if not TIMESTAMP.match(read_capped("done", 4096, dfd)):
+            stamp = read_capped("done", 4096, dfd)
+            if not TIMESTAMP.match(stamp) or not is_time(stamp):
                 bad.append("chela: CH2 done not a timestamp")
         except (OSError, OverCap) as e:
             bad.append("chela: CH2 done %s" % why(e))
@@ -294,7 +305,8 @@ def check_chela(out, cdir):
             bad.append("chela: CH3 exit.txt %s" % why(e))
         result = None
         try:
-            result = json.loads(read_capped("result.json", 65536, dfd).decode("utf-8"))
+            result = json.loads(read_capped("result.json", 65536, dfd).decode("utf-8"),
+                                object_pairs_hook=no_duplicate_keys)
             if type(result) is not dict:
                 bad.append("chela: CH4 result.json not an object")
                 result = None
@@ -302,7 +314,9 @@ def check_chela(out, cdir):
             bad.append("chela: CH4 result.json %s" % why(e))
         except (ValueError, RecursionError):
             bad.append("chela: CH4 result.json unparseable")
-        if result is not None:
+        if result is None:
+            bad.append("chela: CH5-CH7 not evaluated (CH4 failed)")
+        else:
             for label, step in (("CH5", lambda: take(result, "schema", k_one, "CH5")),
                                 ("CH6", lambda: chela_pair(result, info)),
                                 ("CH7", lambda: take(result, "exit_code", k_zero, "CH7"))):
@@ -311,8 +325,9 @@ def check_chela(out, cdir):
                 except Void as v:
                     bad.append("chela: %s" % v)
         try:
-            if not read_capped("findings.md", MIB, dfd).decode("utf-8").strip():
-                bad.append("chela: CH8 findings.md empty")
+            text = read_capped("findings.md", MIB, dfd).decode("utf-8")
+            if not any(c.isprintable() and not c.isspace() for c in text):
+                bad.append("chela: CH8 findings.md empty (no printable text)")
         except (OSError, OverCap) as e:
             bad.append("chela: CH8 findings.md %s" % why(e))
         except UnicodeDecodeError:
@@ -326,6 +341,23 @@ def check_chela(out, cdir):
         bad.append("chela: CH9 report %s" % why(e))
     info["ok"] = not bad
     return info, bad
+
+
+def is_time(stamp):
+    """CH2: the shape matched; the date and time must also exist (no 2026-99-99T99:99:99Z)."""
+    try:
+        datetime.datetime.fromisoformat(stamp.decode("ascii").strip().replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def no_duplicate_keys(pairs):
+    """CH4: a repeated key would let the last value win silently; treat it as unparseable."""
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key")
+    return dict(pairs)
 
 
 def chela_pair(result, info):
@@ -410,7 +442,11 @@ def validate(out, argv):
             cost = None
     verdict, chela = "void" if reasons.items else "valid", None
     if chela_dir is not None:  # chela never voids the Claude part: that is the partial arm
-        chela, chela_bad = check_chela(out, chela_dir)
+        try:
+            chela, chela_bad = check_chela(out, chela_dir)
+        except Exception as e:  # keep the Claude verdict; a chela crash is a failing row
+            chela, chela_bad = {"ok": False, "status": None, "exit_reason": None}, [
+                "chela: internal error (%s)" % type(e).__name__]
         verdict = "partial" if verdict == "valid" and chela_bad else verdict
         for text in chela_bad:
             reasons.add(text)
