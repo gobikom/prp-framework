@@ -51,7 +51,9 @@ def rx(p):
     return re.compile(p + r"\Z")
 
 INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\x1f]{0,200}")
-GFMT = rx(r"(?!.*%G)[^\x00-\x1f]{0,200}")  # %G* makes git run gpg on the PR's signature data
+# %G* (also with git's %+ %- "% " modifiers) makes git run gpg on the PR's signature data
+GFMT = rx(r"(?!.*%[-+ ]?G)[^\x00-\x1f]{0,200}")
+CATCH = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2)
 TOOLS = ("Agent", "Task", "Bash", "Read", "Grep", "Glob", "Write", "Edit")
 AGENT_KEYS = ("description", "prompt", "model", "effort", "subagent_type")
 NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.][A-Za-z0-9:_.-]{0,63}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
@@ -326,7 +328,9 @@ def log(rec):
 
 def deny(reason, matched):
     """C3: one write of the deny JSON, the reason on stderr, exit 2 whatever happens."""
-    signal.alarm(0)  # a deny in progress is never re-entered by the time bound
+    signal.alarm(0)  # a deny in progress is never re-entered by the time bound or a signal
+    for sig in CATCH + (signal.SIGALRM,):
+        signal.signal(sig, signal.SIG_IGN)
     text = "prp-interrogate-guard: %s (matched: %s)\n%s" % (reason, matched, HINT)
     data = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                        "permissionDecision": "deny", "permissionDecisionReason": text}}).encode()
@@ -347,7 +351,7 @@ def record(tool, decision, matched, extra):
 def main():
     # Bounds every step (a stalled log fsync, a slow read): past it, deny rather than time out.
     signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # a killed guard must not fail open
+    for sig in CATCH:  # a killed guard must not fail open (SIGKILL/SIGSTOP cannot be caught: C2)
         signal.signal(sig, lambda *_: deny("guard interrupted by signal", "signal"))
     signal.alarm(TIME_BOUND)
     raw = sys.stdin.read()
@@ -356,12 +360,9 @@ def main():
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
     except ValueError as e:
-        m = RAW_TOOL.search(raw)
-        if not m:  # r3: an unreadable payload with no tool name is not ours to judge
-            warn("unreadable payload, no tool name: %s" % e)
-            return
+        m = RAW_TOOL.search(raw)  # with matcher "*" every unreadable payload denies (was r3)
         try:
-            record(m.group(1), "deny", "malformed payload", {"match_context": raw[:200]})
+            record(m.group(1) if m else None, "deny", "malformed payload", {"match_context": raw[:200]})
         except OSError as e2:
             warn("guard log unwritable: %s" % e2)
         deny("malformed payload", "payload")
@@ -375,6 +376,8 @@ def main():
         deny("guard log unwritable: %s" % e, matched or "guard-log")
     if denied:
         deny(reason, matched)
+    # The allow is logged: from here to os._exit(0) no signal or alarm may turn it into a deny.
+    signal.pthread_sigmask(signal.SIG_BLOCK, CATCH + (signal.SIGALRM,))
 
 if __name__ == "__main__":
     try:
