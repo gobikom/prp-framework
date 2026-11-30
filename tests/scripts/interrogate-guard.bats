@@ -281,18 +281,22 @@ PY
 agent() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[1], "tool_input": json.loads(sys.argv[2])}))' "$1" "$2")"; }
 last() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert eval(sys.argv[2]), r' "$LOG" "$1"; }
 denied_as() { [ "$status" -eq 2 ]; python3 -I -c 'import json,sys; h=json.loads(sys.argv[1])["hookSpecificOutput"]; assert h["permissionDecision"]=="deny" and "(matched: %s)" % sys.argv[2] in h["permissionDecisionReason"], h' "$output" "$1"; }
-# sig_guard SIGNAL: block the guard on stdin, then signal it once its TERM and HUP handlers are set.
+# sig_guard SIGNAL [PAYLOAD]: block the guard on stdin, signal it once its handlers are set (the
+# ALRM handler is installed last; a caught SIGNAL also needs its own bit), then write PAYLOAD if any.
 sig_guard() {
+  n=$(kill -l "$1") || return 1; need=$(( 1 << 13 ))
+  case "$1" in KILL|STOP|CHLD|WINCH|URG|CONT) ;; *) need=$(( need | (1 << (n - 1)) )) ;; esac
   rm -f "$BATS_TEST_TMPDIR/in"; mkfifo "$BATS_TEST_TMPDIR/in"
   python3 -I "$GUARD" < "$BATS_TEST_TMPDIR/in" > "$BATS_TEST_TMPDIR/out" 2> /dev/null & pid=$!
   exec 4> "$BATS_TEST_TMPDIR/in"
   ready=0
-  for _ in $(seq 600); do  # TERM, HUP and INT handlers (bash starts async children with INT ignored)
-    m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & 0x4003) == 0x4003 )) && { ready=1; break; }
+  for _ in $(seq 600); do
+    m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & need) == need )) && { ready=1; break; }
     sleep 0.1
   done
   (( ready )) || { kill -9 "$pid"; exec 4>&-; echo "guard handlers never installed" >&2; return 1; }
   kill -"$1" "$pid"
+  [ -n "${2:-}" ] && { printf %s "$2" >&4; exec 4>&-; }
   for _ in $(seq 300); do kill -0 "$pid" 2> /dev/null || break; sleep 0.1; done
   kill -0 "$pid" 2> /dev/null && { kill -9 "$pid"; echo "guard did not exit after SIG$1" >&2; }
   rc=0; wait "$pid" || rc=$?; exec 4>&-
@@ -343,6 +347,46 @@ sig_guard() {
 
 @test 'C1-9 SIGHUP, SIGINT and SIGQUIT deny with exit 2' {
   sig_guard HUP; denied_as signal; sig_guard INT; denied_as signal; sig_guard QUIT; denied_as signal
+}
+
+@test 'C1b-1 every catchable standard signal denies with exit 2' {
+  fails=""
+  for n in $(seq 31); do
+    name=$(kill -l "$n"); case "$name" in KILL|STOP|CHLD|WINCH|URG|CONT) continue ;; esac
+    want=signal; [ "$name" = ALRM ] && want=timeout
+    sig_guard "$name" && [ "$status" -eq 2 ] && denied_as "$want" 2> /dev/null || fails="$fails $name($status)"
+  done
+  [ -z "$fails" ] || { echo "not denied:$fails" >&2; return 1; }
+}
+
+@test 'C1b-2 SIGRTMIN and SIGRTMAX deny with exit 2' {
+  for name in RTMIN RTMAX; do sig_guard "$name"; denied_as signal; done
+}
+
+@test 'C1b-3 SIGTSTP denies with exit 2 and does not stop the guard' {
+  sig_guard TSTP; denied_as signal
+}
+
+@test 'C1b-4 SIGWINCH and SIGCHLD leave the verdict alone: a valid ls is allowed and logged' {
+  p=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": "ls"}}))' "$R")
+  for name in WINCH CHLD; do
+    sig_guard "$name" "$p"; [ "$status" -eq 0 ]; [ -z "$output" ]
+    last 'r["tool"]=="Bash" and r["decision"]=="allow" and r["command"]=="ls"'
+  done
+}
+
+@test 'C1b-5 CAUGHT is derived from valid_signals and used at all three sites' {
+  python3 -I - "$GUARD" <<'EOF'
+import importlib.util, inspect, re, signal as S, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+assert g.CAUGHT == frozenset(S.valid_signals()) - {S.SIGKILL, S.SIGSTOP, S.SIGCHLD, S.SIGWINCH, S.SIGURG, S.SIGCONT}
+src = re.sub(r"EXCLUDED = frozenset\(\(.*?\)\)", "", open(sys.argv[1]).read(), flags=re.S)
+assert not re.search(r"signal\.SIG[A-Z]*, signal\.SIG", src), "hand-written signal list"
+assert "for sig in CAUGHT:" in inspect.getsource(g.deny)
+m = inspect.getsource(g.main)
+assert "for sig in CAUGHT - {signal.SIGALRM}:" in m and "pthread_sigmask(signal.SIG_BLOCK, CAUGHT)" in m
+EOF
 }
 
 @test 'C1-10 cargo takes no -- tail' {

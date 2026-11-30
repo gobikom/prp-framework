@@ -7,7 +7,8 @@ of description, prompt, model, effort, subagent_type, the model is allowed, and 
 absent or exactly general-purpose; (c) for Bash the rules below hold (cargo takes no -- tail, a
 git --format=/--pretty= value has no %G); (d) every Agent/Task/Bash allow is logged before exit 0.
 Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
-SIGTERM, SIGHUP or SIGINT. Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
+every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
+Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -53,7 +54,14 @@ def rx(p):
 INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\x1f]{0,200}")
 # %G* (also with git's %+ %- "% " modifiers) makes git run gpg on the PR's signature data
 GFMT = rx(r"(?!.*%[-+ ]?G)[^\x00-\x1f]{0,200}")
-CATCH = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2)
+# Signal coverage is derived, never listed: every valid signal except those whose default action
+# neither ends nor stops the guard (CHLD/WINCH/URG are ignored, CONT continues) and KILL/STOP,
+# which cannot be caught (C2 keeps the guard out of reach of sandboxed code). A real interpreter
+# fault (SEGV/BUS/FPE/ILL raised by the guard itself) re-faults after the C handler and is out of
+# contract, like a kernel-blocked fsync; an externally sent one is caught and denies.
+EXCLUDED = frozenset((signal.SIGKILL, signal.SIGSTOP, signal.SIGCHLD, signal.SIGWINCH,
+                      signal.SIGURG, signal.SIGCONT))
+CAUGHT = frozenset(signal.valid_signals()) - EXCLUDED
 TOOLS = ("Agent", "Task", "Bash", "Read", "Grep", "Glob", "Write", "Edit")
 AGENT_KEYS = ("description", "prompt", "model", "effort", "subagent_type")
 NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.][A-Za-z0-9:_.-]{0,63}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
@@ -329,7 +337,7 @@ def log(rec):
 def deny(reason, matched):
     """C3: one write of the deny JSON, the reason on stderr, exit 2 whatever happens."""
     signal.alarm(0)  # a deny in progress is never re-entered by the time bound or a signal
-    for sig in CATCH + (signal.SIGALRM,):
+    for sig in CAUGHT:
         signal.signal(sig, signal.SIG_IGN)
     text = "prp-interrogate-guard: %s (matched: %s)\n%s" % (reason, matched, HINT)
     data = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
@@ -350,9 +358,9 @@ def record(tool, decision, matched, extra):
 
 def main():
     # Bounds every step (a stalled log fsync, a slow read): past it, deny rather than time out.
-    signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
-    for sig in CATCH:  # a killed guard must not fail open (SIGKILL/SIGSTOP cannot be caught: C2)
+    for sig in CAUGHT - {signal.SIGALRM}:  # a signalled guard must not fail open
         signal.signal(sig, lambda *_: deny("guard interrupted by signal", "signal"))
+    signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
     signal.alarm(TIME_BOUND)
     raw = sys.stdin.read()
     try:
@@ -377,7 +385,7 @@ def main():
     if denied:
         deny(reason, matched)
     # The allow is logged: from here to os._exit(0) no signal or alarm may turn it into a deny.
-    signal.pthread_sigmask(signal.SIG_BLOCK, CATCH + (signal.SIGALRM,))
+    signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
 
 if __name__ == "__main__":
     try:
