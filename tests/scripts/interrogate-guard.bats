@@ -510,3 +510,7 @@ g.os.write = w'
   PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/no/such/dir/log" gt 'rm x'
   denied_as rm; [[ "$output" == *'guard log unwritable'* ]]; [[ "$output" == *'not in the table'* ]]
 }
+
+@test 'C2b-B1 the guard allows the exact wait command the runner prompt gives' {
+  printf 'echo x\n' > "$S/.chela-wait.sh"; gt "bash $S/.chela-wait.sh"; [ "$status" -eq 0 ]; [ -z "$output" ]
+}

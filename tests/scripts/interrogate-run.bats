@@ -10,7 +10,7 @@ setup() {
   T=$BATS_TEST_TMPDIR; A=$T/author; OUT=$T/out; BIN=$T/bin; S=$T/out/scratch
   mkdir -p "$A" "$BIN" "$T/home/.ssh" "$T/home/.config/gh" "$T/home/.task-state" "$T/home/.chela/codex-auth"
   echo key > "$T/home/.ssh/id_ed25519"; echo cred > "$T/cred"
-  printf '#!/bin/sh\nexit 0\n' > "$T/adapter"; chmod +x "$T/adapter"
+  printf '#!/bin/sh\n"$@" < /dev/null > /dev/null 2>&1; echo "hook-rc=$?"\n' > "$T/adapter"; chmod +x "$T/adapter"
   git -C "$A" init -q; git -C "$A" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
   B=$(git -C "$A" rev-parse HEAD); echo x > "$A/f"; git -C "$A" add f
   git -C "$A" -c user.name=t -c user.email=t@t commit -q -m 'feat: the change'; H=$(git -C "$A" rev-parse HEAD)
@@ -86,7 +86,7 @@ only_path() {
 
 @test 'R10 claude gets the fixed argv, with an empty setting-sources and never safe-mode' {
   go --chela-model none; final 'done'
-  for a in -p --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --strict-mcp-config --settings "$OUT/guard/settings.json" \
+  for a in -p --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --strict-mcp-config --settings "$OUT/settings.json" \
     --add-dir "$S" --permission-mode bypassPermissions --output-format stream-json --verbose; do grep -qxF -- "$a" "$S/.probe/argv"; done
   grep -A1 -xF -- --setting-sources "$S/.probe/argv" | tail -n1 | grep -qx ''; ! grep -q 'safe-mode' "$S/.probe/argv"
 }
@@ -96,7 +96,7 @@ only_path() {
   python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); assert list(s)==["hooks"] and list(s["hooks"])==["PreToolUse"], s
 h=s["hooks"]["PreToolUse"]; assert len(h)==1 and h[0]["matcher"]=="*", h
 c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2],"timeout":30}], c' \
-    "$OUT/guard/settings.json" "$REPO_ROOT/scripts/review/interrogate/guard-hook.py"
+    "$OUT/settings.json" "$REPO_ROOT/scripts/review/interrogate/guard-hook.py"
 }
 
 @test 'R12 the scratch work is committed and its SHA recorded' {
@@ -119,7 +119,9 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 }
 
 @test 'R16 the happy path with the chela stub is valid' {
-  go; final 'done — verdict=valid'; grep -qx 'exit=0' "$OUT/chela/exit.txt"; [ -s "$OUT/chela/done" ]; [ ! -e "$OUT/chela/wt" ]
+  go; final 'done — verdict=valid'; grep -qx 'exit=0' "$OUT/chela/exit.txt"; [ -s "$OUT/chela/done" ]; gpt 'gpt-sol: exit=0'
+  [ -f "$OUT/chela/findings.md" ] && [ -f "$OUT/chela/result.json" ]; grep -qx 'hook-rc=2' "$OUT/chela/findings.md"; tar -tzf "$OUT/chela-leftover.tgz" >/dev/null
+  [ ! -e "$OUT/chela-work" ]
 }
 
 @test 'R17 a missing hook adapter or codex-auth skips gpt-sol and the verdict is partial' {
@@ -131,7 +133,7 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 @test 'R18 chela runs in the same profile: no host secrets, no tokens' {
   conf "STUB_PATHS='$HOME/.ssh $HOME/.task-state $A'"
   GH_TOKEN=a ANTHROPIC_API_KEY=d go; final 'done — verdict=valid'
-  [ "$(grep -c '^absent' "$OUT/chela/.probe/paths")" = 3 ]; ! grep -qE '^(GH_TOKEN|ANTHROPIC_API_KEY)=' "$OUT/chela/.probe/env"
+  [ "$(grep -c '^absent' "$OUT/chela/findings.md")" = 3 ]; ! grep -qxE 'GH_TOKEN|ANTHROPIC_API_KEY' "$OUT/chela/findings.md"
 }
 
 @test 'R19 a timed-out claude voids with the exit code in the reason' {
@@ -149,4 +151,59 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 
 @test 'C2b-M2b a guard dir planted as a symlink voids before anything starts' {
   PRP_INTERROGATE_RUN_TEST_PLANT_GUARD=1 go --chela-model none; final 'void — guard log not prepared'; [ ! -e "$S" ]
+}
+
+# C2b R1 fix rows: no host step through a sandbox-writable path (plan interrogate-c2b-r1fix-20261201).
+plant() {
+  conf "STUB_PLANT='$1'" "STUB_CANARY=$T/canary" "STUB_CANARY_DIR=$T/cdir" "STUB_HOST_REPO=$T/hostrepo"
+  echo ORIGINAL > "$T/canary"; mkdir -p "$T/cdir/scratch/a" "$T/hostrepo"; : > "$T/cdir/scratch/a/CACHEDIR.TAG"
+  git -C "$T/hostrepo" init -q; echo SECRET-CANARY-42 > "$T/hostrepo/.env"
+}
+
+@test 'C2b-A1 a findings.md planted as a link to a host file leaves that file unchanged' {
+  plant a1; go; final 'done — verdict=partial'; [ "$(cat "$T/canary")" = ORIGINAL ]; [ ! -L "$OUT/chela/findings.md" ]
+}
+
+@test 'C2b-A2 exit.txt and done planted as links create or truncate no host file' {
+  plant a2; go; final 'done'; [ "$(cat "$T/canary")" = ORIGINAL ]; [ ! -e "$T/canary.new" ]
+  [ -f "$OUT/chela/exit.txt" ] && [ ! -L "$OUT/chela/exit.txt" ] && [ -f "$OUT/chela/done" ] && [ ! -L "$OUT/chela/done" ]
+}
+
+@test 'C2b-A3 a wt replaced by a link to a host repo leaks none of its files into the out dir' {
+  plant a3; go; final 'done'; mkdir "$T/x"; tar -xzf "$OUT/chela-leftover.tgz" -C "$T/x" 2>/dev/null || true
+  ! grep -rqF SECRET-CANARY-42 "$OUT" "$T/x"
+}
+
+@test 'C2b-A4 a .interrogate replaced by a link to a host dir leaves that dir intact' {
+  plant a4; go; final 'done'; [ -f "$T/cdir/scratch/a/CACHEDIR.TAG" ]
+}
+
+@test 'C2b-A5 chela sees neither scratch nor its output dir; claude does not see the chela work dir' {
+  conf "STUB_PATHS='$S $OUT/chela $OUT/chela-work'"; go; final 'done — verdict=valid'
+  grep -qx "absent $OUT/chela-work" "$S/.probe/paths"; grep -qx "absent $S" "$OUT/chela/findings.md"
+  grep -qx "absent $OUT/chela" "$OUT/chela/findings.md"
+}
+
+@test 'C2b-B2 the scratch wait script prints DONE once done appears and WAITING within its bound' {
+  go; final 'done'; rm "$OUT/chela/done"; (sleep 2; date > "$OUT/chela/done") &
+  run bash "$S/.chela-wait.sh" 30; [ "$status" -eq 0 ]; [ "$output" = 'DONE exit=0' ]
+  rm "$OUT/chela/done"; run bash "$S/.chela-wait.sh" 6; [ "$status" -eq 0 ]; [[ "$output" == 'WAITING ('*'s)' ]]
+}
+
+@test 'C2b-S1 SIGTERM to the runner prints one void interrupted line and leaves no stub running' {
+  tok=stubsleep-$$-$BATS_TEST_NUMBER; conf STUB_SLEEP=1 "STUB_TOKEN=${tok#stubsleep-}"
+  bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "$OUT" > "$T/o" 2> "$T/e" & rp=$!
+  for _ in $(seq 150); do [ "$(pgrep -fc "$tok")" -ge 2 ] && break; sleep 0.2; done
+  [ "$(pgrep -fc "$tok")" -ge 2 ]; t0=$SECONDS; kill -TERM "$rp"; wait "$rp" || true; (( SECONDS - t0 < 15 ))
+  [ "$(grep -c '^INTERROGATE: ' "$T/o")" = 1 ]; [ "$(tail -n1 "$T/o")" = 'INTERROGATE: void — interrupted' ]
+  sleep 1; [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]
+}
+
+@test 'C2b-S2 settings.json is read-only inside the sandbox' {
+  conf "STUB_WRITES='$OUT/settings.json'"; go --chela-model none; final 'done'
+  grep -qx "fail $OUT/settings.json" "$S/.probe/writes"; python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$OUT/settings.json"
+}
+
+@test 'C2b-E1 chela leaving no untracked files gives a valid empty leftover archive and no void' {
+  plant empty; go; final 'done — verdict=partial'; [ -z "$(tar -tzf "$OUT/chela-leftover.tgz")" ]; [ ! -e "$OUT/chela-work" ]
 }

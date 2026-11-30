@@ -5,22 +5,27 @@
 # Prints exactly one final line, INTERROGATE: skipped — <why> | void — <why> | done — verdict=<v> report=<path>,
 # and exits 0 (2 on bad arguments). ADVISORY output: never paste it into a PR comment (ops#144).
 #
-# Invariant: the child (claude, its adversaries, chela, everything they start) sees only: read-only
-# /usr, the named /etc files, R (the private clone), the claude/chela/bats package roots, this script
-# dir, the credential file (and the chela codex-auth dir); read-write S=$OUT/scratch, $OUT/guard and
-# $OUT/cargo-target, a private /tmp and $HOME. The env is exactly the --setenv whitelist below. Every
-# precondition that fails voids before the child starts. $OUT is canonicalised once (realpath -e);
-# $OUT/guard is created here (never pre-existing, never a link) and guard.log is a fresh regular
-# 0600 file with one link. Evidence (stream.jsonl, stderr.log, exit.txt, evidence.json, the copied
-# guard.log and report) is written by this script outside the sandbox; the scratch commit (P7) runs
-# inside the same sandbox, so repo config in S/wt never executes on the host.
+# Invariant: the child (claude, its adversaries, everything they start) sees only: read-only /usr, the
+# named /etc files, R (the private clone), the claude/bats package roots, this script dir, the credential
+# file, $OUT/settings.json and $OUT/chela; read-write S=$OUT/scratch, $OUT/guard and $OUT/cargo-target, a
+# private /tmp and $HOME. chela gets the same base profile without S, $OUT/chela or settings.json, plus its
+# package root, the codex-auth dir and the hook adapter read-only and $OUT/chela-work read-write. The env
+# is the --setenv whitelist (chela also gets CHELA_HOME and its own TMPDIR/SCRATCH). A failing
+# precondition voids (claude missing: skipped; chela missing: gpt-sol skipped) before the child starts.
+# $OUT is canonicalised once; $OUT/guard is created here and guard.log is a fresh 0600 file, one link.
+# Host steps: inside a dir a sandbox can write, the host writes only before that sandbox starts, reads
+# only after every sandbox exited and only a path checked -f and ! -L, and deletes only with rm -rf
+# after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
+# $OUT/chela (chela's outputs arrive as capped bytes on a pipe, chela-adversary.sh). The scratch
+# commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host.
 # Residuals (accepted): r1 runner-row code (bash/node/python3/bats/cargo/npm) is not inspected, only
-# sandboxed; r2 Write/Edit paths are not guarded (S is the only rw tree); r3 an unreadable payload
-# with no tool name is allowed; r4 repo-config execution is neutralised by the env and local config
-# only; r5 guard false positives; r6 the network is open (the model API needs it): code inside can
-# send what it reads, and the read-only credential file is the one secret inside. A torn guard.log
-# line voids the run (fail closed). The guard log is forgeable from inside: it is a consistency
-# check; validate.py counts on stream.jsonl, which this script writes.
+# sandboxed; r2 Write/Edit paths are not guarded (S, $OUT/guard incl. guard.log, and $OUT/cargo-target
+# are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
+# repo-config execution is neutralised by the env and local config, and host git never runs on a
+# sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
+# inside can send what it reads; the secrets inside are the read-only claude credential file and, for
+# chela, the codex-auth dir. A torn guard.log line voids the run (fail closed). The guard log is
+# forgeable from inside: a consistency check; validate.py counts on stream.jsonl, written here.
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env: PRP_INTERROGATE_RUN_TEST_TOUCH_AUTHOR=1 (R14), PRP_INTERROGATE_RUN_TEST_PLANT_GUARD=1 (C2b-M2b).
@@ -43,7 +48,7 @@ MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -s
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
    && $TMO =~ ^[0-9]+[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
-for f in timing.json stream.jsonl guard scratch; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
+for f in timing.json stream.jsonl guard scratch settings.json chela chela-work; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 final() { printf 'INTERROGATE: %s\n' "$1"; exit 0; }
@@ -65,9 +70,10 @@ GD=$OUT/guard; LOG=$GD/guard.log; S=$OUT/scratch
 
 CLONE_ID=""
 cleanup() {
-  rm -rf -- "$OUT/cargo-target"
+  rm -rf -- "$OUT/cargo-target" "$OUT/chela-work"
   [ -d "$S" ] && find "$S" -name CACHEDIR.TAG -printf '%h\0' 2>/dev/null | xargs -0 -r rm -rf --
-  [ -z "$CLONE_ID" ] || (cd "$REPO" && bash "$HERE/../review-clone.sh" remove "$PR" "$CLONE_ID") >/dev/null 2>&1
+  [ -z "$CLONE_ID" ] || (cd "$REPO" && bash "$HERE/../review-clone.sh" remove "$PR" "$CLONE_ID") >/dev/null 2>&1 \
+    || echo "interrogate: review-clone remove failed (id=$CLONE_ID)" >&2
 }
 trap cleanup EXIT
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
@@ -80,70 +86,86 @@ R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_I
   && git -C "$S/wt" config core.hooksPath /dev/null && git -C "$S/wt" config core.fsmonitor false; } >/dev/null 2>&1 \
   || final "void — scratch worktree not prepared"
 
-# sandbox_args: one profile for claude, chela and the scratch commit
+# PROF: the profile shared by claude and chela; SB (claude, P7) and CSB (chela) extend it separately
 source "$HERE/../resolve-pkg-root.sh"
-SB=(--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --clearenv
+PROF=(--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --clearenv
     --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME")
 for p in /etc/resolv.conf /etc/nsswitch.conf /etc/hosts /etc/ssl /etc/passwd /etc/group /run/systemd/resolve; do
-  [ -e "$p" ] && SB+=(--ro-bind "$p" "$p")
+  [ -e "$p" ] && PROF+=(--ro-bind "$p" "$p")
 done
-mount_tool() {  # mount_tool CMD ARRAY: bind CMD's package root and bin dir read-only; sets TOOL_BIN
+mount_tool() {  # mount_tool CMD ARRAY: bind CMD's package root (and its bin dir if outside) read-only; sets TOOL_BIN
   local bin res root; local -n into=$2
   bin=$(command -v "$1") && res=$(readlink -f -- "$bin") && root=$(resolve_pkg_root "${res%/*}") || return 1
   TOOL_BIN=${bin%/*}; into+=(--ro-bind "$root" "$root")
   [[ $TOOL_BIN == "$root"* ]] || into+=(--ro-bind "$TOOL_BIN" "$TOOL_BIN")
 }
-mount_tool claude SB || final "void — claude package root not resolvable"
-PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
-SB+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
-     --bind "$S" "$S" --bind "$GD" "$GD" --bind "$OUT/cargo-target" "$OUT/cargo-target"
+PROF+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
+     --bind "$GD" "$GD" --bind "$OUT/cargo-target" "$OUT/cargo-target"
      --setenv HOME "$HOME" --setenv LANG C.UTF-8 --setenv TMPDIR "$S/tmp" --setenv USER "${USER:-$(id -un)}"
      --setenv CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS 0 --setenv GIT_OPTIONAL_LOCKS 0 --setenv GIT_TERMINAL_PROMPT 0
      --setenv GIT_CONFIG_GLOBAL /dev/null --setenv GIT_CONFIG_NOSYSTEM 1 --setenv GIT_PAGER cat --setenv PAGER cat
      --setenv CARGO_TARGET_DIR "$OUT/cargo-target" --setenv CARGO_BUILD_JOBS 2
      --setenv PRP_INTERROGATE_ALLOWED_MODELS "$MODELS" --setenv PRP_INTERROGATE_GUARD_LOG "$LOG"
      --setenv PRP_INTERROGATE_SCRATCH "$S" --setenv PRP_INTERROGATE_ROOT "$R")
+SB=("${PROF[@]}"); CSB=("${PROF[@]}")
+mount_tool claude SB || final "void — claude package root not resolvable"
+PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
 NPROC=$(( $(ps -L -u "$(id -u)" --no-headers | wc -l) + 600 ))
 ULIM=(/usr/bin/bash -c 'ulimit -u "$1" || exit 1; shift; exec "$@"' -- "$NPROC")
 
 python3 -I -c 'import json, sys; json.dump({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type":
   "command", "command": "python3 -I " + sys.argv[1], "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
-  "$HERE/guard-hook.py" "$GD/settings.json" || final "void — settings not written"
+  "$HERE/guard-hook.py" "$OUT/settings.json" || final "void — settings not written"
+SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
 
-GPT="none"; CPID=""; CH_ARGS=()
+GPT="none"; CPID=""; KPID=""; CH_ARGS=()
+interrupted() {  # kill only what this script started, by PID (claude) and process group (chela)
+  trap '' INT TERM HUP
+  [ -n "$KPID" ] && kill -TERM "$KPID" 2>/dev/null
+  [ -n "$CPID" ] && kill -TERM -- "-$CPID" 2>/dev/null
+  wait
+  final "void — interrupted"
+}
+trap interrupted INT TERM HUP
 if [ "$CHELA_MODEL" != none ]; then
-  CH_ARGS=(--expect-chela "$OUT/chela"); mkdir -m 700 -- "$OUT/chela" || final "void — chela dir not prepared"
+  CH_ARGS=(--expect-chela "$OUT/chela")
+  mkdir -m 700 -- "$OUT/chela" "$OUT/chela-work" || final "void — chela dir not prepared"
+  SB+=(--ro-bind "$OUT/chela" "$OUT/chela")
   AUTH=$(realpath -e -- "$HOME/.chela/codex-auth" 2>/dev/null) || AUTH=""
   ADAPTER=${CHELA_HOOK_ADAPTER:-$HOME/ops/scripts/chela-hook-adapter.sh}
-  CSB=("${SB[@]}"); SB+=(--ro-bind "$OUT/chela" "$OUT/chela")
   if mount_tool chela CSB; then CSB+=(--setenv PATH "$TOOL_BIN:/usr/bin"); else GPT="skipped — chela CLI not found"; fi
   [ -n "$AUTH" ] || GPT="skipped — codex-auth missing"
   [ -x "$ADAPTER" ] || GPT="skipped — chela hook adapter missing"
   if [ "$GPT" = none ]; then
-    CSB+=(--ro-bind "$AUTH" "$AUTH" --bind "$OUT/chela" "$OUT/chela" --ro-bind "$ADAPTER" "$ADAPTER")
+    CSB+=(--ro-bind "$AUTH" "$AUTH" --bind "$OUT/chela-work" "$OUT/chela-work" --ro-bind "$ADAPTER" "$ADAPTER")
     git -C "$R" log --format=%B "$BASE..$HEAD" > "$OUT/chela-intent.txt" 2>/dev/null
-    bash "$HERE/chela-adversary.sh" start --src "$R" --head "$HEAD" --base "$BASE" --dir "$OUT/chela" \
-      --intent-file "$OUT/chela-intent.txt" --model "$CHELA_MODEL" --adapter "$ADAPTER" -- "${CSB[@]}" \
-      > "$OUT/chela-launcher.log" 2>&1 &
+    setsid bash "$HERE/chela-adversary.sh" start --src "$R" --head "$HEAD" --base "$BASE" --work "$OUT/chela-work" \
+      --dir "$OUT/chela" --leftover "$OUT/chela-leftover.tgz" --intent-file "$OUT/chela-intent.txt" \
+      --model "$CHELA_MODEL" --adapter "$ADAPTER" -- "${CSB[@]}" > "$OUT/chela-launcher.log" 2>&1 &
     CPID=$!; GPT="started"
   fi
 fi
 SB+=(--setenv PATH "$PATHV:/usr/bin" --chdir "$S/wt")
+# the wait script lives in S (the guard runs bash only for scratch files); written before claude starts
+printf '#!/usr/bin/env bash\n# wait for gpt-sol: prints DONE <exit.txt> or WAITING (<n>s) within max seconds\nmax=${1:-100} t=0\nwhile [ ! -e %q ] && [ "$t" -lt "$max" ]; do sleep 5; t=$((t + 5)); done\nif [ -e %q ]; then echo "DONE $(cat %q 2>/dev/null)"; else echo "WAITING (${t}s)"; fi\n' \
+  "$OUT/chela/done" "$OUT/chela/done" "$OUT/chela/exit.txt" > "$S/.chela-wait.sh" || final "void — wait script not written"
 
 INTENT=$(git -C "$R" log --format=%B "$BASE..$HEAD" 2>/dev/null)
 PROMPT="Interrogate the change $BASE..$HEAD in the git worktree $S/wt (detached at $HEAD; the clone $R is read-only).
 Reviewers: $REVIEWERS. Fan out one adversary per entry with the Agent tool, passing that model and effort.
-$([ -n "$CPID" ] && echo "A gpt-sol adversary runs outside this session: wait with 'bash $HERE/chela-adversary.sh wait $OUT/chela 540' until it prints DONE, then verify $OUT/chela/findings.md like the others.")
+$([ -n "$CPID" ] && echo "A gpt-sol adversary runs outside this session: wait with 'bash $S/.chela-wait.sh' (it returns within 100 s); re-run it until it prints DONE, then verify $OUT/chela/findings.md like the others.")
 Re-run every finding's command and keep only those that reproduce. Write the report to $S/interrogate-report.md, headed: ADVISORY — not a review pass; do not paste into PR comments (ops#144).
 Intent, from the commit messages:
 $INTENT"
 listing() { find "$REPO" -path "$REPO/.git" -prune -o -printf '%P\t%s\t%T@\n' 2>/dev/null | sort | sha256sum; }
 BEFORE=$(listing)
+# in the background, so a signal runs the trap at once instead of after claude returns
 nice -n 19 timeout "$TMO" bwrap "${SB[@]}" -- "${ULIM[@]}" claude -p "$PROMPT" --model "$SESSION_MODEL" \
   --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --setting-sources "" --strict-mcp-config \
-  --settings "$GD/settings.json" --add-dir "$S" --permission-mode bypassPermissions \
-  --output-format stream-json --verbose > "$OUT/stream.jsonl" 2> "$OUT/stderr.log" < /dev/null
-rc=$?
+  --settings "$OUT/settings.json" --add-dir "$S" --permission-mode bypassPermissions \
+  --output-format stream-json --verbose > "$OUT/stream.jsonl" 2> "$OUT/stderr.log" < /dev/null &
+KPID=$!
+wait "$KPID"; rc=$?
 echo "exit=$rc" > "$OUT/exit.txt"
 [ -n "$CPID" ] && { wait "$CPID"; GPT="exit=$(sed -n 's/^exit=//p' "$OUT/chela/exit.txt" 2>/dev/null)"; }
 
