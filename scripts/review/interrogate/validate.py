@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Post-run validity check for an interrogate run (agent-devops#1456, PR-B3 v2).
 
-Usage: validate.py <out> [--expect-models opus,sonnet] [--expect-chela <out>/chela]
+Usage: validate.py <out> [--expect-models opus,sonnet]
 The default models are the constant opus,sonnet; PRP_INTERROGATE_ALLOWED_MODELS is not read.
+--expect-chela is reserved: it is a usage error (VOID) until PR-B3c adds chela validation.
 
-Invariant: verdict "valid" only if every field the validator consults is present, of the
-exact type, and holds a value from the closed set of its Field Contract row (F1-F18 in the
-PR-B3 v2 plan; each read below is tagged with its row). Absence, a wrong type or an unlisted
-value is never success: it adds a reason naming the file, line and field, and voids the run.
-"partial" means only the chela part failed. Input-derived tokens reach stdout only if they
-match MODEL_RE; in reasons they go through repr() capped at 80 characters.
+Invariant: parsed JSON is read only through take()/take_opt(). take returns obj[key] only if
+obj is a dict, key is present, and the value passes the kind's exact check (bool is never an
+int); otherwise it raises Void(label). take_opt differs only in that an absent key gives the
+row's default. A Void names its Field Contract row (F1-F18 of the PR-B3 v2 plan) and voids
+the run. Every top-level Agent/Task call that names a model must complete (F18).
+Input-derived tokens reach stdout only if they match MODEL_RE; in reasons they go through
+repr() capped at 80 characters.
 
 A stale validity.json is unlinked first; then the full doc, else a minimal void doc, else
 one stderr VOID line is written. The process always exits 0. The session binding (F2/F3)
@@ -30,16 +32,52 @@ CAP, READ_CAP = 5, 4096
 DENY_KEYS = ("t", "tool", "matched", "match_context", "command")
 
 
-def say(fd, text):
-    try:
-        os.write(fd, (text + "\n").encode("utf-8", "replace"))
-    except OSError:
-        pass
+class Void(Exception):
+    def __init__(self, label, detail):
+        super().__init__("%s %s" % (label, detail))
+        self.label = label
 
 
 def show(value):
     """An input-derived token for a reason: repr, capped at 80 characters."""
     return repr(value)[:80]
+
+
+# Kinds: exact checks on a present value (type() is exact, so bool never passes as int).
+def k_str(v): return type(v) is str and v != ""
+def k_dict(v): return type(v) is dict
+def k_list(v): return type(v) is list
+def k_parent(v): return v is None or k_str(v)
+def k_model(v): return type(v) is str and MODEL_RE.fullmatch(v) is not None
+def k_false(v): return v is False
+def k_any(v): return True
+def one_of(*allowed): return lambda v: type(v) is str and v in allowed
+
+
+def take(obj, key, kind, label):
+    """The only read of parsed JSON: obj[key] if obj is a dict, key present and kind(value)."""
+    if type(obj) is not dict:
+        raise Void(label, "not an object")
+    if key not in obj:
+        raise Void(label, "%s missing" % key)
+    value = obj[key]
+    if not kind(value):
+        raise Void(label, "%s invalid %s" % (key, show(value)))
+    return value
+
+
+def take_opt(obj, key, kind, label, default=None):
+    """take(), except that an absent key gives the row's default (present and bad still voids)."""
+    if type(obj) is dict and key not in obj:
+        return default
+    return take(obj, key, kind, label)
+
+
+def say(fd, text):
+    try:
+        os.write(fd, (text + "\n").encode("utf-8", "replace"))
+    except OSError:
+        pass
 
 
 def unlink_quiet(path):
@@ -75,13 +113,13 @@ def write_validity(out, doc):
 
 def void_doc(reason):
     return {"verdict": "void", "reasons": [reason], "models_spawned": [], "evidence": {},
-            "guard_denies": {"count": 0, "first": []}, "chela": None,
-            "cost_usd_claude": None, "stream_lines": 0, "unparsed_lines": 0}
+            "guard_denies": {"count": 0, "first": []}, "cost_usd_claude": None,
+            "stream_lines": 0, "unparsed_lines": 0}
 
 
 def open_regular(path):
     """F17: open without following a symlink or blocking on a FIFO; regular files only."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)  # F17
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("%s: not a regular file" % os.path.basename(path))
@@ -89,11 +127,6 @@ def open_regular(path):
     except BaseException:
         os.close(fd)
         raise
-
-
-def read_small(path):
-    with open_regular(path) as f:
-        return f.read(READ_CAP).decode("utf-8")
 
 
 def file_size(path):
@@ -105,261 +138,188 @@ def file_size(path):
         return None
 
 
-def file_contains(path, needle):
-    needle, tail = needle.encode(), b""
-    with open_regular(path) as f:
-        while True:
-            chunk = f.read(1 << 20)
-            if not chunk:
-                return False
-            if needle in tail + chunk:
-                return True
-            tail = chunk[-(len(needle) - 1):]
-
-
-def capped(reasons, label, lines, what):
-    for n in lines[:CAP]:
-        reasons.append("%s line %d: %s" % (label, n, what))
-    if len(lines) > CAP:
-        reasons.append("%s: (+%d more) lines: %s" % (label, len(lines) - CAP, what))
-
-
-def jsonl(path, label, reasons):
-    """Yield (n, dict or None); F1/F11: a line that is not a JSON object is a reason."""
-    bad = []
+def jsonl(path, label):
+    """Yield (n, value or Void) per line: F1/F11, a line that is not a JSON object is a Void."""
     with open_regular(path) as f:
         for n, raw in enumerate(f, 1):
             try:
                 d = json.loads(raw.decode("utf-8"))
             except (ValueError, RecursionError):
                 d = None
-            if not isinstance(d, dict):
-                bad.append(n)
-                d = None
-            yield n, d
-    capped(reasons, label, bad, "unparseable")
+            yield n, d if k_dict(d) else Void(label, "unparseable")
+
+
+class Reasons:
+    """Collects reasons; at most CAP lines per (file, row) are listed, the rest are counted."""
+    def __init__(self):
+        self.items, self.seen = [], {}
+
+    def add(self, text):
+        self.items.append(text)
+
+    def line(self, name, n, void):
+        row = void.label
+        count = self.seen[(name, row)] = self.seen.get((name, row), 0) + 1
+        if count <= CAP:
+            self.items.append("%s line %d: %s" % (name, n, void))
+        elif count == CAP + 1:
+            self.items.append("%s: more lines with %s" % (name, row))
 
 
 def walk_stream(out, reasons, info):
     """Return ({tool_use_id: model or None}, {tool_use_id: set(status)}, last result event)."""
-    calls, status, last = {}, {}, None
-    session, init = None, False
-    bad = {k: [] for k in ("session_id missing", "session_id differs", "parent_tool_use_id missing",
-                           "parent_tool_use_id invalid", "tool_use id missing", "tool_use id duplicate",
-                           "task_notification tool_use_id or status missing")}
+    calls, status, last, session, init = {}, {}, None, None, False
     try:
-        for n, d in jsonl(os.path.join(out, "stream.jsonl"), "stream.jsonl", reasons):
+        for n, d in jsonl(os.path.join(out, "stream.jsonl"), "F1"):
             info["stream_lines"] = n
-            if d is None:
-                info["unparsed_lines"] += 1
-                continue
-            sid = d["session_id"] if "session_id" in d else None  # F2
-            if not isinstance(sid, str) or not sid:
-                bad["session_id missing"].append(n)
-            elif session is None:
-                session = sid
-            elif sid != session:
-                bad["session_id differs"].append(n)
-            kind, sub = d.get("type"), d.get("subtype")  # F1 (event kind; unknown kinds are ignored)
-            if kind == "system" and sub == "init":  # F3
-                init = True
-            elif kind == "assistant":
-                if "parent_tool_use_id" not in d:  # F4
-                    bad["parent_tool_use_id missing"].append(n)
-                    continue
-                parent = d["parent_tool_use_id"]  # F4
-                if parent is not None and not isinstance(parent, str):
-                    bad["parent_tool_use_id invalid"].append(n)
-                    continue
-                if parent is not None:
-                    continue  # nested: only top-level adversaries count
-                msg = d.get("message")  # F5 (no message: no call, which fails F18)
-                blocks = msg.get("content") if isinstance(msg, dict) else None  # F5
-                for b in blocks if isinstance(blocks, list) else []:
-                    if not (isinstance(b, dict) and b.get("type") == "tool_use"  # F5
-                            and b.get("name") in AGENT_TOOLS):  # F5
-                        continue
-                    tid = b.get("id")  # F5
-                    if not isinstance(tid, str) or not tid:
-                        bad["tool_use id missing"].append(n)
-                        continue
-                    if tid in calls:
-                        bad["tool_use id duplicate"].append(n)
-                        continue
-                    inp = b.get("input")  # F6
-                    model = inp["model"] if isinstance(inp, dict) and "model" in inp else None  # F6
-                    if model is not None and not (isinstance(model, str) and MODEL_RE.fullmatch(model)):
-                        reasons.append("stream.jsonl line %d: model invalid %s" % (n, show(model)))
-                        model = None
-                    calls[tid] = model
-            # F8: user events (sync results) are never read; completion is F7 only.
-            elif kind == "system" and sub == "task_notification":  # F7
-                tid, st = d.get("tool_use_id"), d.get("status")  # F7
-                if not (isinstance(tid, str) and isinstance(st, str)):
-                    bad["task_notification tool_use_id or status missing"].append(n)
-                elif st != DONE and st not in FAILED:
-                    reasons.append("stream.jsonl line %d: unknown status %s" % (n, show(st)))
-                else:
+            try:
+                if isinstance(d, Void):
+                    info["unparsed_lines"] += 1
+                    raise d
+                sid = take(d, "session_id", k_str, "F2")
+                session = session or sid
+                if sid != session:
+                    raise Void("F2", "session_id differs from the first event")
+                kind = take(d, "type", k_str, "F1")
+                sub = take_opt(d, "subtype", k_str, "F1")
+                if kind == "system" and sub == "init":  # F3
+                    init = True
+                elif kind == "assistant" and take(d, "parent_tool_use_id", k_parent, "F4") is None:
+                    msg = take(d, "message", k_dict, "F5.message")
+                    for block in take(msg, "content", k_list, "F5.content"):
+                        if take(block, "type", k_str, "F5.content") != "tool_use":
+                            continue
+                        if take(block, "name", k_str, "F5") not in AGENT_TOOLS:
+                            continue
+                        tid = take(block, "id", k_str, "F5")
+                        if tid in calls:
+                            raise Void("F5", "id duplicate %s" % show(tid))
+                        inp = take(block, "input", k_dict, "F5.input")
+                        calls[tid] = take_opt(inp, "model", k_model, "F6")
+                elif kind == "system" and sub == "task_notification":
+                    tid = take(d, "tool_use_id", k_str, "F7")
+                    st = take(d, "status", one_of(DONE, *FAILED), "F7")
                     status.setdefault(tid, set()).add(st)
-            elif kind == "result":  # F9
-                last = d
+                elif kind == "result":  # F9 is checked on the last one only
+                    last = d
+                # F8: user events (sync results) are never read; completion is F7 only.
+            except Void as v:
+                reasons.line("stream.jsonl", n, v)
     except FileNotFoundError:
-        reasons.append("stream.jsonl: missing")
+        reasons.add("stream.jsonl: missing")
         return calls, status, last
-    except (OSError, ValueError) as e:
-        reasons.append("stream.jsonl: unreadable (%s)" % e)
-    for what, lines in bad.items():
-        capped(reasons, "stream.jsonl", lines, what)
+    except OSError as e:
+        reasons.add("stream.jsonl: unreadable (%s)" % e)
     if not init:
-        reasons.append("stream.jsonl: no system/init event")
-    for tid, seen in status.items():
-        if len(seen) > 1 and tid in calls:
-            reasons.append("stream.jsonl: conflicting notifications for %s" % show(tid))
+        reasons.add("stream.jsonl: F3 no system/init event")
     return calls, status, last
 
 
 def read_guard(out, reasons):
     allows, denies, count = set(), [], 0
-    bad = {"unknown decision": [], "model invalid": []}
     try:
-        for n, r in jsonl(os.path.join(out, "guard.log"), "guard.log", reasons):  # F11
-            if r is None:
-                continue
-            decision = r.get("decision")  # F12
-            if decision == "allow":
-                if r.get("tool") in AGENT_TOOLS:  # F13
-                    model = r.get("model")  # F13
-                    if isinstance(model, str) and MODEL_RE.fullmatch(model):
-                        allows.add(model)
-                    else:
-                        bad["model invalid"].append(n)
-            elif decision == "deny":
+        for n, r in jsonl(os.path.join(out, "guard.log"), "F11"):
+            try:
+                if isinstance(r, Void):
+                    raise r
+                decision = take(r, "decision", one_of("allow", "deny"), "F12")
+                if decision == "allow":
+                    if take(r, "tool", k_str, "F13") in AGENT_TOOLS:
+                        allows.add(take(r, "model", k_model, "F13"))
+                    continue
                 count += 1
-                if len(denies) < CAP:
-                    denies.append({k: r[k][:80] for k in DENY_KEYS  # F14
-                                   if k in r and isinstance(r[k], str)})  # F14
-            else:
-                bad["unknown decision"].append(n)
+                if len(denies) < CAP:  # F14: string fields only, each capped at 80
+                    fields = {k: take_opt(r, k, k_any, "F14") for k in DENY_KEYS}
+                    denies.append({k: text[:80] for k, text in fields.items() if type(text) is str})
+            except Void as v:
+                reasons.line("guard.log", n, v)
     except FileNotFoundError:
-        reasons.append("guard.log: missing")
-    except (OSError, ValueError) as e:
-        reasons.append("guard.log: unreadable (%s)" % e)
-    for what, lines in bad.items():
-        capped(reasons, "guard.log", lines, what)
+        reasons.add("guard.log: missing")
+    except OSError as e:
+        reasons.add("guard.log: unreadable (%s)" % e)
     return allows, {"count": count, "first": denies}
 
 
-def check_chela(out, cdir):
-    reasons = []
-    try:
-        if not stat.S_ISREG(os.lstat(os.path.join(cdir, "done")).st_mode):
-            raise OSError
-    except OSError:
-        reasons.append("chela: adversary never finished (no done)")
-    try:
-        ex = read_small(os.path.join(cdir, "exit.txt")).strip()
-    except (OSError, ValueError):
-        ex = None
-    if ex != "exit=0":
-        reasons.append("chela: exit.txt %s" % (show(ex) if ex is not None else "missing or unreadable"))
-    try:
-        with open_regular(os.path.join(cdir, "result.json")) as f:
-            if not isinstance(json.loads(f.read().decode("utf-8")), dict):
-                raise ValueError
-    except (OSError, ValueError, RecursionError):
-        reasons.append("chela: no readable result.json")
-    if not file_size(os.path.join(cdir, "findings.md")):
-        reasons.append("chela: no findings.md")
-    try:
-        if not file_contains(os.path.join(out, "interrogate-report.md"), "gpt-sol"):
-            reasons.append("chela: report never mentions gpt-sol")
-    except OSError:
-        reasons.append("chela: report unreadable")
-    return {"dir": cdir, "reasons": reasons}
-
-
 def parse_args(argv):
-    """Return (models, chela_dir); raise ValueError with a usage reason."""
-    models, chela, seen, rest = DEFAULT_MODELS, None, set(), list(argv)
+    """Return the expected models; raise ValueError with a usage reason."""
+    models, seen, rest = DEFAULT_MODELS, set(), list(argv)
     while rest:
         flag = rest.pop(0)
-        if flag not in ("--expect-models", "--expect-chela") or flag in seen or not rest:
+        if flag == "--expect-chela":
+            raise ValueError("usage: chela validation not implemented (agent-devops#1456 PR-B3c)")
+        if flag != "--expect-models" or flag in seen or not rest:
             raise ValueError("usage: bad or repeated argument %s" % show(flag))
         seen.add(flag)
-        val = rest.pop(0)
-        if flag == "--expect-models":
-            models = val
-        else:
-            chela = val
+        models = rest.pop(0)
     names = models.split(",")
     if not all(MODEL_RE.fullmatch(m) for m in names):
         raise ValueError("usage: bad --expect-models %s" % show(models))
-    if chela is not None and not chela:
-        raise ValueError("usage: empty --expect-chela")
-    return list(dict.fromkeys(names)), chela
+    return list(dict.fromkeys(names))
 
 
 def validate(out, argv):
-    reasons = []
+    reasons = Reasons()
     try:
         unlink_quiet(os.path.join(out, "validity.json"))
     except OSError as e:
-        reasons.append("stale validity.json not removed: %s" % type(e).__name__)
+        reasons.add("stale validity.json not removed: %s" % type(e).__name__)
     try:
-        expect, chela_dir = parse_args(argv)
+        expect = parse_args(argv)
     except ValueError as e:
         doc = void_doc(str(e))
-        doc["reasons"] = reasons + doc["reasons"]
+        doc["reasons"] = reasons.items + doc["reasons"]
         return doc
     info = {"stream_lines": 0, "unparsed_lines": 0}
     calls, status, last = walk_stream(out, reasons, info)
     allows, denies = read_guard(out, reasons)
+    for tid, model in calls.items():  # F18: every top-level call that names a model completes
+        if model is not None and status.get(tid) != {DONE}:
+            seen = ",".join(sorted(status.get(tid, ()))) or "no completion"
+            reasons.add("F18 call %s (%s): %s" % (show(tid), model, seen))
     evidence = {}
     for m in expect:  # F18
         ids = [i for i, model in calls.items() if model == m]
-        done = any(status.get(i) == {DONE} for i in ids)
+        done = bool(ids) and all(status.get(i) == {DONE} for i in ids)
         evidence[m] = {"tool_use": bool(ids), "completed": done, "guard_allow": m in allows}
         if not ids:
-            reasons.append("%s: no top-level Agent/Task call" % m)
-        elif not done:
-            reasons.append("%s: no completion" % m)
+            reasons.add("%s: no top-level Agent/Task call" % m)
         if m not in allows:
-            reasons.append("%s: no guard allow" % m)
+            reasons.add("%s: no guard allow" % m)
     try:
-        ex = read_small(os.path.join(out, "exit.txt")).strip()  # F15
+        with open_regular(os.path.join(out, "exit.txt")) as f:  # F15
+            ex = f.read(READ_CAP).decode("utf-8").strip()
         if ex != "exit=0":
-            reasons.append("exit.txt: %s" % show(ex))
+            reasons.add("exit.txt: F15 %s" % show(ex))
     except (OSError, ValueError):
-        reasons.append("exit.txt: missing or unreadable")
+        reasons.add("exit.txt: F15 missing or unreadable")
     size = file_size(os.path.join(out, "interrogate-report.md"))  # F16
     if not size:
-        reasons.append("report %s" % ("missing or not a regular file" if size is None else "empty"))
-    if last is None:  # F9
-        reasons.append("final result: missing")
-    elif not ("subtype" in last and last["subtype"] == "success"  # F9
-              and "is_error" in last and last["is_error"] is False):  # F9
-        reasons.append("final result: subtype/is_error not success")
-    cost = last["total_cost_usd"] if last is not None and "total_cost_usd" in last else None  # F10
-    try:
-        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost):
+        reasons.add("report: F16 %s" % ("missing or not a regular file" if size is None else "empty"))
+    cost = None
+    if last is None:
+        reasons.add("final result: F9 missing")
+    else:
+        try:
+            take(last, "subtype", one_of("success"), "F9")
+            take(last, "is_error", k_false, "F9")
+        except Void as v:
+            reasons.add("final result: %s" % v)
+        cost = take_opt(last, "total_cost_usd", k_any, "F10")
+        try:  # F10: informational, never voids
+            if type(cost) not in (int, float) or not math.isfinite(cost):
+                cost = None
+        except OverflowError:
             cost = None
-    except OverflowError:
-        cost = None
-    chela = check_chela(out, chela_dir) if chela_dir is not None else None
-    verdict = "void" if reasons else ("partial" if chela and chela["reasons"] else "valid")
-    if chela:
-        reasons.extend(chela["reasons"])
-    doc = {"verdict": verdict, "reasons": reasons,
+    doc = {"verdict": "void" if reasons.items else "valid", "reasons": reasons.items,
            "models_spawned": sorted({m for m in calls.values() if m}),
-           "evidence": evidence, "guard_denies": denies, "chela": chela,
-           "cost_usd_claude": cost}
+           "evidence": evidence, "guard_denies": denies, "cost_usd_claude": cost}
     doc.update(info)
     return doc
 
 
 def main(argv):
     if len(argv) < 2 or not os.path.isdir(argv[1]) or not os.access(argv[1], os.W_OK | os.X_OK):
-        say(2, "VOID usage: validate.py <writable out dir> [--expect-models a,b] [--expect-chela dir]")
+        say(2, "VOID usage: validate.py <writable out dir> [--expect-models a,b]")
         return 0
     out = argv[1]
     try:

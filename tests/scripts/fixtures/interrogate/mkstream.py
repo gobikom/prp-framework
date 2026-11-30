@@ -3,8 +3,8 @@
 
 Usage: mkstream.py <dir> [mutation ...]
 With no mutation the run is valid (row C7): event shapes follow the 9 pilot streams
-(hook_started first, init, top-level Agent tool_use with the async stub result, one
-task_notification per call, two result events). Each mutation breaks one Field Contract
+(hook_started first, init, a top-level assistant event with a text block, a Bash call and
+an Agent call, the async stub result, one task_notification per call, two result events). Each mutation breaks one Field Contract
 row of the PR-B3 v2 plan.
 """
 import json
@@ -12,6 +12,16 @@ import os
 import sys
 
 out, muts = sys.argv[1], set(sys.argv[2:])
+KNOWN = {"no_sid", "other_sid", "no_init", "no_parent", "bad_parent", "nested", "no_id", "dup_id",
+         "no_model", "model_null", "model_int", "model_empty", "model_space", "newline_model",
+         "task_tool", "msg_not_dict", "content_not_list", "input_not_dict", "failed", "unknown_status",
+         "no_status", "conflict", "no_note", "second_killed", "bare_result", "no_is_error",
+         "error_result", "error_subtype", "is_error_null", "is_error_str", "no_result", "first_error",
+         "cost_str", "cost_bool", "no_cost", "guard_skip", "guard_decision", "guard_no_decision",
+         "guard_model", "guard_deny_model", "exit124", "report_empty", "garbage", "not_object",
+         "many_garbage", "cost_nan", "cost_huge", "guard_garbage", "deny_nan", "no_stream", "no_guard",
+         "no_exit", "no_report"}
+assert muts <= KNOWN, sorted(muts - KNOWN)
 S = "sess-1"
 ev = [{"type": "system", "subtype": "hook_started", "session_id": S},
       {"type": "system", "subtype": "init", "session_id": S, "model": "claude-x"}]
@@ -21,6 +31,8 @@ for m in ("opus", "sonnet"):
            "subagent_type": "general-purpose"}
     ev.append({"type": "assistant", "parent_tool_use_id": None, "session_id": S,
                "message": {"model": "claude-x", "content": [
+                   {"type": "text", "text": "spawning"},
+                   {"type": "tool_use", "id": "toolu_bash_" + m, "name": "Bash", "input": {"command": "ls"}},
                    {"type": "tool_use", "id": tid, "name": "Agent", "input": inp}]}})
     ev.append({"type": "user", "parent_tool_use_id": None, "session_id": S,
                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid,
@@ -31,13 +43,14 @@ ev += [{"type": "result", "subtype": "success", "is_error": False, "total_cost_u
        {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 1.25, "session_id": S}]
 guard = [{"t": "x", "tool": "Agent", "decision": "allow", "model": m, "effort": "high",
           "description": "d", "command": None} for m in ("opus", "sonnet")]
+guard.append({"t": "x", "tool": "Bash", "decision": "allow", "command": "ls"})
 guard.append({"t": "x", "tool": "Bash", "decision": "deny", "command": "rm -rf /", "matched": "rm",
               "match_context": "rm -rf /"})
 call = {m: ev[2 + 3 * i] for i, m in enumerate(("opus", "sonnet"))}
 note = {m: ev[4 + 3 * i] for i, m in enumerate(("opus", "sonnet"))}
-block = {m: call[m]["message"]["content"][0] for m in call}
+block = {m: call[m]["message"]["content"][2] for m in call}
 last = ev[-1]
-lines, exit_txt, report = None, "exit=0\n", "# Report\nmerged gpt-sol findings\n"
+lines, exit_txt, report = None, "exit=0\n", "# Report\nfindings\n"
 
 if "no_sid" in muts: del ev[3]["session_id"]
 if "other_sid" in muts: ev[3]["session_id"] = "sess-2"
@@ -49,6 +62,20 @@ if "no_id" in muts: del block["opus"]["id"]
 if "dup_id" in muts: block["sonnet"]["id"] = "toolu_opus"
 if "no_model" in muts: del block["opus"]["input"]["model"]
 if "bad_model" in muts: block["opus"]["input"]["model"] = 7
+if "model_null" in muts: block["opus"]["input"]["model"] = None
+if "model_int" in muts: block["opus"]["input"]["model"] = 1
+if "model_empty" in muts: block["opus"]["input"]["model"] = ""
+if "model_space" in muts: block["opus"]["input"]["model"] = "opus "
+if "msg_not_dict" in muts: call["opus"]["message"] = "text"
+if "content_not_list" in muts: call["opus"]["message"]["content"] = {"type": "tool_use"}
+if "input_not_dict" in muts: block["opus"]["input"] = "opus"
+if "second_killed" in muts:
+    extra = json.loads(json.dumps(call["opus"]))
+    extra["message"]["content"][2]["id"] = "toolu_opus2"
+    ev.insert(ev.index(note["opus"]) + 1, extra)
+    ev.insert(ev.index(extra) + 1, dict(note["opus"], tool_use_id="toolu_opus2", status="killed"))
+if "is_error_null" in muts: last["is_error"] = None
+if "is_error_str" in muts: last["is_error"] = "false"
 if "newline_model" in muts: block["opus"]["input"]["model"] = "opus\nVALID models=x"
 if "task_tool" in muts: block["opus"]["name"] = "Task"
 if "failed" in muts: note["sonnet"]["status"] = "failed"
@@ -98,14 +125,4 @@ if "no_guard" not in muts:
 if "no_exit" not in muts:
     write("exit.txt", exit_txt)
 if "no_report" not in muts:
-    write("interrogate-report.md", report if "no_gptsol" not in muts else "# Report\n")
-for kind in ("chela_ok", "chela_exit1", "chela_nodone", "chela_nofindings"):
-    if kind in muts:
-        cd = os.path.join(out, "chela")
-        os.mkdir(cd)
-        if kind != "chela_nodone":
-            open(os.path.join(cd, "done"), "w").close()
-        write("chela/exit.txt", "exit=1\n" if kind == "chela_exit1" else "exit=0\n")
-        write("chela/result.json", '{"status": "ok"}')
-        if kind != "chela_nofindings":
-            write("chela/findings.md", "finding\n")
+    write("interrogate-report.md", report)
