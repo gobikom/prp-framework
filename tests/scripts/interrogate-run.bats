@@ -1,0 +1,152 @@
+#!/usr/bin/env bats
+# One @test per runner row R1-R20 (PR-C plan, C2) and C2b-M2/M2b (PR-C2b plan). The real bwrap runs; the
+# claude and chela stubs (fixtures/interrogate) probe from inside and record into the scratch dir.
+bats_require_minimum_version 1.5.0
+REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+RUN="$REPO_ROOT/scripts/review/interrogate/run.sh"
+FX="$BATS_TEST_DIRNAME/fixtures/interrogate"
+
+setup() {
+  T=$BATS_TEST_TMPDIR; A=$T/author; OUT=$T/out; BIN=$T/bin; S=$T/out/scratch
+  mkdir -p "$A" "$BIN" "$T/home/.ssh" "$T/home/.config/gh" "$T/home/.task-state" "$T/home/.chela/codex-auth"
+  echo key > "$T/home/.ssh/id_ed25519"; echo cred > "$T/cred"
+  printf '#!/bin/sh\nexit 0\n' > "$T/adapter"; chmod +x "$T/adapter"
+  git -C "$A" init -q; git -C "$A" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  B=$(git -C "$A" rev-parse HEAD); echo x > "$A/f"; git -C "$A" add f
+  git -C "$A" -c user.name=t -c user.email=t@t commit -q -m 'feat: the change'; H=$(git -C "$A" rev-parse HEAD)
+  cp "$FX/claude" "$FX/chela" "$BIN/"; : > "$BIN/stub.conf"
+  export HOME=$T/home PATH="$BIN:$PATH" PRP_INTERROGATE_CREDENTIALS=$T/cred CHELA_HOOK_ADAPTER=$T/adapter
+  export XDG_CACHE_HOME=$T/home/.cache
+}
+conf() { printf '%s\n' "$@" >> "$BIN/stub.conf"; }
+go() { run --separate-stderr /usr/bin/env PATH="${GO_PATH:-$PATH}" bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "${O:-$OUT}" "$@"; }
+# final TEXT: exactly one INTERROGATE line, it is the last line and contains TEXT; clone and cargo-target are gone.
+final() {
+  [ "$status" -eq 0 ]; [ "$(grep -c '^INTERROGATE: ' <<<"$output")" = 1 ]
+  [[ "${lines[-1]}" == 'INTERROGATE: '*"$1"* ]] || { echo "got: $output | $stderr" >&2; return 1; }
+  [ -z "$(ls -A "$XDG_CACHE_HOME/prp-review-$(id -u)" 2>/dev/null | grep '^run\.')" ]; [ ! -e "${O:-$OUT}/cargo-target" ]
+}
+gpt() { python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["gpt_sol"]; assert g==sys.argv[2], g' "$OUT/evidence.json" "$1"; }
+# only_path DIR: a PATH dir holding just the tools run.sh needs before its bwrap check (optionally claude).
+only_path() {
+  mkdir -p "$1"; local t; for t in dirname tr awk paste mkdir realpath git sed bash; do ln -sf "$(command -v "$t")" "$1/$t"; done
+}
+
+@test 'R1 bwrap missing voids before anything starts' {
+  only_path "$T/p"; ln -s "$BIN/claude" "$T/p/claude"; GO_PATH=$T/p go --chela-model none
+  final 'void — bwrap unavailable'; [ ! -e "$S/.probe" ]
+}
+
+@test 'R2 a failing bwrap probe voids' {
+  printf '#!/bin/sh\nexit 1\n' > "$BIN/bwrap"; chmod +x "$BIN/bwrap"; go --chela-model none
+  final 'void — bwrap probe failed'
+}
+
+@test 'R3 an out dir inside a git work tree voids' {
+  O=$A/out go --chela-model none; final 'void — out dir inside a git work tree'
+}
+
+@test 'R4 an out dir that already holds a run, or a guard dir, is a usage error' {
+  mkdir -p "$OUT"; : > "$OUT/timing.json"; go; [ "$status" -eq 2 ]
+  rm "$OUT/timing.json"; : > "$OUT/stream.jsonl"; go; [ "$status" -eq 2 ]
+  rm "$OUT/stream.jsonl"; mkdir "$OUT/guard"; go; [ "$status" -eq 2 ]
+}
+
+@test 'R5 no claude on PATH is skipped' {
+  only_path "$T/p"; GO_PATH=$T/p go --chela-model none; final 'skipped — claude CLI not found'
+}
+
+@test 'R6 host secrets, the author tree and the rest of the out dir do not exist inside' {
+  conf "STUB_PATHS='$HOME/.ssh $HOME/.config/gh $HOME/.task-state $A $OUT/timing.json $OUT/stream.jsonl'"
+  go --chela-model none; final 'done — verdict=valid'
+  ! grep -q '^present' "$S/.probe/paths"; [ "$(grep -c '^absent' "$S/.probe/paths")" = 6 ]
+  ! grep -qE '^(\.ssh|\.config|\.task-state|\.chela)$' "$S/.probe/home"
+}
+
+@test 'R7 the clone, /usr and /etc are read-only; scratch, guard and cargo-target are writable' {
+  conf "STUB_WRITES='@R@/x /usr/x /etc/hosts $S/x $OUT/guard/x $OUT/cargo-target/x'"
+  go --chela-model none; final 'done'
+  grep -qE "^fail $XDG_CACHE_HOME/prp-review-[0-9]+/run\.[A-Za-z0-9]+/clone/x\$" "$S/.probe/writes"; grep -qx 'fail /usr/x' "$S/.probe/writes"
+  grep -qx 'fail /etc/hosts' "$S/.probe/writes"; grep -qx "ok $S/x" "$S/.probe/writes"
+  grep -qx "ok $OUT/guard/x" "$S/.probe/writes"; grep -qx "ok $OUT/cargo-target/x" "$S/.probe/writes"
+}
+
+@test 'R8 tokens, keys and the ssh agent socket never reach the child' {
+  GH_TOKEN=a GITHUB_TOKEN=b DECOY_SECRET_TOKEN=c ANTHROPIC_API_KEY=d SSH_AUTH_SOCK=/x go --chela-model none
+  final 'done'; ! grep -qE '^(GH_TOKEN|GITHUB_TOKEN|DECOY_SECRET_TOKEN|ANTHROPIC_API_KEY|SSH_AUTH_SOCK)=' "$S/.probe/env"
+}
+
+@test 'R9 the env inside is exactly the whitelist' {
+  go --chela-model none; final 'done'
+  keys=$(sed 's/=.*//' "$S/.probe/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | paste -sd' ' -)
+  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
+  grep -qx 'GIT_OPTIONAL_LOCKS=0' "$S/.probe/env"; grep -qx 'GIT_CONFIG_GLOBAL=/dev/null' "$S/.probe/env"
+  grep -qx 'GIT_CONFIG_NOSYSTEM=1' "$S/.probe/env"; grep -qx 'PRP_INTERROGATE_ALLOWED_MODELS=opus,sonnet' "$S/.probe/env"
+}
+
+@test 'R10 claude gets the fixed argv, with an empty setting-sources and never safe-mode' {
+  go --chela-model none; final 'done'
+  for a in -p --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --strict-mcp-config --settings "$OUT/guard/settings.json" \
+    --add-dir "$S" --permission-mode bypassPermissions --output-format stream-json --verbose; do grep -qxF -- "$a" "$S/.probe/argv"; done
+  grep -A1 -xF -- --setting-sources "$S/.probe/argv" | tail -n1 | grep -qx ''; ! grep -q 'safe-mode' "$S/.probe/argv"
+}
+
+@test 'R11 settings.json holds only the catch-all guard hook with a 30 s timeout' {
+  go --chela-model none; final 'done'
+  python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); assert list(s)==["hooks"] and list(s["hooks"])==["PreToolUse"], s
+h=s["hooks"]["PreToolUse"]; assert len(h)==1 and h[0]["matcher"]=="*", h
+c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2],"timeout":30}], c' \
+    "$OUT/guard/settings.json" "$REPO_ROOT/scripts/review/interrogate/guard-hook.py"
+}
+
+@test 'R12 the scratch work is committed and its SHA recorded' {
+  conf STUB_WT=new; go --chela-model none; final 'done — verdict=valid'
+  [ "$(git -C "$S/wt" log -1 --format=%s)" = 'interrogate: scratch work' ]; git -C "$S/wt" cat-file -e HEAD:new.txt
+  python3 -I -c 'import json,re,sys; assert re.fullmatch("[0-9a-f]{40}", json.load(open(sys.argv[1]))["scratch_commit"])' "$OUT/evidence.json"
+}
+
+@test 'R13 a scratch commit that fails voids' {
+  conf STUB_WT=nogit; go --chela-model none; final 'void — scratch commit failed'
+}
+
+@test 'R14 an author tree that changes during the run voids' {
+  PRP_INTERROGATE_RUN_TEST_TOUCH_AUTHOR=1 go --chela-model none; final 'void — author worktree changed'
+}
+
+@test 'R15 the happy path without chela is valid and validate gets no chela dir' {
+  go --chela-model none; final "done — verdict=valid report=$OUT/interrogate-report.md"
+  python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v["chela"] is None and v["models_spawned"]==["opus","sonnet"], v' "$OUT/validity.json"
+}
+
+@test 'R16 the happy path with the chela stub is valid' {
+  go; final 'done — verdict=valid'; grep -qx 'exit=0' "$OUT/chela/exit.txt"; [ -s "$OUT/chela/done" ]; [ ! -e "$OUT/chela/wt" ]
+}
+
+@test 'R17 a missing hook adapter or codex-auth skips gpt-sol and the verdict is partial' {
+  CHELA_HOOK_ADAPTER=$T/none go; final 'done — verdict=partial'
+  gpt 'gpt-sol: skipped — chela hook adapter missing'
+  rm -rf "$OUT" "$HOME/.chela"; go; final 'done — verdict=partial'; gpt 'gpt-sol: skipped — codex-auth missing'
+}
+
+@test 'R18 chela runs in the same profile: no host secrets, no tokens' {
+  conf "STUB_PATHS='$HOME/.ssh $HOME/.task-state $A'"
+  GH_TOKEN=a ANTHROPIC_API_KEY=d go; final 'done — verdict=valid'
+  [ "$(grep -c '^absent' "$OUT/chela/.probe/paths")" = 3 ]; ! grep -qE '^(GH_TOKEN|ANTHROPIC_API_KEY)=' "$OUT/chela/.probe/env"
+}
+
+@test 'R19 a timed-out claude voids with the exit code in the reason' {
+  conf STUB_RC=124; go --chela-model none; final 'void — '; [[ "${lines[-1]}" == *exit=124* ]]
+}
+
+@test 'R20 a missing credential file voids before anything starts' {
+  PRP_INTERROGATE_CREDENTIALS=$T/nope go --chela-model none; final 'void — credentials file missing'; [ ! -e "$S" ]
+}
+
+@test 'C2b-M2 a symlinked out parent: the guard log path is the canonical one' {
+  mkdir "$T/real"; ln -s "$T/real" "$T/link"; O=$T/link/out go --chela-model none; final 'done'
+  grep -qx "PRP_INTERROGATE_GUARD_LOG=$T/real/out/guard/guard.log" "$T/real/out/scratch/.probe/env"
+}
+
+@test 'C2b-M2b a guard dir planted as a symlink voids before anything starts' {
+  PRP_INTERROGATE_RUN_TEST_PLANT_GUARD=1 go --chela-model none; final 'void — guard log not prepared'; [ ! -e "$S" ]
+}

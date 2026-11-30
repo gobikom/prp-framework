@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# chela stub for interrogate-run.bats, inside the sandbox: writes result.json (B3c shape) and findings into
+# the worktree, and records the same probes as the claude stub in <result dir>/.probe (stub.conf beside it).
+STUB_PATHS="" STUB_ENV=""; . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
+while [ $# -gt 0 ]; do case $1 in --result) RES=$2;; --cwd) CWD=$2;; esac; shift; done
+P=${RES%/*}/.probe; mkdir -p "$P"; env > "$P/env"; ls -A "$HOME" > "$P/home"
+for x in $STUB_PATHS; do if [ -e "$x" ]; then echo "present $x"; else echo "absent $x"; fi; done > "$P/paths"
+printf '{"schema": 1, "status": "completed", "exit_reason": "done", "exit_code": 0}\n' > "$RES"
+printf 'no findings\n' > "$CWD/.interrogate/findings.md"
