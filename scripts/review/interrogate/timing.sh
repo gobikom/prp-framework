@@ -2,13 +2,17 @@
 # Invariant: merge into the requested timing JSON atomically; the first stamp wins.
 # Boundaries: only known keys; existing data must be a JSON object; the parent must exist.
 # Usage: timing.sh stamp FILE KEY | timing.sh set FILE KEY VALUE
-# Invariant: exit 2 <=> FILE is byte-identical to before (or still absent), one "error:" line on stderr;
-#   exit 0 <=> the requested content is in place: newly written (quiet) or already there (prints kept).
-#   A failure after the replace (dir fsync, lock close) exits 0 with one "warning: written, durability
-#   unconfirmed: <first error>" line; a cleanup failure never replaces the primary error. Lock wait <= 5 s.
+# Invariant: the exit status comes only from python's `committed` flag, set right after os.replace:
+#   not committed => exit 2 and FILE is byte-identical to before (or still absent), one "error:" line;
+#   committed (or the stamp already there, which prints kept) => exit 0, whatever happens afterwards.
+#   Post-commit diagnostics are best-effort: at most one "warning: written, durability unconfirmed:
+#   <first error>" line. A cleanup failure never replaces the primary error. Lock wait <= 5 s.
+#   SIGINT/SIGTERM/SIGHUP are blocked from just before the replace until exit. Out of contract:
+#   SIGKILL and power loss (after a post-replace SIGKILL the wrapper reports 2, new content in place).
 set -euo pipefail
 umask 077
 command -v python3 >/dev/null || { printf 'error: python3 not found\n' >&2; exit 2; }
+# `|| exit 2` covers only a python that fails to start; the body itself exits 0 or 2 via os._exit.
 python3 -I - "$@" <<'PY' || exit 2
 import datetime as dt
 import fcntl
@@ -17,11 +21,21 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import tempfile
 import time
 
 LOCK_WAIT = 5.0
+STATE = {'committed': False}
+
+
+def note(fd, text):
+    """Best-effort diagnostic: one os.write, never raises (post-commit output must not fail the run)."""
+    try:
+        os.write(fd, (text + '\n').encode('utf-8', 'replace'))
+    except BaseException:
+        pass
 
 
 def _quiet_close(fd):
@@ -81,7 +95,7 @@ def update(args):
     except OSError as exc:
         warning = warning or str(exc)
     if written and warning:
-        print(f'warning: written, durability unconfirmed: {warning}', file=sys.stderr)
+        note(2, f'warning: written, durability unconfirmed: {warning}')
 
 
 def merge(path, op, key, value, parent_fd):
@@ -95,7 +109,7 @@ def merge(path, op, key, value, parent_fd):
     else:
         data = {}
     if op == 'stamp' and key in data:
-        print('kept')
+        note(1, 'kept')  # the stamp is already in place, so exit 0 even if stdout fails
         return False, None
     data[key] = value
     payload = (json.dumps(data, allow_nan=False) + '\n').encode('utf-8')
@@ -110,7 +124,10 @@ def merge(path, op, key, value, parent_fd):
             os.fsync(tfd)
         finally:
             _quiet_close(tfd)  # the data is fsynced; the write commits only at the replace
+        # Blocked until exit, so no signal can land between the replace and the flag.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
         os.replace(tmp, path)
+        STATE['committed'] = True
     except BaseException:
         try:
             os.unlink(tmp)
@@ -124,9 +141,16 @@ def merge(path, op, key, value, parent_fd):
     return True, None
 
 
+ok = False
 try:
     update(sys.argv[1:])
-except (OSError, ValueError, RecursionError) as exc:
-    print(f'error: {exc}', file=sys.stderr)
-    sys.exit(2)
+    ok = True
+except BaseException as exc:
+    if STATE['committed']:
+        note(2, f'warning: written, durability unconfirmed: {exc!r}')
+    elif isinstance(exc, (OSError, ValueError, RecursionError)):
+        note(2, f'error: {exc}')
+    else:
+        note(2, f'error: {type(exc).__name__}')
+os._exit(0 if ok or STATE['committed'] else 2)
 PY

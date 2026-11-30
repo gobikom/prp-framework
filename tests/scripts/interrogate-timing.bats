@@ -74,6 +74,12 @@ source = Path(script).read_text().split("<<'PY'", 1)[1].split('\n', 1)[1].rsplit
 real = {n: getattr(os, n) for n in ('fsync', 'replace', 'unlink', 'close', 'write')}
 calls, patches = [], {}
 
+class Exit(BaseException):
+    pass
+
+def fake_exit(code):  # the body ends in os._exit; turn it into an exception the harness can catch
+    raise Exit(code)
+
 def is_dir(fd):
     return stat.S_ISDIR(os.fstat(fd).st_mode)
 
@@ -83,9 +89,15 @@ with ExitStack() as stack:
     for name, fn in patches.items():
         stack.enter_context(patch.object(os, name, side_effect=fn))
     stack.enter_context(patch.object(sys, 'argv', [script, 'stamp', target, key]))
-    exec(compile(source, script, 'exec'), {})
+    stack.enter_context(patch.object(os, '_exit', side_effect=fake_exit))
+    try:
+        exec(compile(source, script, 'exec'), {})
+        code = None  # the body must always end in os._exit
+    except Exit as e:
+        code = e.args[0]
 if calls:
-    print('calls=' + ','.join(calls))
+    print('calls=' + ','.join(calls), flush=True)
+sys.exit(3 if code is None else code)
 PY
 }
 no_tmp() { ! ls -A "$(dirname -- "$FILE")" | grep -q '^tmp'; }
@@ -153,7 +165,9 @@ patches["replace"] = replace'
   printf '{}\n' > "$FILE"; cp "$FILE" before
   run --separate-stderr harness r1_end '
 def write(fd, data):
-    raise OSError(errno.ENOSPC, "No space left on device")
+    if fd > 2:
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return real["write"](fd, data)
 patches["write"] = write'
   [ "$status" -eq 2 ]; [ "$stderr" = 'error: [Errno 28] No space left on device' ]; cmp before "$FILE"; no_tmp
 }
@@ -206,4 +220,73 @@ def boom(*a, **k):
     raise OSError("write path reached")
 patches.update(fsync=boom, replace=boom)'
   [ "$status" -eq 0 ]; [ "$output" = kept ]; [ -z "$stderr" ]; cmp before "$FILE"
+}
+
+@test 'B7b only the lock close fails after replace: exit 0 with one warning line' {
+  printf '{}\n' > "$FILE"
+  run --separate-stderr harness r1_end '
+def close(fd):
+    d = is_dir(fd)
+    real["close"](fd)
+    if d:
+        raise OSError("lock close failure")
+patches["close"] = close'
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  [ "$stderr" = 'warning: written, durability unconfirmed: lock close failure' ]; has_key r1_end
+}
+
+@test 'B11 stderr is /dev/full and the directory sync fails after replace: still exit 0' {
+  printf '{}\n' > "$FILE"
+  run harness r1_end "$DIR_SYNC_FAILS" 2>/dev/full
+  [ "$status" -eq 0 ]; has_key r1_end
+  run bash -c 'bash "$1" stamp "$2" r1_start 2>/dev/full; echo "rc=$?"' _ "$TIMING" "$FILE"
+  [ "$output" = rc=0 ]; has_key r1_start
+}
+
+@test 'B12 KeyboardInterrupt inside the directory sync: exit 0, new content in place' {
+  printf '{}\n' > "$FILE"
+  run --separate-stderr harness r1_end '
+def fsync(fd):
+    if is_dir(fd):
+        raise KeyboardInterrupt
+    real["fsync"](fd)
+patches["fsync"] = fsync'
+  [ "$status" -eq 0 ]; has_key r1_end
+  [ "$stderr" = 'warning: written, durability unconfirmed: KeyboardInterrupt()' ]
+}
+
+@test 'B13 SIGTERM during the post-replace phase is blocked: exit 0, new content in place' {
+  printf '{}\n' > "$FILE"; mkfifo ready
+  harness r1_end '
+def fsync(fd):
+    if is_dir(fd):
+        with open("ready", "w") as f:
+            f.write("%d\n" % os.getpid())
+        import time
+        time.sleep(1)
+    real["fsync"](fd)
+patches["fsync"] = fsync' > out.txt 2> err.txt & pid=$!
+  read -r py < ready
+  kill -TERM "$py"
+  rc=0; wait "$pid" || rc=$?
+  [ "$rc" -eq 0 ]; [ ! -s err.txt ]; has_key r1_end
+}
+
+@test 'B14 through the real wrapper, SystemExit(3) after the commit point exits 0' {
+  printf '{}\n' > "$FILE"; mkdir shim
+  cat > shim/python3 <<'SH'
+#!/bin/bash
+exec /usr/bin/env -S "PATH=$REAL_PATH" python3 -I -c '
+import os, stat, sys
+real = os.fsync
+def fsync(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+        raise SystemExit(3)
+    real(fd)
+os.fsync = fsync
+exec(compile(sys.stdin.read(), "timing.sh", "exec"))' "${@:3}"
+SH
+  chmod +x shim/python3
+  REAL_PATH="$PATH" PATH="$PWD/shim:$PATH" run --separate-stderr bash "$TIMING" stamp "$FILE" r1_end
+  [ "$status" -eq 0 ]; [ "$stderr" = 'warning: written, durability unconfirmed: SystemExit(3)' ]; has_key r1_end
 }
