@@ -371,3 +371,16 @@ chela() { fresh "$@"; run_v --expect-chela "$OUT/chela"; }
   fresh top_exit_nonl; run_v; expect valid
   fresh done_missing; run_v; expect valid; field 'v["chela"] is None'
 }
+
+@test 'F13a a Bash allow line keeps the run valid' {
+  fresh; printf '{"tool": "Bash", "decision": "allow", "command": "ls"}\n' >> "$OUT/guard.log"; run_v; expect valid
+}
+
+@test 'F13b an Agent allow line without a model still voids' {
+  fresh; printf '{"tool": "Agent", "decision": "allow"}\n' >> "$OUT/guard.log"; run_v; expect void 'F13 model missing'
+}
+
+@test 'F13c an allow for any other tool voids, a deny for it does not' {
+  fresh; printf '{"tool": "Monitor", "decision": "allow"}\n' >> "$OUT/guard.log"; run_v; expect void "F13 allow for tool 'Monitor'"
+  fresh; printf '{"tool": "Monitor", "decision": "deny", "matched": "Monitor"}\n' >> "$OUT/guard.log"; run_v; expect valid
+}
