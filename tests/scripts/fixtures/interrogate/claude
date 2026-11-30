@@ -2,13 +2,15 @@
 # claude stub for interrogate-run.bats; it runs inside the sandbox. It records argv, env and probes in
 # $S/.probe, prints a valid stream for the models in PRP_INTERROGATE_ALLOWED_MODELS, appends their guard
 # allows, writes the report, and exits STUB_RC. Settings come from stub.conf beside this file:
-# STUB_RC, STUB_PATHS (each recorded absent/present), STUB_WRITES (each recorded ok/fail; @R@ is the clone), STUB_WT (new|nogit), STUB_SLEEP=1 (sleeps as stubsleep-$STUB_TOKEN).
+# STUB_RC, STUB_PATHS (each recorded absent/present), STUB_WRITES (each recorded ok/fail; @R@ is the clone), STUB_WT (new|nogit|filter: a clean filter that hangs P7), STUB_SLEEP=1 (sleeps as stubsleep-$STUB_TOKEN).
 S=$PRP_INTERROGATE_SCRATCH P=$PRP_INTERROGATE_SCRATCH/.probe STUB_RC=0 STUB_PATHS="" STUB_WRITES="" STUB_WT=""
 . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
 mkdir -p "$P"; printf '%s\n' "$@" > "$P/argv"; env > "$P/env"; ls -A "$HOME" > "$P/home"
 for x in $STUB_PATHS; do if [ -e "$x" ]; then echo "present $x"; else echo "absent $x"; fi; done > "$P/paths"
 for x in $STUB_WRITES; do x=${x//@R@/$PRP_INTERROGATE_ROOT}; if (: > "$x") 2>/dev/null; then echo "ok $x"; else echo "fail $x"; fi; done > "$P/writes"
-case $STUB_WT in new) echo new > "$S/wt/new.txt";; nogit) rm -rf "$S/wt/.git";; esac
+ulimit -u > "$P/ulimit"
+case $STUB_WT in new) echo new > "$S/wt/new.txt";; nogit) rm -rf "$S/wt/.git";;
+  filter) git -C "$S/wt" config filter.x.clean "sleep 600"; echo "* filter=x" > "$S/wt/.gitattributes";; esac
 printf '# Report\nADVISORY. merged gpt-sol findings\n' > "$S/interrogate-report.md"
 python3 -I - "$PRP_INTERROGATE_ALLOWED_MODELS" "$PRP_INTERROGATE_GUARD_LOG" <<'PY'
 import json, sys

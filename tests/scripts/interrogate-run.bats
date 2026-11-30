@@ -207,3 +207,34 @@ plant() {
 @test 'C2b-E1 chela leaving no untracked files gives a valid empty leftover archive and no void' {
   plant empty; go; final 'done — verdict=partial'; [ -z "$(tar -tzf "$OUT/chela-leftover.tgz")" ]; [ ! -e "$OUT/chela-work" ]
 }
+
+# C2b v2 rows (plan interrogate-c2b-v2-20261201): one exit funnel, capped chela bytes, uniform limits.
+@test 'V2-1 a signal during cleanup keeps the first final line and lets cleanup finish' {
+  PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP=1 bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "$OUT" \
+    --chela-model none > "$T/o" 2> "$T/e" & rp=$!
+  for _ in $(seq 300); do [ -e "$OUT/cleanup.started" ] && break; sleep 0.2; done
+  [ -e "$OUT/cleanup.started" ]; kill -TERM "$rp"; wait "$rp"; [ "$?" -eq 0 ]
+  [ "$(grep -c '^INTERROGATE: ' "$T/o")" = 1 ]; [[ "$(tail -n1 "$T/o")" == 'INTERROGATE: done — verdict=valid'* ]]
+  [ -e "$OUT/cleanup.done" ]
+}
+
+@test 'V2-2 a failure after the chela launch reaps chela before its work dir is removed' {
+  tok=stubsleep-$$-$BATS_TEST_NUMBER; conf STUB_SLEEP=1 "STUB_TOKEN=${tok#stubsleep-}"; t0=$SECONDS
+  PRP_INTERROGATE_RUN_TEST_FAIL_AFTER_LAUNCH=1 go; final 'void — test failure after launch'; (( SECONDS - t0 < 30 ))
+  [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]
+}
+
+@test 'V2-3 a leftover archive over 16 MiB is dropped and logged without voiding the run' {
+  conf STUB_BIG=1; go; final 'done'; [ "$(stat -c %s "$OUT/chela-leftover.tgz")" -le 16777216 ]
+  grep -q 'over 16777216 bytes' "$OUT/chela/cleanup.log"
+}
+
+@test 'V2-4 claude and chela both run under the same numeric ulimit -u' {
+  go; final 'done — verdict=valid'; c=$(cat "$S/.probe/ulimit"); h=$(sed -n 's/^ulimit //p' "$OUT/chela/findings.md")
+  [[ $c =~ ^[0-9]+$ ]]; [ "$c" = "$h" ]
+}
+
+@test 'V2-5 a scratch commit hung by a planted git filter voids within its time bound' {
+  conf STUB_WT=filter; t0=$SECONDS; PRP_INTERROGATE_P7_TIMEOUT=2 go --chela-model none
+  final 'void — scratch commit failed'; (( SECONDS - t0 < 30 ))
+}
