@@ -1,0 +1,175 @@
+#!/usr/bin/env bats
+# One @test per boundary row G1-G37 of the PR-B2 v3 plan, plus the table key-set test and the
+# argv-equality property test (T3). S = scratch, R = root (the payload cwd).
+bats_require_minimum_version 1.5.0
+REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+GUARD="$REPO_ROOT/scripts/review/interrogate/guard-hook.py"
+ALLOW_ROWS=()
+
+setup() {
+  cd "$BATS_TEST_TMPDIR"; S="$BATS_TEST_TMPDIR/s"; R="$BATS_TEST_TMPDIR/r"; LOG="$BATS_TEST_TMPDIR/guard.log"
+  mkdir -p "$S" "$R/tests"; printf 'echo hi\n' > "$S/p.sh"; cp "$S/p.sh" "$S/p.py"; cp "$S/p.sh" "$R/x.sh"
+  ln -s /etc/hostname "$S/link"
+  export PRP_INTERROGATE_SCRATCH="$S" PRP_INTERROGATE_ROOT="$R" PRP_INTERROGATE_GUARD_LOG="$LOG"
+  ALLOW_ROWS=("grep -r '*' ." "grep --include='*.py' x ." "timeout -k 5 600 nice -n 19 git status"
+    "git log --grep=push --oneline -n 5" "grep curlew f" "echo ghost" "git status && git diff --stat"
+    "cat a | grep -n b" "ls -la; wc -l f" "git log --format='%h %s' -- src" "git show --stat HEAD~1"
+    'grep -n "a; b" f' "head -20 f" "tail -n 5 f" "date +%F" "timeout 600 bash $S/p.sh a b"
+    "python3 -I $S/p.py" "bats -r $R/tests")
+}
+payload() { run --separate-stderr bash -c 'printf %s "$1" | python3 -I "$2"' _ "$1" "$GUARD"; }
+g() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))' "$1" "$R")"; }
+deny() { for c in "$@"; do g "$c"; [ "$status" -eq 2 ] || { echo "not denied: $c" >&2; return 1; }; done; }
+allow() { for c in "$@"; do g "$c"; [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "not allowed: $c: $stderr" >&2; return 1; }; done; }
+# matched TOKEN CMD: CMD denies and the guard log names TOKEN.
+matched() {
+  deny "$2"
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert r["matched"]==sys.argv[2], r' "$LOG" "$1"
+}
+
+@test 'G1 brace expansion denies' {
+  matched '{' 'git diff {--output=/x,HEAD}'; deny 'find . {-delete,-true}'
+}
+@test 'G2 glob, tilde, comment and negation characters deny' {
+  matched '*' 'ls *'; deny 'cat ?' 'ls [ab]' 'cat ~root/x' 'ls #x' '! ls'
+}
+@test 'G3 a quoted glob is a literal' {
+  allow "grep -r '*' ." "grep --include='*.py' x ."
+}
+@test 'G4 a quoted operator is never split' {
+  matched '-delete' "find . ';' echo -delete"; deny "find . '&&' ls" 'git log "\|" ls'
+}
+@test 'G5 an escaped operator denies' {
+  matched "'\\\\'" 'find . \; ls'
+}
+@test 'G6 sort bundles and abbreviations deny' {
+  matched '-ro' 'sort -ro /x a'; deny 'sort --outp=/x a' 'sort -o x' 'sort --compress-program=sh'
+}
+@test 'G7 long-option prefixes deny' {
+  matched '--onel' 'git log --onel'; deny 'git log --e' 'git status --porc'
+}
+@test 'G8 no write or dropped git subcommands' {
+  matched 'commit' 'git commit -m x'; deny 'git add -A' 'git checkout x' 'git worktree add y' 'git cat-file -p x' 'git grep x'
+}
+@test 'G9 no cd' {
+  matched 'cd' 'cd /tmp'; deny "cd $S"
+}
+@test 'G10 git global options deny' {
+  matched '-C' 'git -C x log'; deny 'git -c a=b log' 'git --git-dir=x log'
+}
+@test 'G11 env assignments deny' {
+  matched 'GIT_DIR=x' 'GIT_DIR=x git log'; deny 'A=1 ls'
+}
+@test 'G12 raw rejects deny' {
+  matched "'\$'" 'echo $(id)'; deny 'echo `id`' 'echo "$HOME"' $'a\nb'
+}
+@test 'G13 other operator runs deny' {
+  matched '<' 'cat < f'; deny 'echo x > f' 'ls & ls' 'ls || ls' '(ls)'
+}
+@test 'G14 commands not in the table deny' {
+  matched 'gh' 'gh pr view'; deny 'curl x' 'rm x' 'xargs' 'env ls' 'sudo ls' '/usr/bin/git log'
+}
+@test 'G15 sed only as -n with a print script' {
+  matched 'sed' 'sed -i s/a/b/ f'; deny "sed -n '1e id' f" 'sed 1p f'
+}
+@test 'G16 wrappers are stripped and the inner command judged' {
+  matched 'push' 'nice -n 19 timeout 600 git push'
+}
+@test 'G17 wrappers in either order' {
+  allow 'timeout -k 5 600 nice -n 19 git status'; deny 'nice nice nice ls' 'timeout ls' 'nice -x ls'
+}
+@test 'G18 only the command word matters for names' {
+  allow 'git log --grep=push --oneline -n 5' 'grep curlew f' 'echo ghost'
+}
+@test 'G19 allowed operators' {
+  allow 'git status && git diff --stat' 'cat a | grep -n b' 'ls -la; wc -l f'
+}
+@test 'G20 FMT values and --' {
+  allow "git log --format='%h %s' -- src" 'git show --stat HEAD~1'
+}
+@test 'G21 a quoted semicolon is one simple command' {
+  allow 'grep -n "a; b" f'
+}
+@test 'G22 value regexes' {
+  allow 'head -20 f' 'tail -n 5 f'; matched '-n' 'head -n -1 f'
+}
+@test 'G23 date takes only a plus-format operand' {
+  allow 'date +%F'; matched '-s' 'date -s 2020'
+}
+@test 'G24 find has no -exec' {
+  deny 'find . -name x -exec rm {} \;'; matched '-exec' 'find . -name x -exec rm x'
+}
+@test 'G25 an unterminated quote is unparseable' {
+  matched 'unparseable' "echo 'unterminated"
+}
+@test 'G26 empty simple commands deny' {
+  matched 'empty' ''; deny 'ls;' ';ls' 'ls && && ls' '   '
+}
+@test 'G27 runner rows run scripts from scratch' {
+  allow "timeout 600 bash $S/p.sh a b" "python3 -I $S/p.py" "bats -r $R/tests" 'cargo test -p x -- --nocapture' 'npm run lint'
+}
+@test 'G28 the runner file rule' {
+  matched '-c' 'bash -c x'; deny "bash $R/x.sh" "bash $S/link" "python3 $S/p.py" 'node -e x' "bash $S/missing.sh" 'bats' 'bats /etc'
+}
+@test 'G29 runner options deny' {
+  matched '+nightly' 'cargo +nightly test'; deny 'cargo test --config x' 'npm install' 'npx x' 'cargo test x'
+}
+@test 'G30 with S or R unset, runner rows deny and read-only rows do not' {
+  PRP_INTERROGATE_SCRATCH= deny "bash $S/p.sh"; PRP_INTERROGATE_ROOT= deny "bats $R/tests"
+  PRP_INTERROGATE_SCRATCH= PRP_INTERROGATE_ROOT= allow 'ls -la'
+}
+@test 'G31 Agent models are checked and logged' {
+  payload '{"tool_name": "Agent", "tool_input": {"model": "opus"}}'; [ "$status" -eq 0 ]
+  payload '{"tool_name": "Task", "tool_input": {}}'; [ "$status" -eq 2 ]
+  payload '{"tool_name": "Agent", "tool_input": {"model": "fable"}}'; [ "$status" -eq 2 ]
+  python3 -I -c 'import json,sys; d=[json.loads(l)["decision"] for l in open(sys.argv[1])]; assert d==["allow","deny","deny"], d' "$LOG"
+}
+@test 'G32 a non-JSON payload denies only when it names a tool' {
+  payload '{"tool_name": "Bash", oops'; [ "$status" -eq 2 ]
+  payload 'not json'; [ "$status" -eq 0 ]; [ -z "$output" ]; [[ "$stderr" == *'no tool name'* ]]
+}
+@test 'G33 malformed tool_input or command denies' {
+  payload '{"tool_name": "Bash", "tool_input": []}'; [ "$status" -eq 2 ]
+  payload '{"tool_name": "Bash", "cwd": "/", "tool_input": {"command": 5}}'; [ "$status" -eq 2 ]
+}
+@test 'G34 a forced crash exits 2' {
+  PRP_INTERROGATE_GUARD_TEST_CRASH=1 g 'ls'; [ "$status" -eq 2 ]
+}
+@test 'G35 an unwritable guard log denies even an allowed Agent call' {
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/no/such/dir/log" payload '{"tool_name": "Agent", "tool_input": {"model": "opus"}}'
+  [ "$status" -eq 2 ]
+}
+@test 'G36 a deny with stdout on /dev/full still exits 2 with at most one JSON object' {
+  run bash -c 'printf %s "$1" | python3 -I "$2" > /dev/full' _ '{"tool_name": "Bash", "cwd": "/", "tool_input": {"command": "rm x"}}' "$GUARD"
+  [ "$status" -eq 2 ]; [[ "$output" == *'cannot write the deny'* ]]
+  g 'rm x'; [ "$status" -eq 2 ]; python3 -I -c 'import json,sys; json.loads(sys.argv[1])' "$output"
+}
+@test 'G37 tools other than Bash, Agent and Task are not guarded' {
+  payload '{"tool_name": "Read", "tool_input": {}}'; [ "$status" -eq 0 ]; [ -z "$output" ]
+}
+
+@test 'T3 key set: no write, network or shell-escape command is in the table' {
+  python3 -I - "$GUARD" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+keys = set(g.TABLE) | set(g.WRAPPERS) | {"bash", "node", "python3", "bats", "cargo", "npm", "sed", "git"}
+assert not keys & set("gh curl wget rm cd xargs env sudo pkill killall".split()), keys
+assert not set(g.GIT) & set("commit add push checkout worktree config remote fetch".split()), set(g.GIT)
+PY
+}
+
+@test 'T3 argv equality: for every ALLOW row the guard tokens are the argv bash builds' {
+  for c in "${ALLOW_ROWS[@]}"; do
+    PRP_INTERROGATE_GUARD_DUMP_TOKENS=1 g "$c"; [ "$status" -eq 0 ]
+    tokens=${stderr#prp-interrogate-guard: }; rec="$BATS_TEST_TMPDIR/rec"; rm -rf "$rec"; mkdir "$rec"
+    names=$(python3 -I -c 'import json,sys; print(" ".join(sorted({w[0] for w in json.loads(sys.argv[1])})))' "$tokens")
+    defs=""; for n in $names; do defs+="$n() { printf '%s\\0' \"\$FUNCNAME\" \"\$@\" > \"\$REC/\$BASHPID.\$RANDOM\"; }; "; done
+    REC="$rec" bash -c "$defs $c" < /dev/null
+    python3 -I - "$tokens" "$rec" <<'PY'
+import json, os, sys
+want = sorted(json.loads(sys.argv[1]))
+got = sorted(open(os.path.join(sys.argv[2], f), "rb").read().decode().split("\0")[:-1] for f in os.listdir(sys.argv[2]))
+assert got == want, (got, want)
+PY
+  done
+}

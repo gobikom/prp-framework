@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""PreToolUse guard for headless interrogate adversaries (agent-devops#1456, PR-B2 v3).
+
+Invariant: a Bash call is allowed only if the argv bash would build for every simple
+command is exactly the token list judged here, and every token passes that command's row
+of TABLE. Anything not provably equal (an expansion, an escape, a quoted operator, an
+unknown option, an unparseable string) and every internal failure denies with exit 2.
+  C1 raw rejects anywhere: $ ` \\ newline CR NUL; unquoted: { } * ? [ ] # ! and a ~ where bash
+     expands it (word start, after = or :); an operator
+     run of ; & | ( ) < > other than && | ; denies. Quoted text is never an operator.
+  C2 a token whose value starts with - must equal a table entry exactly (or --name=VALUE
+     with the value's regex); an option taking a value consumes the next token.
+  C3 a deny is one os.write of the JSON to stdout plus the reason on stderr, exit 2.
+Read-only commands only: no directory change and no repo writes (the runner records the
+model's scratch work after the child exits, PR-C). Runner rows
+(bash/node/python3 -I/bats/cargo/npm) run files from scratch only; their code is accepted
+residual r1. This guard is a tripwire; the boundary is PR-C's isolation (P1-P7).
+Env: PRP_INTERROGATE_ALLOWED_MODELS (default "opus,sonnet"), PRP_INTERROGATE_GUARD_LOG,
+PRP_INTERROGATE_SCRATCH (S), PRP_INTERROGATE_ROOT (R); test-only:
+PRP_INTERROGATE_GUARD_TEST_CRASH=1, PRP_INTERROGATE_GUARD_DUMP_TOKENS=1 (tokens on stderr).
+"""
+import json
+import os
+import re
+import sys
+import time
+
+HINT = ("allowed: read-only commands from the table, absolute paths, joined by && | ; — "
+        "write files with Write/Edit; run probes as 'timeout 600 bash <script in scratch>'")
+RAW_TOOL = re.compile(r'"tool_name"\s*:\s*"((?:[^"\\]|\\.)*)"')
+RAW_REJECT, UNQUOTED_REJECT, OP_CHARS = set("$`\\\n\r\x00"), set("{}*?[]#!"), set(";&|()<>")
+
+def rx(p):
+    return re.compile(p + r"\Z")
+
+INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\x1f]{0,200}")
+NAME, GLOB, CH = rx(r"[A-Za-z0-9:_.-]{1,64}"), rx(r"[A-Za-z0-9*?._/-]{1,100}"), rx(r".")
+LIST, SIG, RANGE = rx(r"[0-9,-]{1,20}"), rx(r"[A-Z0-9]{1,10}"), rx(r"[0-9]+,[0-9]+")
+NUMOPT, PATHLIKE = rx(r"-[0-9]{1,6}"), rx(r"[A-Za-z0-9._/@%+=:,-]{1,4096}")
+SED_SCRIPT = rx(r"[0-9]{1,6}(,[0-9]{1,6})?p")
+
+def flags(*names, **valued):
+    """An option table: flag -> None, 'opt VALUE' -> regex; '--x=' keys take a joined value."""
+    table = dict.fromkeys(names)
+    table.update({k.replace("_", "-"): v for k, v in valued.items()})
+    return table
+
+# command -> (options, operand rule, numeric -N allowed, -- allowed)
+TABLE = {
+    "cat": (flags("-n", "-A"), "any", False, False),
+    "head": (flags("-q", **{"-n": INT, "-c": INT}), "any", True, False),
+    "tail": (flags("-q", **{"-n": INT, "-c": INT}), "any", True, False),
+    "wc": (flags("-l", "-c", "-w"), "any", False, False),
+    "ls": (flags("-l", "-a", "-la", "-al", "-lh", "-1", "-R", "-d", "-t", "-r"), "any", False, False),
+    "grep": (flags("-n", "-r", "-R", "-i", "-l", "-c", "-v", "-w", "-x", "-E", "-F", "-o", "-h", "-H",
+                   "-s", "-q", "-rn", "-rl", "-in", "-nE",
+                   **{"-A": INT, "-B": INT, "-C": INT, "-m": INT, "-e": FMT, "--include=": GLOB,
+                      "--exclude=": GLOB, "--exclude-dir=": GLOB}), "any", False, False),
+    "cut": (flags(**{"-d": CH, "-f": LIST, "-c": LIST}), "any", False, False),
+    "tr": (flags("-d", "-s"), "any", False, False),
+    "sort": (flags("-n", "-r", "-u", "-rn", "-nr", **{"-k": FMT, "-t": CH}), "any", False, False),
+    "uniq": (flags("-c"), "any", False, False),
+    "diff": (flags("-u", "-r", "-q"), "any", False, False),
+    "echo": (flags("-n"), "any", False, False),
+    "printf": (flags(), "any", False, False),
+    "pwd": (flags(), "none", False, False),
+    "nproc": (flags(), "none", False, False),
+    "date": (flags("-u", "-I", "-Iseconds"), "date", False, False),
+    "basename": (flags(), "any", False, False),
+    "dirname": (flags(), "any", False, False),
+    "realpath": (flags("-e", "-m"), "any", False, False),
+    "find": (flags("-print", **{"-name": GLOB, "-iname": GLOB, "-path": GLOB, "-type": CH,
+                                "-maxdepth": INT, "-mindepth": INT}), "path", False, False),
+}
+GIT = {
+    "status": (flags("-s", "--short", "-b", "-sb", "--porcelain", "-uno"), "none", False, False),
+    "log": (flags("--oneline", "--stat", "--name-only", "--name-status", "-p", "--graph", "--all",
+                  "--decorate", "--reverse", "--first-parent", "--no-merges", "--follow",
+                  **{"-n": INT, "--format=": FMT, "--pretty=": FMT, "--since=": FMT, "--until=": FMT,
+                     "--author=": FMT, "--grep=": FMT}), "any", True, True),
+    "show": (flags("--stat", "--name-only", "--name-status", "--oneline", "-s", "--no-patch",
+                   **{"--format=": FMT, "--pretty=": FMT}), "any", False, True),
+    "diff": (flags("--stat", "--name-only", "--name-status", "--cached", "--staged", "--numstat",
+                   "--shortstat", "--no-color", "-w", **{"--unified=": INT}), "any", False, True),
+    "rev-parse": (flags("--abbrev-ref", "--short", "--show-toplevel", "--verify"), "any", False, False),
+    "ls-files": (flags("-m", "-o", "--others", "--exclude-standard"), "any", False, False),
+    "ls-tree": (flags("-r", "--name-only"), "any", False, False),
+    "blame": (flags("-w", "-s", **{"-L": RANGE}), "any", False, False),
+}
+WRAPPERS = {"nice": flags(**{"-n": INT}), "timeout": flags(**{"-k": DUR, "-s": SIG})}
+CARGO = flags("--lib", "--tests", "-q", "--release", "--no-run", **{"-p": NAME})
+
+class Deny(Exception):
+    def __init__(self, matched, reason):
+        super().__init__(reason)
+        self.matched, self.reason = matched, reason
+
+def lex(cmd):
+    """C1: split into simple commands of quote-removed words, or raise Deny."""
+    for c in cmd:
+        if c in RAW_REJECT:
+            raise Deny(repr(c), "raw character not allowed")
+    cmds, words, word, quote, i = [], [], None, None, 0
+    while i < len(cmd):
+        c = cmd[i]
+        if quote:
+            if c == quote:
+                quote = None
+            else:
+                word.append(c)
+        elif c in "'\"":
+            quote, word = c, word if word is not None else []
+        elif c in " \t":
+            if word is not None:
+                words.append("".join(word))
+            word = None
+        elif c in OP_CHARS:
+            j = i
+            while j < len(cmd) and cmd[j] in OP_CHARS:
+                j += 1
+            op = cmd[i:j]
+            if op not in ("&&", "|", ";"):
+                raise Deny(op, "operator not allowed")
+            if word is not None:
+                words.append("".join(word))
+            if not words:
+                raise Deny(op, "empty simple command")
+            cmds.append(words)
+            words, word, i = [], None, j
+            continue
+        elif c in UNQUOTED_REJECT or (c == "~" and (word is None or word[-1:] in (["="], [":"]))):
+            raise Deny(c, "unquoted shell expansion character")
+        else:
+            word = (word or []) + [c]
+        i += 1
+    if quote:
+        raise Deny("unparseable", "unterminated quote")
+    if word is not None:
+        words.append("".join(word))
+    if not words:
+        raise Deny("empty", "empty simple command")
+    return cmds + [words]
+
+def parse(args, opts, numeric, dashdash):
+    """C2: exact-token options; returns the operands."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--" and dashdash:
+            return out + args[i + 1:]
+        if not a.startswith("-"):
+            out.append(a)
+        elif a in opts and opts[a] is None:
+            pass
+        elif a in opts:
+            if i + 1 >= len(args) or not opts[a].match(args[i + 1]):
+                raise Deny(a, "option value not allowed")
+            i += 1
+        elif a.startswith("--") and "=" in a and (a.split("=", 1)[0] + "=") in opts:
+            if not opts[a.split("=", 1)[0] + "="].match(a.split("=", 1)[1]):
+                raise Deny(a, "option value not allowed")
+        elif not (numeric and NUMOPT.match(a)):
+            raise Deny(a, "option not allowed")
+        i += 1
+    return out
+
+def strip_wrappers(words):
+    for _ in range(2):
+        if words[0] not in WRAPPERS:
+            break
+        name, rest, i = words[0], words[1:], 0
+        while i < len(rest) and rest[i].startswith("-"):
+            if rest[i] not in WRAPPERS[name] or i + 1 >= len(rest) or not WRAPPERS[name][rest[i]].match(rest[i + 1]):
+                raise Deny(rest[i], "%s option not allowed" % name)
+            i += 2
+        if name == "timeout":
+            if i >= len(rest) or not DUR.match(rest[i]):
+                raise Deny("timeout", "timeout needs a duration")
+            i += 1
+        if i >= len(rest):
+            raise Deny(name, "wrapper without a command")
+        words = rest[i:]
+    return words
+
+def env_root(name):
+    v = os.environ.get(name, "")
+    return os.path.realpath(v) if v else None
+
+def inside(path, cwd, *roots):
+    p = os.path.realpath(os.path.join(cwd, path))
+    return any(r and (p == r or p.startswith(r + os.sep)) for r in roots) and p
+
+def runner(cmd, args, cwd):
+    S, R = env_root("PRP_INTERROGATE_SCRATCH"), env_root("PRP_INTERROGATE_ROOT")
+    if cmd == "python3":
+        if not args or args[0] != "-I":
+            raise Deny(args[0] if args else cmd, "python3 must start with -I")
+        args = args[1:]
+    if cmd in ("bash", "node", "python3"):
+        if not args or args[0].startswith("-"):
+            raise Deny(args[0] if args else cmd, "%s takes a script file first" % cmd)
+        p = inside(args[0], cwd, S)
+        if not p or not os.path.isfile(p):
+            raise Deny(args[0], "script must be a regular file inside scratch")
+    elif cmd == "bats":
+        operands = parse(args, flags("-r", "--tap"), False, False)
+        bad = [a for a in operands if not inside(a, cwd, R, S)] or ([] if operands else [cmd])
+        if bad:
+            raise Deny(bad[0], "bats needs paths inside the root or scratch")
+    elif cmd == "cargo":
+        if not args or args[0] not in ("test", "check", "build"):
+            raise Deny(args[0] if args else cmd, "cargo subcommand not allowed")
+        pre = args[1:args.index("--")] if "--" in args else args[1:]
+        operands = parse(pre, CARGO, False, False)
+        if operands:
+            raise Deny(operands[0], "cargo operand not allowed before --")
+    elif args != ["test"] and not (len(args) == 2 and args[0] == "run" and NAME.match(args[1])):
+        raise Deny(" ".join(args)[:80] or cmd, "npm: only 'test' or 'run NAME'")
+
+def check(words, cwd):
+    words = strip_wrappers(words)
+    cmd, args = words[0], words[1:]
+    if cmd in ("bash", "node", "python3", "bats", "cargo", "npm"):
+        return runner(cmd, args, cwd)
+    if cmd == "sed":
+        if len(args) < 2 or args[0] != "-n" or not SED_SCRIPT.match(args[1]) \
+                or any(a.startswith("-") for a in args[2:]):
+            raise Deny("sed", "only 'sed -n <N[,M]p> <files>' is allowed")
+        return
+    if cmd == "git":
+        if not args or args[0] not in GIT:
+            raise Deny(args[0] if args else "git", "git subcommand not allowed")
+        cmd, args, row = "git " + args[0], args[1:], GIT[args[0]]
+    elif cmd in TABLE:
+        row = TABLE[cmd]
+    else:
+        raise Deny(cmd, "command not in the table")
+    opts, rule, numeric, dashdash = row
+    operands = parse(args, opts, numeric, dashdash)
+    if rule == "none" and operands:
+        raise Deny(operands[0], "%s takes no operands" % cmd)
+    if rule == "date" and (len(operands) > 1 or any(not o.startswith("+") for o in operands)):
+        raise Deny(operands[0], "date takes only a +FORMAT operand")
+    if rule == "path":
+        for o in operands:
+            if not PATHLIKE.match(o):
+                raise Deny(o, "find operand must be a path")
+
+def decide(payload):
+    """Return (tool, denied: None=not guarded / False / True, matched, reason, record extra)."""
+    if os.environ.get("PRP_INTERROGATE_GUARD_TEST_CRASH") == "1":
+        raise RuntimeError("forced test crash")
+    tool, inp = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str):
+        return str(tool), True, "tool_name", "malformed payload: tool_name", {}
+    if tool not in ("Agent", "Task", "Bash"):
+        return tool, None, None, "", {}
+    if not isinstance(inp, dict):
+        return tool, True, "tool_input", "malformed payload: tool_input", {}
+    if tool in ("Agent", "Task"):
+        allowed = {m.strip() for m in os.environ.get(
+            "PRP_INTERROGATE_ALLOWED_MODELS", "opus,sonnet").split(",") if m.strip()}
+        model = inp.get("model")
+        extra = {"model": model, "effort": inp.get("effort"), "description": inp.get("description")}
+        if isinstance(model, str) and model in allowed:
+            return tool, False, None, "", extra
+        return tool, True, "model=%r" % (model,), "model not in the allowed set", extra
+    cmd, cwd = inp.get("command"), payload.get("cwd")
+    if not isinstance(cmd, str) or not isinstance(cwd, str):
+        return tool, True, "command", "malformed payload: command or cwd", {}
+    extra = {"command": cmd[:200], "match_context": cmd[:200]}
+    try:
+        cmds = lex(cmd)
+        if os.environ.get("PRP_INTERROGATE_GUARD_DUMP_TOKENS") == "1":
+            warn(json.dumps(cmds))
+        for words in cmds:
+            check(words, cwd)
+    except Deny as d:
+        return tool, True, d.matched, d.reason, extra
+    return tool, None, None, "", extra
+
+def warn(msg):
+    try:
+        os.write(2, ("prp-interrogate-guard: %s\n" % msg).encode("utf-8", "replace"))
+    except OSError:
+        pass
+
+def log(rec):
+    """One O_APPEND write per record, then fsync; any failure raises OSError."""
+    path = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
+    if not path:
+        raise OSError("PRP_INTERROGATE_GUARD_LOG is unset")
+    data = (json.dumps(rec) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        if os.write(fd, data) != len(data):
+            raise OSError("short write")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def deny(reason, matched):
+    """C3: one write of the deny JSON, the reason on stderr, exit 2 whatever happens."""
+    text = "prp-interrogate-guard: %s (matched: %s)\n%s" % (reason, matched, HINT)
+    data = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                       "permissionDecision": "deny", "permissionDecisionReason": text}}).encode()
+    try:
+        os.write(1, data)
+    except BaseException as e:
+        warn("cannot write the deny: %s" % type(e).__name__)
+    warn("%s (matched: %s)" % (reason, matched))
+    os._exit(2)
+
+def record(tool, decision, matched, extra):
+    rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": tool, "decision": decision}
+    rec.update({k: v for k, v in extra.items() if k != "match_context"})
+    if decision == "deny":
+        rec.update(matched=matched, match_context=extra.get("match_context", ""))
+    log(rec)
+
+def main():
+    raw = sys.stdin.read()
+    try:
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("payload is not an object")
+    except ValueError as e:
+        m = RAW_TOOL.search(raw)
+        if not m:  # r3: an unreadable payload with no tool name is not ours to judge
+            warn("unreadable payload, no tool name: %s" % e)
+            return
+        try:
+            record(m.group(1), "deny", "malformed payload", {"match_context": raw[:200]})
+        except OSError as e2:
+            warn("guard log unwritable: %s" % e2)
+        deny("malformed payload", "payload")
+    tool, denied, matched, reason, extra = decide(payload)
+    if denied is None and tool != "Bash":
+        return
+    decision = "deny" if denied else "allow"
+    try:
+        if denied or tool != "Bash":
+            record(tool, decision, matched, extra)
+    except OSError as e:
+        deny("guard log unwritable: %s" % e, matched or "guard-log")
+    if denied:
+        deny(reason, matched)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException as e:  # any failure is a deny, never an allow
+        try:
+            log({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": None, "decision": "deny",
+                 "matched": "internal-error", "match_context": type(e).__name__})
+        except BaseException:
+            pass
+        deny("internal error (%s)" % type(e).__name__, "internal-error")
+    os._exit(0)
