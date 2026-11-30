@@ -56,7 +56,8 @@ INT, DUR, FMT = rx(r"[0-9]{1,6}"), rx(r"[0-9]+(\.[0-9]+)?[smh]?"), rx(r"[^\x00-\
 GFMT = rx(r"(?!.*%[-+ ]?G)[^\x00-\x1f]{0,200}")
 # Signal coverage is derived, never listed: every valid signal except those whose default action
 # neither ends nor stops the guard (CHLD/WINCH/URG are ignored, CONT continues) and KILL/STOP,
-# which cannot be caught (C2 keeps the guard out of reach of sandboxed code). A real interpreter
+# which cannot be caught; glibc's reserved 32/33 are outside valid_signals() and cannot be caught
+# either (C2 keeps the guard out of reach of sandboxed code). A real interpreter
 # fault (SEGV/BUS/FPE/ILL raised by the guard itself) re-faults after the C handler and is out of
 # contract, like a kernel-blocked fsync; an externally sent one is caught and denies.
 EXCLUDED = frozenset((signal.SIGKILL, signal.SIGSTOP, signal.SIGCHLD, signal.SIGWINCH,
@@ -377,6 +378,8 @@ def main():
     tool, denied, matched, reason, extra = decide(payload)
     if denied is None and tool != "Bash":
         return
+    if not denied:  # blocked before the allow line is written: no signal can then turn it into a deny
+        signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
     decision = "deny" if denied else "allow"
     try:  # (d): every Agent/Task/Bash decision, allows included, is logged before exit
         record(tool, decision, matched, extra)
@@ -384,8 +387,6 @@ def main():
         deny("guard log unwritable: %s" % e, matched or "guard-log")
     if denied:
         deny(reason, matched)
-    # The allow is logged: from here to os._exit(0) no signal or alarm may turn it into a deny.
-    signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
 
 if __name__ == "__main__":
     try:

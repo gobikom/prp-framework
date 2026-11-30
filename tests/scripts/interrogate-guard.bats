@@ -294,7 +294,7 @@ sig_guard() {
     m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & need) == need )) && { ready=1; break; }
     sleep 0.1
   done
-  (( ready )) || { kill -9 "$pid"; exec 4>&-; echo "guard handlers never installed" >&2; return 1; }
+  (( ready )) || { kill -9 "$pid"; wait "$pid"; exec 4>&-; status=not-ready; echo "guard handlers never installed" >&2; return 1; }
   kill -"$1" "$pid"
   [ -n "${2:-}" ] && { printf %s "$2" >&4; exec 4>&-; }
   for _ in $(seq 300); do kill -0 "$pid" 2> /dev/null || break; sleep 0.1; done
@@ -382,11 +382,23 @@ spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importl
 spec.loader.exec_module(g)
 assert g.CAUGHT == frozenset(S.valid_signals()) - {S.SIGKILL, S.SIGSTOP, S.SIGCHLD, S.SIGWINCH, S.SIGURG, S.SIGCONT}
 src = re.sub(r"EXCLUDED = frozenset\(\(.*?\)\)", "", open(sys.argv[1]).read(), flags=re.S)
-assert not re.search(r"signal\.SIG[A-Z]*, signal\.SIG", src), "hand-written signal list"
+assert not re.search(r"signal\.SIG[A-Z]*\s*,\s*signal\.SIG", src), "hand-written signal list"
+assert set(range(1, S.NSIG)) - g.CAUGHT == set(g.EXCLUDED) | {32, 33}, "uncatchable set is KILL, STOP, 32, 33"
 assert "for sig in CAUGHT:" in inspect.getsource(g.deny)
 m = inspect.getsource(g.main)
 assert "for sig in CAUGHT - {signal.SIGALRM}:" in m and "pthread_sigmask(signal.SIG_BLOCK, CAUGHT)" in m
 EOF
+}
+
+@test 'C1b-6 a signal right after the allow line is written leaves the allow, exit 0' {
+  p=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": "ls"}}))' "$R")
+  run bash -c 'printf %s "$1" | python3 -I -c "$2" "$3"' _ "$p" '
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g); real = g.log
+def log(rec): real(rec); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGALRM)
+g.log = log; g.main()' "$GUARD"
+  [ "$status" -eq 0 ]; [ -z "$output" ]; last 'r["decision"]=="allow" and r["command"]=="ls"'
 }
 
 @test 'C1-10 cargo takes no -- tail' {
