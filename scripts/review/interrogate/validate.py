@@ -2,6 +2,7 @@
 """Post-run validity check for an interrogate run (agent-devops#1456, PR-B3).
 
 Usage: validate.py <out> [--expect-models opus,sonnet] [--expect-chela <out>/chela]
+The default models are the constant opus,sonnet; PRP_INTERROGATE_ALLOWED_MODELS is not read.
 
 Invariant: validity.json says "valid" only on positive evidence. Every stream.jsonl
 and guard.log line parsed; each expected model has a top-level Agent/Task tool_use
@@ -9,6 +10,10 @@ that completed (a task_notification "completed", or a synchronous tool_result th
 neither an error nor the async-launch stub) and a guard-log "allow"; exit.txt is
 exit=0; interrogate-report.md is non-empty; the final result event is not an error.
 Otherwise "void", or "partial" when only the chela part fails.
+
+Invariant P: evidence files are opened without following symlinks, and every stream event
+carries the one session_id of a stream with a system/init event. That binds the evidence to
+one session; the boundary against a forger is PR-C precondition P6 (the child cannot write it).
 
 The stale validity.json is unlinked first, the new one is written to a temp file and
 os.replace'd, and the process exits 0 in every case, including a crash. Output goes
@@ -26,6 +31,7 @@ AGENT_TOOLS = ("Agent", "Task")
 STUB_PREFIX = "Async agent launched"
 LIST_CAP = 5
 READ_CAP = 4096
+DENY_KEYS = ("t", "tool", "matched", "match_context", "command")
 
 
 def say(fd, text):
@@ -50,16 +56,23 @@ def write_validity(out, doc):
     unlink_quiet(tmp)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     try:
-        view = memoryview(data)
-        while view:
-            n = os.write(fd, view)
-            if n <= 0:
-                raise OSError("short write to %s" % tmp)
-            view = view[n:]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, final)
+        try:
+            view = memoryview(data)
+            while view:
+                n = os.write(fd, view)
+                if n <= 0:
+                    raise OSError("short write to %s" % tmp)
+                view = view[n:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, final)
+    except BaseException:
+        try:
+            unlink_quiet(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def void_doc(reason):
@@ -69,8 +82,9 @@ def void_doc(reason):
 
 
 def open_regular(path):
-    """Open path for reading without blocking on a FIFO; refuse anything not a regular file."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    """Open path for reading without following a symlink or blocking on a FIFO; refuse
+    anything that is not a regular file (Invariant P: a planted link is not evidence)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("%s is not a regular file" % os.path.basename(path))
@@ -86,12 +100,32 @@ def read_small(path):
         return f.read(READ_CAP).decode("utf-8")
 
 
-def nonempty_file(path):
+def has_text(path):
+    """True: a regular non-symlink file with a non-whitespace byte; False: empty; None: unusable."""
     try:
-        st = os.stat(path)
+        with open_regular(path) as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    return False
+                if chunk.strip():
+                    return True
     except OSError:
         return None
-    return stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
+def is_regular(path):
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def capped(reasons, label, lines, what):
+    for n in lines[:LIST_CAP]:
+        reasons.append("%s line %d: %s" % (label, n, what))
+    if len(lines) > LIST_CAP:
+        reasons.append("%s: (+%d more) lines with %s" % (label, len(lines) - LIST_CAP, what))
 
 
 def file_contains(path, needle):
@@ -127,18 +161,17 @@ def jsonl(path, label, reasons):
         reasons.append("%s: (+%d more) unparseable lines" % (label, bad - LIST_CAP))
 
 
-def result_text(content):
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(b.get("text", "") for b in content
-                       if isinstance(b, dict) and isinstance(b.get("text"), str))
-    return ""
+def text_of(block):
+    c = block.get("content")
+    if isinstance(c, list):
+        c = "".join(b["text"] for b in c if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return c.strip() if isinstance(c, str) else ""
 
 
 def walk_stream(out, reasons, info):
     """Return ({tool_use_id: model}, {tool_use_id: set(status)}, last_result)."""
     calls, status, last = {}, {}, None
+    session, init, no_sid, other_sid = None, False, [], []
     path = os.path.join(out, "stream.jsonl")
     try:
         for n, d in jsonl(path, "stream.jsonl", reasons):
@@ -146,6 +179,14 @@ def walk_stream(out, reasons, info):
             if d is None:
                 info["unparsed_lines"] += 1
                 continue
+            sid = d.get("session_id")
+            if not isinstance(sid, str) or not sid:
+                no_sid.append(n)
+            elif session is None:
+                session = sid
+            elif sid != session:
+                other_sid.append(n)
+            init = init or (d.get("type") == "system" and d.get("subtype") == "init")
             kind, top = d.get("type"), d.get("parent_tool_use_id") is None
             msg = d.get("message") if isinstance(d.get("message"), dict) else {}
             blocks = msg.get("content") if isinstance(msg.get("content"), list) else []
@@ -167,7 +208,7 @@ def walk_stream(out, reasons, info):
                         continue
                     if b.get("is_error") not in (None, False):
                         status.setdefault(b["tool_use_id"], set()).add("error")
-                    elif not result_text(b.get("content")).lstrip().startswith(STUB_PREFIX):
+                    elif text_of(b) and not text_of(b).startswith(STUB_PREFIX):
                         status.setdefault(b["tool_use_id"], set()).add("completed")
             elif (kind == "system" and d.get("subtype") == "task_notification"
                   and isinstance(d.get("tool_use_id"), str) and not d.get("owned_by_subagent")):
@@ -177,8 +218,14 @@ def walk_stream(out, reasons, info):
                 last = d
     except FileNotFoundError:
         reasons.append("stream.jsonl missing")
+        return calls, status, last
     except (OSError, ValueError) as e:
         reasons.append("stream.jsonl unreadable: %s" % type(e).__name__)
+    # Invariant P (b): the evidence must come from one Claude session
+    capped(reasons, "stream.jsonl", no_sid, "no session_id")
+    capped(reasons, "stream.jsonl", other_sid, "session_id differs from the first event")
+    if not init:
+        reasons.append("stream.jsonl: no system/init event")
     return calls, status, last
 
 
@@ -186,17 +233,21 @@ def read_guard(out, reasons):
     allows, denies, count = set(), [], 0
     path = os.path.join(out, "guard.log")
     try:
-        for _, r in jsonl(path, "guard.log", reasons):
+        unknown = []
+        for n, r in jsonl(path, "guard.log", reasons):
             if r is None:
                 continue
-            if r.get("decision") == "allow" and r.get("tool") in AGENT_TOOLS \
-                    and isinstance(r.get("model"), str):
-                allows.add(r["model"])
+            if r.get("decision") == "allow":
+                if r.get("tool") in AGENT_TOOLS and isinstance(r.get("model"), str):
+                    allows.add(r["model"])
             elif r.get("decision") == "deny":
                 count += 1
-                if len(denies) < LIST_CAP:
-                    denies.append({k: (v[:200] if isinstance(v, str) else v) for k, v in r.items()
-                                   if k in ("t", "tool", "matched", "match_context", "command")})
+                if len(denies) < LIST_CAP:  # str values only: the summary must stay strict JSON
+                    denies.append({k: v[:200] for k, v in r.items()
+                                   if k in DENY_KEYS and isinstance(v, str)})
+            else:
+                unknown.append(n)
+        capped(reasons, "guard.log", unknown, "unknown decision")
     except FileNotFoundError:
         reasons.append("guard.log missing")
     except (OSError, ValueError) as e:
@@ -206,7 +257,7 @@ def read_guard(out, reasons):
 
 def check_chela(out, cdir):
     reasons = []
-    if not os.path.lexists(os.path.join(cdir, "done")):
+    if not is_regular(os.path.join(cdir, "done")):
         reasons.append("chela: adversary never finished (no done)")
     try:
         ex = read_small(os.path.join(cdir, "exit.txt")).strip()
@@ -221,7 +272,7 @@ def check_chela(out, cdir):
                 raise ValueError
     except (OSError, ValueError, RecursionError):
         reasons.append("chela: no readable result.json")
-    if not nonempty_file(os.path.join(cdir, "findings.md")):
+    if not has_text(os.path.join(cdir, "findings.md")):
         reasons.append("chela: no findings.md")
     try:
         if not file_contains(os.path.join(out, "interrogate-report.md"), "gpt-sol"):
@@ -287,16 +338,20 @@ def validate(out, argv):
             reasons.append("exit.txt is %r, not exit=0" % ex[:40])
     except (OSError, ValueError):
         reasons.append("exit.txt missing or unreadable")
-    report = nonempty_file(os.path.join(out, "interrogate-report.md"))
+    report = has_text(os.path.join(out, "interrogate-report.md"))
     if not report:
-        reasons.append("interrogate-report.md %s" % ("missing" if report is None else "empty"))
+        reasons.append("interrogate-report.md %s" % ("missing or not a regular file" if report is None
+                                                     else "empty"))
     sub = last.get("subtype") if last else None
     if last is None:
         reasons.append("no result event")
     elif last.get("is_error") not in (None, False) or (isinstance(sub, str) and sub.startswith("error")):
         reasons.append("final result event is an error")
     cost = last.get("total_cost_usd") if last else None
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost):
+    try:
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost):
+            cost = None
+    except OverflowError:  # an int too large for a float
         cost = None
     chela = check_chela(out, chela_dir) if chela_dir is not None else None
     verdict = "void" if reasons else ("partial" if chela and chela["reasons"] else "valid")
@@ -321,9 +376,13 @@ def main(argv):
         doc = void_doc("validator crashed: %s" % type(e).__name__)
     try:
         write_validity(out, doc)
-    except BaseException as e:
-        say(2, "VOID validity.json not written: %s" % type(e).__name__)
-        return 0
+    except BaseException as e:  # Invariant A: leave a void file rather than none
+        doc = void_doc("validity.json not written: %s" % type(e).__name__)
+        try:
+            write_validity(out, doc)
+        except BaseException as e2:
+            say(2, "VOID validity.json not written: %s" % type(e2).__name__)
+            return 0
     say(1, "%s models=%s denies=%d cost=%s%s" % (
         doc["verdict"].upper(), ",".join(doc["models_spawned"]) or "-",
         doc["guard_denies"]["count"], doc["cost_usd_claude"],

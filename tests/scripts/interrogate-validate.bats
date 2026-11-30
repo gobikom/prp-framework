@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# One @test per boundary row V1-V13 of the PR-B3 plan (§V). Fixtures are built by
-# mk_run from the event shapes of the real pilot streams (plan "Real-data sample").
+# One @test per boundary row V1-V13 (plan §V) and V14-V25 (R1 re-plan); fixtures use the pilot event shapes.
 bats_require_minimum_version 1.5.0
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 VALIDATE="$REPO_ROOT/scripts/review/interrogate/validate.py"
@@ -11,23 +10,25 @@ setup() { cd "$BATS_TEST_TMPDIR"; OUT="$BATS_TEST_TMPDIR/a b%c"; mkdir "$OUT"; }
 #   notify_<m>=completed|failed|none   stub_only_<m>=1   nested_<m>=1   guard_skip=<m>
 #   guard=ok|missing|garbage|dir   garbage_line=<n>   exit=<text>|missing
 #   report=ok|empty|missing   result=ok|error|none|errsubtype   cost=<json literal>
-#   chela=ok|exit1|nodone|nofindings|nogptsol   sync_<m>=ok|error
+#   chela=ok|exit1|nodone|nofindings|nogptsol   sync_<m>=ok|error|empty   tool=Agent|Task
+#   guard_deny_agent=<m>   denies=<n>   stream=missing
 mk_run() {
   python3 -I - "$@" <<'PY'
 import json, os, sys
 out, k = sys.argv[1], dict(a.split("=", 1) for a in sys.argv[2:])
-models = ["opus", "sonnet"]
+models, tool = ["opus", "sonnet"], k.get("tool", "Agent")
 lines = [{"type": "system", "subtype": "init", "session_id": "s"}]
 for i, m in enumerate(models):
     tid = "toolu_%02d%s" % (i, m)
     parent = "toolu_parent" if k.get("nested_" + m) else None
     lines.append({"type": "assistant", "parent_tool_use_id": parent, "message": {
-        "model": "claude-x", "content": [{"type": "tool_use", "id": tid, "name": "Agent", "input": {
+        "model": "claude-x", "content": [{"type": "tool_use", "id": tid, "name": tool, "input": {
             "description": "Adversary " + m, "effort": "high", "model": m, "prompt": "p",
             "subagent_type": "general-purpose"}}]}})
     sync = k.get("sync_" + m)
     if sync:
-        res = {"type": "tool_result", "tool_use_id": tid, "content": [{"type": "text", "text": "report"}]}
+        res = {"type": "tool_result", "tool_use_id": tid,
+               "content": [] if sync == "empty" else [{"type": "text", "text": "report"}]}
         if sync == "error":
             res["is_error"] = True
     else:
@@ -46,13 +47,14 @@ if k.get("result") == "errsubtype":
     result["subtype"] = "error_max_turns"
 if k.get("result") != "none":
     lines += [dict(result, total_cost_usd=0.5), result]
-text = [json.dumps(l) for l in lines]
+text = [json.dumps(dict(l, session_id="s")) for l in lines]
 if "cost" in k:
     text[-1] = text[-1].replace('"total_cost_usd": 1.25', '"total_cost_usd": ' + k["cost"])
 if "garbage_line" in k:
     text.insert(int(k["garbage_line"]) - 1, '{"type": "assistant", "trunc')
-with open(os.path.join(out, "stream.jsonl"), "w") as f:
-    f.write("".join(t + "\n" for t in text))
+if k.get("stream") != "missing":
+    with open(os.path.join(out, "stream.jsonl"), "w") as f:
+        f.write("".join(t + "\n" for t in text))
 guard = k.get("guard", "ok")
 gpath = os.path.join(out, "guard.log")
 if guard == "dir":
@@ -60,11 +62,16 @@ if guard == "dir":
 elif guard != "missing":
     with open(gpath, "w") as f:
         for m in models:
-            if k.get("guard_skip") != m:
-                f.write(json.dumps({"t": "x", "tool": "Agent", "decision": "allow", "model": m,
+            if k.get("guard_deny_agent") == m:
+                f.write(json.dumps({"t": "x", "tool": tool, "decision": "deny", "model": m}) + "\n")
+                f.write(json.dumps({"t": "x", "tool": "Bash", "decision": "allow", "model": m}) + "\n")
+            elif k.get("guard_skip") != m:
+                f.write(json.dumps({"t": "x", "tool": tool, "decision": "allow", "model": m,
                                     "effort": "high", "description": "d", "command": None}) + "\n")
-        f.write(json.dumps({"t": "x", "tool": "Bash", "decision": "deny", "command": "rm -rf /",
-                            "matched": "rm", "match_context": "rm -rf /"}) + "\n")
+        for i in range(int(k.get("denies", "1"))):
+            f.write(json.dumps({"t": "x", "tool": "Bash", "decision": "deny",
+                                "command": ("c" * 300) if i == 0 else "rm -rf /",
+                                "matched": "rm", "match_context": "rm -rf /"}) + "\n")
         if guard == "garbage":
             f.write("not json\n")
 if k.get("exit", "exit=0") != "missing":
@@ -152,7 +159,7 @@ run_v() { run --separate-stderr python3 -I "$VALIDATE" "$OUT" "$@"; [ "$status" 
 
 @test 'V5c a completed and a failed notification for the same call is not completed' {
   mk_run "$OUT"
-  printf '%s\n' '{"type":"system","subtype":"task_notification","tool_use_id":"toolu_00opus","status":"failed"}' >> "$OUT/stream.jsonl"
+  printf '%s\n' '{"type":"system","subtype":"task_notification","tool_use_id":"toolu_00opus","status":"failed","session_id":"s"}' >> "$OUT/stream.jsonl"
   run_v
   validity 'v["reasons"] == ["opus: adversary did not complete"]'
 }
@@ -185,7 +192,7 @@ run_v() { run --separate-stderr python3 -I "$VALIDATE" "$OUT" "$@"; [ "$status" 
 @test 'V8 a missing or empty report, or exit.txt not exit=0, voids' {
   mk_run "$OUT" report=missing
   run_v
-  validity 'v["reasons"] == ["interrogate-report.md missing"]'
+  validity 'v["reasons"] == ["interrogate-report.md missing or not a regular file"]'
   rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT" report=empty
   run_v
   validity 'v["reasons"] == ["interrogate-report.md empty"]'
@@ -224,20 +231,21 @@ run_v() { run --separate-stderr python3 -I "$VALIDATE" "$OUT" "$@"; [ "$status" 
   [ "$status" -eq 0 ]; [[ "$stderr" == "VOID usage"* ]]
 }
 
-@test 'V10c a bad argument writes void usage' {
+@test 'V10c a bad argument writes void usage with the exact reason' {
   mk_run "$OUT"
-  for args in '--expect-models' '--bogus x' '--expect-models opus --expect-models opus' '--expect-models opus,,x' '--expect-chela '; do
-    # shellcheck disable=SC2086
-    run_v $args
-    validity 'v["verdict"] == "void" and v["reasons"][0].startswith("usage:")'
-  done
+  check_usage() { rm -f "$OUT/validity.json"; run_v "$@"; WANT="$WANT" validity 'v["verdict"] == "void" and v["reasons"] == [os.environ["WANT"]]'; }
+  WANT="usage: bad or repeated argument '--expect-models'" check_usage --expect-models
+  WANT="usage: bad or repeated argument '--bogus'" check_usage --bogus x
+  WANT="usage: bad or repeated argument '--expect-models'" check_usage --expect-models opus --expect-models opus
+  WANT="usage: bad --expect-models 'opus,,x'" check_usage --expect-models opus,,x
+  WANT='usage: empty --expect-chela' check_usage --expect-chela ''
 }
 
 @test 'V11 a non-finite or non-numeric total_cost_usd gives null and strict JSON' {
-  for c in NaN Infinity '"1.5"' true; do
+  for c in NaN Infinity -Infinity '"1.5"' true null "1$(printf '0%.0s' {1..400})"; do
     rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT" "cost=$c"
     run_v
-    validity 'v["cost_usd_claude"] is None'
+    validity 'v["cost_usd_claude"] is None and v["verdict"] == "valid"'
   done
 }
 
@@ -249,7 +257,7 @@ run_v() { run --separate-stderr python3 -I "$VALIDATE" "$OUT" "$@"; [ "$status" 
 
 @test 'V12b a subagent-owned notification does not complete a top-level call' {
   mk_run "$OUT" notify_opus=none
-  printf '%s\n' '{"type":"system","subtype":"task_notification","owned_by_subagent":true,"tool_use_id":"toolu_00opus","status":"completed"}' >> "$OUT/stream.jsonl"
+  printf '%s\n' '{"type":"system","subtype":"task_notification","owned_by_subagent":true,"tool_use_id":"toolu_00opus","status":"completed","session_id":"s"}' >> "$OUT/stream.jsonl"
   run_v
   validity 'v["reasons"] == ["opus: adversary did not complete"]'
 }
@@ -267,4 +275,123 @@ run_v() { run --separate-stderr python3 -I "$VALIDATE" "$OUT" "$@"; [ "$status" 
   run timeout 20 python3 -I "$VALIDATE" "$OUT"
   [ "$status" -eq 0 ]
   validity 'v["reasons"] == ["exit.txt missing or unreadable"]'
+}
+
+@test 'V14 the stream must be one Claude session with an init event' {
+  mk_run "$OUT"
+  sed -i '1d' "$OUT/stream.jsonl"
+  run_v
+  validity 'v["verdict"] == "void" and v["reasons"] == ["stream.jsonl: no system/init event"]'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT"
+  sed -i '3s/"session_id": "s"/"session_id": "other"/' "$OUT/stream.jsonl"
+  run_v
+  validity 'v["reasons"] == ["stream.jsonl line 3: session_id differs from the first event"]'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT"
+  sed -i '4s/, "session_id": "s"//' "$OUT/stream.jsonl"
+  run_v
+  validity 'v["reasons"] == ["stream.jsonl line 4: no session_id"]'
+}
+
+@test 'V14b the hand-forged stream from R1 (no init, no session_id) is void' {
+  mk_run "$OUT"
+  printf '%s\n' \
+    '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"model":"opus"}},{"type":"tool_use","id":"b","name":"Agent","input":{"model":"sonnet"}}]}}' \
+    '{"type":"system","subtype":"task_notification","tool_use_id":"a","status":"completed"}' \
+    '{"type":"system","subtype":"task_notification","tool_use_id":"b","status":"completed"}' \
+    '{"type":"result","subtype":"success","is_error":false}' > "$OUT/stream.jsonl"
+  run_v
+  validity 'v["verdict"] == "void" and "stream.jsonl: no system/init event" in v["reasons"] and "stream.jsonl line 1: no session_id" in v["reasons"]'
+}
+
+@test 'V15 a symlinked stream.jsonl, guard.log or report is not evidence' {
+  mk_run "$OUT"; mkdir real; mv "$OUT/stream.jsonl" real/; ln -s "$PWD/real/stream.jsonl" "$OUT/stream.jsonl"
+  run_v
+  validity 'v["verdict"] == "void" and v["reasons"][0] == "stream.jsonl unreadable: OSError"'
+  rm -rf "$OUT" real; mkdir "$OUT" real; mk_run "$OUT"; mv "$OUT/guard.log" real/; ln -s "$PWD/real/guard.log" "$OUT/guard.log"
+  run_v
+  validity 'v["verdict"] == "void" and v["reasons"][0] == "guard.log unreadable: OSError"'
+  rm -rf "$OUT" real; mkdir "$OUT" real; mk_run "$OUT"; mv "$OUT/interrogate-report.md" real/; ln -s "$PWD/real/interrogate-report.md" "$OUT/interrogate-report.md"
+  run_v
+  validity 'v["reasons"] == ["interrogate-report.md missing or not a regular file"]'
+}
+
+@test 'V16 a NaN in a guard deny line still leaves a validity.json' {
+  mk_run "$OUT"
+  printf '{"decision":"deny","tool":"Bash","t":NaN,"command":"x"}\n' >> "$OUT/guard.log"
+  run_v
+  validity 'v["verdict"] == "valid" and v["guard_denies"]["count"] == 2 and v["guard_denies"]["first"][1] == {"tool": "Bash", "command": "x"}'
+}
+
+@test 'V16b when the strict write fails, a minimal void file is written' {
+  mk_run "$OUT"
+  printf '{"verdict": "valid"}\n' > "$OUT/validity.json"
+  mkdir "$OUT/validity.json.tmp"
+  run --separate-stderr python3 -I "$VALIDATE" "$OUT"
+  [ "$status" -eq 0 ]; [[ "$stderr" == "VOID validity.json not written"* ]]
+  [ ! -e "$OUT/validity.json" ]
+}
+
+@test 'V17 a guard.log line with an unknown decision voids' {
+  mk_run "$OUT"
+  printf '{"decision":"error","tool":"Agent","model":"opus"}\n{"tool":"Agent"}\n' >> "$OUT/guard.log"
+  run_v
+  validity 'v["reasons"] == ["guard.log line 4: unknown decision", "guard.log line 5: unknown decision"]'
+}
+
+@test 'V18 a chela failure on a void Claude run stays void, Claude reasons first' {
+  mk_run "$OUT" chela=exit1 notify_sonnet=failed
+  run_v --expect-chela "$OUT/chela"
+  validity 'v["verdict"] == "void" and v["reasons"] == ["sonnet: adversary did not complete", "chela: exit.txt is '"'"'exit=1'"'"'"]'
+}
+
+@test 'V19 PRP_INTERROGATE_ALLOWED_MODELS does not change the expected models' {
+  mk_run "$OUT" guard_skip=sonnet
+  PRP_INTERROGATE_ALLOWED_MODELS= run_v
+  validity 'v["reasons"] == ["sonnet: no guard allow"]'
+  PRP_INTERROGATE_ALLOWED_MODELS=opus run_v
+  validity 'v["reasons"] == ["sonnet: no guard allow"] and list(v["evidence"]) == ["opus", "sonnet"]'
+}
+
+@test 'V20/V21 Task counts like Agent; a deny or another tool's allow is not a guard allow' {
+  mk_run "$OUT" tool=Task
+  run_v
+  validity 'v["verdict"] == "valid"'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT" guard_deny_agent=sonnet
+  run_v
+  validity 'v["reasons"] == ["sonnet: no guard allow"]'
+}
+
+@test 'V22 an expected chela dir that does not exist is partial with every chela reason' {
+  mk_run "$OUT"
+  run_v --expect-chela "$OUT/nochela"
+  validity 'v["verdict"] == "partial" and v["reasons"] == ["chela: adversary never finished (no done)", "chela: no readable exit.txt", "chela: no readable result.json", "chela: no findings.md"]'
+}
+
+@test 'V23 denies are counted in full but only five are kept, strings cut to 200' {
+  mk_run "$OUT" denies=7
+  run_v
+  validity 'v["verdict"] == "valid" and v["guard_denies"]["count"] == 7 and len(v["guard_denies"]["first"]) == 5 and len(v["guard_denies"]["first"][0]["command"]) == 200'
+}
+
+@test 'V24 a missing stream.jsonl, or a non-UTF-8 line, voids' {
+  mk_run "$OUT" stream=missing
+  run_v
+  validity 'v["reasons"][0] == "stream.jsonl missing" and "stream.jsonl: no system/init event" not in v["reasons"]'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT"
+  printf '\xff\xfe\n' >> "$OUT/stream.jsonl"
+  run_v
+  validity 'v["reasons"] == ["stream.jsonl line 10: unparseable"]'
+}
+
+@test 'V25 a whitespace-only report, an empty sync result or a re-used tool_use id is not evidence' {
+  mk_run "$OUT"; printf ' \n\n' > "$OUT/interrogate-report.md"
+  run_v
+  validity 'v["reasons"] == ["interrogate-report.md empty"]'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT" sync_opus=empty
+  run_v
+  validity 'v["reasons"] == ["opus: adversary did not complete"]'
+  rm -rf "$OUT"; mkdir "$OUT"; mk_run "$OUT"
+  printf '%s\n' '{"type":"assistant","parent_tool_use_id":null,"session_id":"s","message":{"content":[{"type":"tool_use","id":"toolu_00opus","name":"Agent","input":{"model":"sonnet"}}]}}' >> "$OUT/stream.jsonl"
+  run_v
+  validity '"stream.jsonl line 10: tool_use toolu_00opus repeated with another model" in v["reasons"]'
 }
