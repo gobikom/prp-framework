@@ -211,3 +211,25 @@ At 0680c20 (dev's R1-fix run, recorded in #297's body): the full interrogate bat
 ## Confidence
 
 8/10. The mechanism is small and each arm has a row; the risk is bats timing on V2-1/V2-2 under load.
+
+## R1 amendment (psak, 2026-12-01, after #298 R1 run 20261130T202351Z-c93433f0 @145aebb)
+
+R1 had one Important: silent, family L. A signal can land in the one-statement window between `cmd &` and `X=$!` (run.sh:165-166 chela, :182-186 claude). The PID variable is still empty, so `reap` signals nothing. The bare `wait` then holds the exit until the child's own timeout (up to 90 min). psak verified this against the code at 145aebb. A silent Medium (probed) found that the KILL step reaches only claude's `timeout` PID, so bwrap and claude can survive it. The D1 boundary table missed both cases. They are added here, which makes this the re-plan of the family. It is not a patch.
+
+**Invariant addition (a'):** a child's PID or PGID is recorded before any signal can be handled after its launch, and reap signals **process groups** for both children.
+
+| # | Case | Required outcome | Row |
+|---|---|---|---|
+| BC10 | a signal in the window between launch and PID record (chela or claude) | the child is reaped promptly (≤ reap bound + 5 s), one line | V2-6 |
+| BC11 | reap KILL with claude ignoring TERM | the whole claude process group is gone (timeout, bwrap, claude) | V2-6 (same row, stub claude traps TERM) |
+
+**Fix (D1, unchanged mechanism):**
+1. Around each launch: `trap '' INT TERM HUP; <cmd> & X=$!; trap 'exit_once "void — interrupted"' INT TERM HUP`. A signal that arrives while the traps are ignored is lost. That is acceptable: a signal sent in that window is dropped, and the run ends normally later. Record that trade-off in a comment. If a test shows the signal must not be lost, use a `PENDING_SIG` flag set by a no-op trap and checked right after re-arming.
+2. Start claude under `setsid` like chela. Then KPID is its PGID, and `reap` sends `-$KPID` for TERM, `kill -0` and KILL.
+3. One fault-injection row, V2-6. A test hook (inert unless `=1`) sleeps 2 s between the launch and the PID record, and the test signals during that sleep. Assert one line, that the stub's whole group is gone, and a wall time well under the stub's own sleep.
+
+**Security Mediums (psak decision):**
+- **(1) stream.jsonl rewrite via /proc/<claude>/fd/1** becomes **residual r7**. Fix the false run.sh header claim in this PR so it says stream.jsonl is written by the sandboxed claude and can be rewritten by sandboxed tools, and that the verdict is advisory only. Design follow-up: agent-devops#1467 (nested PID namespace or a host-side recorder). Rationale: a real fix needs a second PID namespace for the tools. That is a design change outside this PR. The output is advisory and never posted (ops#144), so a forged verdict gates nothing.
+- **(2) no memory cap:** bwrap 0.9.0 supports `--size`. Put `--size 268435456` (256 MiB) before each `--tmpfs` in the base profile (run.sh:118, `/tmp` and `$HOME`). Process RAM limits (a cgroup MemoryMax) stay out of scope and are noted as part of r7/r6 residuals in the PR body.
+
+**Size:** expected about 640, HARD STOP 700. This is the one fix commit, followed by R2 FULL-DIFF (gate tier). R2 with any Critical, or any family-L or family-A Important, means close and escalate to นุด. Never R3.
