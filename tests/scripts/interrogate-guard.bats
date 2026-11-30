@@ -20,7 +20,13 @@ setup() {
     "cat ';' rm x" "cut -d , -f 1 f" "sort -t , -k 2 f")
 }
 payload() { run --separate-stderr bash -c 'printf %s "$1" | python3 -I "$2"' _ "$1" "$GUARD"; }
-g() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))' "$1" "$R")"; }
+bjson() { python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))' "$1" "$R"; }
+g() { payload "$(bjson "$1")"; }
+# gt CMD: g under timeout -k 1 5 (the guard may block TERM), so a hang fails, never passes slowly; took = ms.
+gt() {
+  local s=${EPOCHREALTIME/./}
+  run --separate-stderr bash -c 'printf %s "$1" | timeout -k 1 5 python3 -I "$2"' _ "$(bjson "$1")" "$GUARD"; took=$(( (${EPOCHREALTIME/./} - s) / 1000 ))
+}
 # deny CMD...: exit 2, the deny JSON on stdout, and a logged reason that is not an internal error.
 deny() {
   for c in "$@"; do
@@ -216,10 +222,10 @@ PY
 }
 
 
-@test 'AM a stalled guard log still denies within the time bound' {
-  mkfifo "$BATS_TEST_TMPDIR/fifo"; start=$SECONDS
-  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/fifo" g 'rm x'
-  [ "$status" -eq 2 ]; [[ "$stderr" == *'guard took too long'* ]]; (( SECONDS - start < 20 ))
+@test 'C2a-L10 a stalled guard log: the deny of a denied command still reaches claude promptly' {
+  mkfifo "$BATS_TEST_TMPDIR/fifo"; PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/fifo" gt 'rm x'
+  [ "$status" -eq 2 ]; (( took < 5000 ))
+  python3 -I -c 'import json,sys; assert json.loads(sys.argv[1])["hookSpecificOutput"]["permissionDecision"]=="deny"' "$output"
 }
 
 @test 'G38 find is not in the table' {
@@ -395,9 +401,9 @@ EOF
   run bash -c 'printf %s "$1" | python3 -I -c "$2" "$3"' _ "$p" '
 import importlib.util, os, signal, sys
 spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(g); real = g.log
-def log(rec): real(rec); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGALRM)
-g.log = log; g.main()' "$GUARD"
+spec.loader.exec_module(g); real = g.write_record
+def w(fd, rec, durable): real(fd, rec, durable); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGALRM)
+g.write_record = w; g.main()' "$GUARD"
   [ "$status" -eq 0 ]; [ -z "$output" ]; last 'r["decision"]=="allow" and r["command"]=="ls"'
 }
 
@@ -423,4 +429,70 @@ g.log = log; g.main()' "$GUARD"
 
 @test 'C1-14 an allowed Bash call with an unwritable guard log denies' {
   PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/no/such/dir/log" g 'ls -la'; denied_as guard-log
+}
+
+# C2a rows (plan interrogate-c2a-guardlog-20261130): the log is opened and checked before the allow block.
+# inproc PYTHON: run the guard in-process on an ls payload after PYTHON (g = the loaded module).
+inproc() {
+  run --separate-stderr bash -c 'printf %s "$1" | timeout -k 1 5 python3 -I -c "$2" "$3"' _ "$(bjson 'ls -la')" '
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1]); g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+'"$1"'
+g.main(); os._exit(0)' "$GUARD"
+}
+
+@test 'C2a-L1 a guard log FIFO with no reader denies within 5 s' {
+  mkfifo "$BATS_TEST_TMPDIR/f"; PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/f" gt 'ls -la'
+  denied_as guard-log; (( took < 5000 ))
+}
+
+@test 'C2a-L2 a guard log FIFO with a reader denies as not a regular file and gets no bytes' {
+  mkfifo "$BATS_TEST_TMPDIR/f"; exec 5<> "$BATS_TEST_TMPDIR/f"
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/f" gt 'ls -la'
+  denied_as guard-log; (( took < 5000 )); [[ "$output" == *'not a regular file'* ]]
+  python3 -I -c 'import os; os.set_blocking(5, False)
+try: d = os.read(5, 65536)
+except BlockingIOError: d = b""
+assert d == b"", d'
+  exec 5<&-
+}
+
+@test 'C2a-L3 a guard log symlink denies and its target is unchanged' {
+  printf 'keep\n' > "$BATS_TEST_TMPDIR/t"; cp "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/t0"
+  ln -s "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/l"
+  PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/l" gt 'ls -la'
+  denied_as guard-log; cmp "$BATS_TEST_TMPDIR/t" "$BATS_TEST_TMPDIR/t0"
+}
+
+@test 'C2a-L4 a guard log directory denies' {
+  mkdir "$BATS_TEST_TMPDIR/d"; PRP_INTERROGATE_GUARD_LOG="$BATS_TEST_TMPDIR/d" gt 'ls -la'; denied_as guard-log
+}
+
+@test 'C2a-L5 a missing guard log is created as a regular 0600 file with one allow line' {
+  [ ! -e "$LOG" ]; gt 'ls -la'
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -f "$LOG" ]; [ ! -L "$LOG" ]
+  [ "$(stat -c %a "$LOG")" = 600 ]; [ "$(wc -l < "$LOG")" -eq 1 ]; last 'r["decision"]=="allow"'
+}
+
+@test 'C2a-L6 an existing regular guard log gets one allow line appended' {
+  printf '{"old": 1}\n' > "$LOG"; gt 'ls -la'
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ "$(wc -l < "$LOG")" -eq 2 ]; last 'r["command"]=="ls -la"'
+}
+
+@test 'C2a-L7 an fsync error after a complete allow line keeps the allow and warns' {
+  inproc 'def fs(fd): raise OSError("injected")
+g.os.fsync = fs'
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [[ "$stderr" == *fsync* ]]; last 'r["decision"]=="allow" and r["command"]=="ls -la"'
+}
+
+@test 'C2a-L8 a short write to the guard log denies' {
+  inproc 'real = g.os.write
+def w(fd, b): return real(fd, b) if fd in (1, 2) else real(fd, b[:-1])
+g.os.write = w'
+  denied_as guard-log
+}
+
+@test 'C2a-L9 a character device guard log denies' {
+  PRP_INTERROGATE_GUARD_LOG=/dev/null gt 'ls -la'; denied_as guard-log
 }

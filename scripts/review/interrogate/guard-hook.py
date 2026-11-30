@@ -5,7 +5,9 @@ C1 Invariant: registered with matcher "*", it allows a call only if (a) the tool
 Agent, Task, Bash, Read, Grep, Glob, Write, Edit; (b) for Agent/Task the input keys are a subset
 of description, prompt, model, effort, subagent_type, the model is allowed, and subagent_type is
 absent or exactly general-purpose; (c) for Bash the rules below hold (cargo takes no -- tail, a
-git --format=/--pretty= value has no %G); (d) every Agent/Task/Bash allow is logged before exit 0.
+git --format=/--pretty= value has no %G); (d) every Agent/Task/Bash allow is logged before exit 0. The log is opened O_NOFOLLOW|O_NONBLOCK
+and must be a regular file (fstat) before the allow block; after a complete allow line an
+fsync/close error only warns, so a logged allow is never denied.
 Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
 every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
 Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
@@ -37,6 +39,7 @@ import json
 import os
 import re
 import signal
+import stat
 import sys
 import time
 
@@ -321,19 +324,42 @@ def warn(msg):
     except OSError:
         pass
 
-def log(rec):
-    """One O_APPEND write per record, then fsync; any failure raises OSError."""
+def open_log():
+    """A link, a reader-less FIFO or a directory fails the open; any other non-regular file fails
+    the fstat. Never waits on another process, so it is safe to call with CAUGHT blocked."""
     path = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
     if not path:
         raise OSError("PRP_INTERROGATE_GUARD_LOG is unset")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+                 | os.O_CLOEXEC, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("guard log is not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+def write_record(fd, rec, durable):
+    """One O_APPEND write; a failed or short write raises OSError. Once the line is complete, an
+    fsync/close error raises only if durable (a deny); for an allow it is warned, never silent."""
     data = (json.dumps(rec) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         if os.write(fd, data) != len(data):
             raise OSError("short write")
-        os.fsync(fd)
-    finally:
+    except BaseException:
         os.close(fd)
+        raise
+    errs = []
+    for step in (os.fsync, os.close):
+        try:
+            step(fd)
+        except OSError as e:
+            errs.append(e)
+    if errs and durable:
+        raise errs[0]
+    if errs:
+        warn("guard log fsync/close failed after a complete allow line: %s" % errs[0])
 
 def deny(reason, matched):
     """C3: one write of the deny JSON, the reason on stderr, exit 2 whatever happens."""
@@ -350,15 +376,16 @@ def deny(reason, matched):
     warn("%s (matched: %s)\n%s" % (reason, matched, HINT))  # exit 2 shows stderr, not stdout
     os._exit(2)
 
-def record(tool, decision, matched, extra):
+def record(fd, tool, decision, matched, extra):
     rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": tool, "decision": decision}
     rec.update({k: v for k, v in extra.items() if k != "match_context"})
     if decision == "deny":
         rec.update(matched=matched, match_context=extra.get("match_context", ""))
-    log(rec)
+    write_record(fd, rec, durable=(decision == "deny"))
 
 def main():
-    # Bounds every step (a stalled log fsync, a slow read): past it, deny rather than time out.
+    # Bounds every step before the allow block (the read, the decision, the log open); after the
+    # block only a write to a checked regular file remains. Past the bound, deny.
     for sig in CAUGHT - {signal.SIGALRM}:  # a signalled guard must not fail open
         signal.signal(sig, lambda *_: deny("guard interrupted by signal", "signal"))
     signal.signal(signal.SIGALRM, lambda *_: deny("guard took too long", "timeout"))
@@ -371,18 +398,19 @@ def main():
     except ValueError as e:
         m = RAW_TOOL.search(raw)  # with matcher "*" every unreadable payload denies (was r3)
         try:
-            record(m.group(1) if m else None, "deny", "malformed payload", {"match_context": raw[:200]})
+            record(open_log(), m.group(1) if m else None, "deny", "malformed payload", {"match_context": raw[:200]})
         except OSError as e2:
             warn("guard log unwritable: %s" % e2)
         deny("malformed payload", "payload")
     tool, denied, matched, reason, extra = decide(payload)
     if denied is None and tool != "Bash":
         return
-    if not denied:  # blocked before the allow line is written: no signal can then turn it into a deny
-        signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
     decision = "deny" if denied else "allow"
     try:  # (d): every Agent/Task/Bash decision, allows included, is logged before exit
-        record(tool, decision, matched, extra)
+        fd = open_log()  # opened and checked while the alarm and the signal handlers are live
+        if not denied:  # blocked before the allow line is written: no signal can then turn it into a deny
+            signal.pthread_sigmask(signal.SIG_BLOCK, CAUGHT)
+        record(fd, tool, decision, matched, extra)
     except OSError as e:
         deny("guard log unwritable: %s" % e, matched or "guard-log")
     if denied:
@@ -393,8 +421,9 @@ if __name__ == "__main__":
         main()
     except BaseException as e:  # any failure is a deny, never an allow
         try:
-            log({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": None, "decision": "deny",
-                 "matched": "internal-error", "match_context": type(e).__name__})
+            write_record(open_log(), {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "tool": None,
+                         "decision": "deny", "matched": "internal-error",
+                         "match_context": type(e).__name__}, True)
         except BaseException:
             pass
         deny("internal error (%s)" % type(e).__name__, "internal-error")
