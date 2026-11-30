@@ -2,7 +2,10 @@
 # Invariant: merge into the requested timing JSON atomically; the first stamp wins.
 # Boundaries: only known keys; existing data must be a JSON object; the parent must exist.
 # Usage: timing.sh stamp FILE KEY | timing.sh set FILE KEY VALUE
-# Exit 0: written (quiet) or kept (prints kept); 2: error on stderr.
+# Invariant: exit 2 <=> FILE is byte-identical to before (or still absent), one "error:" line on stderr;
+#   exit 0 <=> the requested content is in place: newly written (quiet) or already there (prints kept).
+#   A failure after the replace (dir fsync, lock close) exits 0 with one "warning: written, durability
+#   unconfirmed: <first error>" line; a cleanup failure never replaces the primary error. Lock wait <= 5 s.
 set -euo pipefail
 umask 077
 command -v python3 >/dev/null || { printf 'error: python3 not found\n' >&2; exit 2; }
@@ -16,6 +19,29 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
+
+LOCK_WAIT = 5.0
+
+
+def _quiet_close(fd):
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def acquire(fd):
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OSError('timed out acquiring timing directory lock') from None
+            time.sleep(min(0.1, remaining))
 
 
 def update(args):
@@ -44,13 +70,22 @@ def update(args):
     # Serialize the read/merge/replace across helpers without leaving a sidecar file.
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        merge(path, op, key, value)
-    finally:
+        acquire(fd)
+        written, warning = merge(path, op, key, value, fd)
+    except BaseException:
+        _quiet_close(fd)  # cleanup never replaces the primary error
+        raise
+    # Post-commit: the file is in place, so nothing from here on may exit 2.
+    try:
         os.close(fd)
+    except OSError as exc:
+        warning = warning or str(exc)
+    if written and warning:
+        print(f'warning: written, durability unconfirmed: {warning}', file=sys.stderr)
 
 
-def merge(path, op, key, value):
+def merge(path, op, key, value, parent_fd):
+    """Return (written, first post-commit error or None); raise only before the replace."""
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError('expected a regular timing file')
     if path.exists():
@@ -61,19 +96,32 @@ def merge(path, op, key, value):
         data = {}
     if op == 'stamp' and key in data:
         print('kept')
-        return
+        return False, None
     data[key] = value
-    tmp = None
+    payload = (json.dumps(data, allow_nan=False) + '\n').encode('utf-8')
+    # Pre-commit: any failure leaves the target untouched. No `with` block: a close error
+    # raised from __exit__ would replace the write or fsync error.
+    tfd, tmp = tempfile.mkstemp(dir=path.parent)
     try:
-        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, encoding='utf-8', delete=False) as f:
-            tmp = f.name
-            json.dump(data, f, allow_nan=False)
-            f.write('\n')
+        try:
+            view = memoryview(payload)
+            while view:
+                view = view[os.write(tfd, view):]
+            os.fsync(tfd)
+        finally:
+            _quiet_close(tfd)  # the data is fsynced; the write commits only at the replace
         os.replace(tmp, path)
-        tmp = None
-    finally:
-        if tmp is not None:
+    except BaseException:
+        try:
             os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.fsync(parent_fd)
+    except OSError as exc:
+        return True, str(exc)
+    return True, None
 
 
 try:

@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 TIMING="$REPO_ROOT/scripts/review/interrogate/timing.sh"
 setup() { cd "$BATS_TEST_TMPDIR"; mkdir 'a b%c'; FILE='a b%c/timing.json'; }
@@ -57,4 +58,152 @@ PY
   cp "$FILE" before
   run bash "$TIMING" stamp "$FILE" r1_end
   [ "$status" -eq 2 ]; [[ "$output" == 'error: '* ]]; cmp before "$FILE"
+}
+
+# harness KEY SETUP: run the timing.sh python body in-process, with os functions patched as
+# SETUP defines (it fills `patches`; `real`, `calls`, `is_dir` and `target` are in scope).
+harness() {
+  python3 -I - "$TIMING" "$FILE" "$1" "$2" <<'PY'
+import errno, json, os, stat, sys, tempfile
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+script, target, key, setup = sys.argv[1:]
+source = Path(script).read_text().split("<<'PY'", 1)[1].split('\n', 1)[1].rsplit('\nPY', 1)[0]
+real = {n: getattr(os, n) for n in ('fsync', 'replace', 'unlink', 'close', 'write')}
+calls, patches = [], {}
+
+def is_dir(fd):
+    return stat.S_ISDIR(os.fstat(fd).st_mode)
+
+exec(setup)
+tempfile.gettempdir()  # warm tempfile's directory cache before os is patched
+with ExitStack() as stack:
+    for name, fn in patches.items():
+        stack.enter_context(patch.object(os, name, side_effect=fn))
+    stack.enter_context(patch.object(sys, 'argv', [script, 'stamp', target, key]))
+    exec(compile(source, script, 'exec'), {})
+if calls:
+    print('calls=' + ','.join(calls))
+PY
+}
+no_tmp() { ! ls -A "$(dirname -- "$FILE")" | grep -q '^tmp'; }
+has_key() { python3 -I -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))' "$FILE" "$1"; }
+FILE_SYNC_FAILS='
+def fsync(fd):
+    if not is_dir(fd):
+        raise OSError("primary sync failure")
+    real["fsync"](fd)
+patches["fsync"] = fsync'
+DIR_SYNC_FAILS='
+def fsync(fd):
+    if is_dir(fd):
+        raise OSError("dir sync failure")
+    real["fsync"](fd)
+patches["fsync"] = fsync'
+
+@test 'B1 happy path: file sync, then replace, then directory sync, data flushed first' {
+  run --separate-stderr harness r1_end '
+def fsync(fd):
+    if is_dir(fd):
+        assert "r1_end" in json.loads(Path(target).read_text())
+        calls.append("directory sync")
+    else:
+        assert "r1_end" in json.loads(Path(f"/proc/self/fd/{fd}").read_text())
+        calls.append("file sync")
+    real["fsync"](fd)
+def replace(src, dst):
+    calls.append("replace")
+    real["replace"](src, dst)
+patches.update(fsync=fsync, replace=replace)'
+  [ "$status" -eq 0 ]; [ "$output" = 'calls=file sync,replace,directory sync' ]; [ -z "$stderr" ]
+  run --separate-stderr bash "$TIMING" stamp "$FILE" r1_start
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -z "$stderr" ]; has_key r1_start; no_tmp
+}
+
+@test 'B2 temp file sync fails: exit 2, file unchanged, no temp left' {
+  printf '{}\n' > "$FILE"; cp "$FILE" before
+  run --separate-stderr harness r1_end "$FILE_SYNC_FAILS"
+  [ "$status" -eq 2 ]; [ "$stderr" = 'error: primary sync failure' ]; cmp before "$FILE"; no_tmp
+}
+
+@test 'B3 temp sync and cleanup both fail: the primary error is the one printed' {
+  printf '{}\n' > "$FILE"; cp "$FILE" before
+  run --separate-stderr harness r1_end "$FILE_SYNC_FAILS"'
+def unlink(path, *a, **k):
+    raise OSError("secondary unlink failure")
+def close(fd):
+    real["close"](fd)
+    raise OSError("secondary close failure")
+patches.update(unlink=unlink, close=close)'
+  [ "$status" -eq 2 ]; [ "$stderr" = 'error: primary sync failure' ]; cmp before "$FILE"
+}
+
+@test 'B4 replace fails: exit 2, file unchanged, no temp left' {
+  printf '{}\n' > "$FILE"; cp "$FILE" before
+  run --separate-stderr harness r1_end '
+def replace(src, dst):
+    raise OSError("primary replace failure")
+patches["replace"] = replace'
+  [ "$status" -eq 2 ]; [ "$stderr" = 'error: primary replace failure' ]; cmp before "$FILE"; no_tmp
+}
+
+@test 'B5 temp write fails with ENOSPC: exit 2, file unchanged, no temp left' {
+  printf '{}\n' > "$FILE"; cp "$FILE" before
+  run --separate-stderr harness r1_end '
+def write(fd, data):
+    raise OSError(errno.ENOSPC, "No space left on device")
+patches["write"] = write'
+  [ "$status" -eq 2 ]; [ "$stderr" = 'error: [Errno 28] No space left on device' ]; cmp before "$FILE"; no_tmp
+}
+
+@test 'B6 directory sync fails after replace: exit 0 with one warning, new content in place' {
+  printf '{}\n' > "$FILE"
+  run --separate-stderr harness r1_end "$DIR_SYNC_FAILS"
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  [ "$stderr" = 'warning: written, durability unconfirmed: dir sync failure' ]; has_key r1_end; no_tmp
+}
+
+@test 'B7 directory sync and lock close both fail after replace: exactly one warning line' {
+  printf '{}\n' > "$FILE"
+  run --separate-stderr harness r1_end "$DIR_SYNC_FAILS"'
+def close(fd):
+    d = is_dir(fd)
+    real["close"](fd)
+    if d:
+        raise OSError("lock close failure")
+patches["close"] = close'
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  [ "$stderr" = 'warning: written, durability unconfirmed: dir sync failure' ]; has_key r1_end
+}
+
+@test 'B8 a lock held past the bound: exit 2 within 10 s, file unchanged' {
+  printf '{}\n' > "$FILE"; cp "$FILE" before
+  exec {held}<"$(dirname -- "$FILE")"
+  flock -x "$held"
+  start=$SECONDS
+  run --separate-stderr timeout 12 bash "$TIMING" stamp "$FILE" r1_end
+  exec {held}<&-
+  [ "$status" -eq 2 ]; [ "$stderr" = 'error: timed out acquiring timing directory lock' ]
+  (( SECONDS - start < 10 )); cmp before "$FILE"
+}
+
+@test 'B9 a lock released inside the bound: the stamp is written' {
+  dir=$(dirname -- "$FILE")
+  ( flock -x 9; sleep 1 ) 9<"$dir" &
+  sleep 0.2
+  run --separate-stderr timeout 12 bash "$TIMING" stamp "$FILE" r1_end
+  wait
+  [ "$status" -eq 0 ]; [ -z "$stderr" ]; has_key r1_end
+}
+
+@test 'B10 kept stamp never reaches the write path, even with faults armed' {
+  bash "$TIMING" stamp "$FILE" r1_start
+  cp "$FILE" before
+  run --separate-stderr harness r1_start '
+def boom(*a, **k):
+    raise OSError("write path reached")
+patches.update(fsync=boom, replace=boom)'
+  [ "$status" -eq 0 ]; [ "$output" = kept ]; [ -z "$stderr" ]; cmp before "$FILE"
 }
