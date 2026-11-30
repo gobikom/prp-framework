@@ -21,6 +21,15 @@ KNOWN = {"no_sid", "other_sid", "no_init", "no_parent", "bad_parent", "nested", 
          "guard_model", "guard_deny_model", "exit124", "report_empty", "garbage", "not_object",
          "many_garbage", "cost_nan", "cost_huge", "guard_garbage", "deny_nan", "no_stream", "no_guard",
          "no_exit", "no_report"}
+CHELA = {"chela_ok", "no_chela_dir", "chela_dir_link", "done_missing", "done_link", "done_dir",
+         "done_empty", "done_garbage", "exit1", "exit_space", "exit_long", "exit_link", "result_garbage",
+         "result_list", "result_missing", "schema_true", "schema_2", "status_ok", "status_failed",
+         "status_interrupted", "status_dup", "status_completed", "exitcode_true", "exitcode_1",
+         "exitcode_str", "findings_empty", "findings_ws", "findings_missing", "no_gptsol",
+         "top_exit_space", "top_exit_long", "ts_bogus", "findings_nul", "exit_nonl", "top_exit_nonl",
+         "status_cross_a", "status_cross_b", "schema_missing", "exitcode_missing", "reason_bogus",
+         "result_dupkey"}
+KNOWN |= CHELA
 assert muts <= KNOWN, sorted(muts - KNOWN)
 S = "sess-1"
 ev = [{"type": "system", "subtype": "hook_started", "session_id": S},
@@ -50,7 +59,7 @@ call = {m: ev[2 + 3 * i] for i, m in enumerate(("opus", "sonnet"))}
 note = {m: ev[4 + 3 * i] for i, m in enumerate(("opus", "sonnet"))}
 block = {m: call[m]["message"]["content"][2] for m in call}
 last = ev[-1]
-lines, exit_txt, report = None, "exit=0\n", "# Report\nfindings\n"
+lines, exit_txt, report = None, "exit=0\n", "# Report\nmerged gpt-sol findings\n"
 
 if "no_sid" in muts: del ev[3]["session_id"]
 if "other_sid" in muts: ev[3]["session_id"] = "sess-2"
@@ -101,6 +110,10 @@ if "guard_model" in muts: guard[1]["model"] = "sonnet\nx"
 if "guard_deny_model" in muts: guard[1] = {"tool": "Agent", "decision": "deny", "model": "sonnet"}
 if "exit124" in muts: exit_txt = "exit=124\n"
 if "report_empty" in muts: report = ""
+if "no_gptsol" in muts: report = "# Report\nfindings\n"
+if "top_exit_space" in muts: exit_txt = "exit=0 \n"
+if "top_exit_long" in muts: exit_txt = "exit=0\n" + " " * 5000
+if "top_exit_nonl" in muts: exit_txt = "exit=0"
 
 lines = [json.dumps(e) for e in ev]
 glines = [json.dumps(g) for g in guard]
@@ -126,3 +139,53 @@ if "no_exit" not in muts:
     write("exit.txt", exit_txt)
 if "no_report" not in muts:
     write("interrogate-report.md", report)
+
+# The chela dir: the real-sample shapes (pilot so-console-2/063279a0-gptsol), synthetic values.
+if muts & CHELA and "no_chela_dir" not in muts:
+    result = {"schema": 1, "task_id": "t", "session_id": "s", "status": "stopped",
+              "exit_reason": "assistant_stopped", "exit_code": 0, "summary": "x", "artifacts": [],
+              "decisions": [], "pending": [], "git": {}, "chain_depth": 0, "context_pct_at_exit": 10,
+              "cost": {"usd": None}, "duration_secs": 1.5, "truncated": True, "persisted": True}
+    for m, key, value in (("schema_true", "schema", True), ("schema_2", "schema", 2),
+                          ("status_ok", "status", "ok"), ("exitcode_true", "exit_code", True),
+                          ("exitcode_1", "exit_code", 1), ("exitcode_str", "exit_code", "0"),
+                          ("reason_bogus", "exit_reason", "bogus")):
+        if m in muts:
+            result[key] = value
+    for m, pair in (("status_failed", ("failed", "done_failure")), ("status_interrupted", ("stopped", "interrupted")),
+                    ("status_dup", ("stopped", "duplicate_skipped")), ("status_completed", ("completed", "done")),
+                    ("status_cross_a", ("completed", "assistant_stopped")), ("status_cross_b", ("stopped", "done"))):
+        if m in muts:
+            result["status"], result["exit_reason"] = pair
+    for m, key in (("schema_missing", "schema"), ("exitcode_missing", "exit_code")):
+        if m in muts:
+            del result[key]
+    files = {"done": "2026-11-29T18:32:57+07:00\n", "exit.txt": "exit=0\n",
+             "findings.md": "# Findings\n- one\n", "result.json": json.dumps(result)}
+    for m, name, text in (("done_empty", "done", ""), ("done_garbage", "done", "garbage\n"),
+                          ("exit1", "exit.txt", "exit=1\n"), ("exit_space", "exit.txt", "exit=0 \n"),
+                          ("exit_long", "exit.txt", "exit=0\n" + "x" * 5000),
+                          ("result_garbage", "result.json", "{not json"), ("result_list", "result.json", "[]"),
+                          ("findings_empty", "findings.md", ""), ("findings_ws", "findings.md", " \n\t\n"),
+                          ("ts_bogus", "done", "2026-99-99T99:99:99Z\n"), ("findings_nul", "findings.md", "\0\n"),
+                          ("exit_nonl", "exit.txt", "exit=0"),
+                          ("result_dupkey", "result.json", json.dumps(result)[:-1] + ', "exit_code": 0}')):
+        if m in muts:
+            files[name] = text
+    for m, name in (("done_missing", "done"), ("result_missing", "result.json"),
+                    ("findings_missing", "findings.md")):
+        if m in muts:
+            del files[name]
+    cdir = os.path.join(out, "chela_real" if "chela_dir_link" in muts else "chela")
+    os.mkdir(cdir)
+    for name, text in files.items():
+        write(os.path.join(cdir, name), text)
+    for m, name in (("done_link", "done"), ("exit_link", "exit.txt")):
+        if m in muts:
+            os.rename(os.path.join(cdir, name), os.path.join(out, name + ".real"))
+            os.symlink(os.path.join(out, name + ".real"), os.path.join(cdir, name))
+    if "done_dir" in muts:
+        os.unlink(os.path.join(cdir, "done"))
+        os.mkdir(os.path.join(cdir, "done"))
+    if "chela_dir_link" in muts:
+        os.symlink(cdir, os.path.join(out, "chela"))
