@@ -130,9 +130,9 @@ matched() {
   payload '{"tool_name": "Agent", "tool_input": {"model": "fable"}}'; [ "$status" -eq 2 ]
   python3 -I -c 'import json,sys; d=[json.loads(l)["decision"] for l in open(sys.argv[1])]; assert d==["allow","deny","deny"], d' "$LOG"
 }
-@test 'G32 a non-JSON payload denies only when it names a tool' {
+@test 'G32 a non-JSON payload denies, with or without a tool name' {
   payload '{"tool_name": "Bash", oops'; [ "$status" -eq 2 ]
-  payload 'not json'; [ "$status" -eq 0 ]; [ -z "$output" ]; [[ "$stderr" == *'no tool name'* ]]
+  payload 'not json'; [ "$status" -eq 2 ]  # matcher "*": an unreadable payload denies (was r3)
 }
 @test 'G33 malformed tool_input or command denies' {
   payload '{"tool_name": "Bash", "tool_input": []}'; [ "$status" -eq 2 ]
@@ -286,11 +286,16 @@ sig_guard() {
   rm -f "$BATS_TEST_TMPDIR/in"; mkfifo "$BATS_TEST_TMPDIR/in"
   python3 -I "$GUARD" < "$BATS_TEST_TMPDIR/in" > "$BATS_TEST_TMPDIR/out" 2> /dev/null & pid=$!
   exec 4> "$BATS_TEST_TMPDIR/in"
-  for _ in $(seq 200); do
-    m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & 0x4001) == 0x4001 )) && break
+  ready=0
+  for _ in $(seq 600); do  # TERM, HUP and INT handlers (bash starts async children with INT ignored)
+    m=$(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2> /dev/null) && (( (16#$m & 0x4003) == 0x4003 )) && { ready=1; break; }
     sleep 0.1
   done
-  kill -"$1" "$pid"; rc=0; wait "$pid" || rc=$?; exec 4>&-
+  (( ready )) || { kill -9 "$pid"; exec 4>&-; echo "guard handlers never installed" >&2; return 1; }
+  kill -"$1" "$pid"
+  for _ in $(seq 300); do kill -0 "$pid" 2> /dev/null || break; sleep 0.1; done
+  kill -0 "$pid" 2> /dev/null && { kill -9 "$pid"; echo "guard did not exit after SIG$1" >&2; }
+  rc=0; wait "$pid" || rc=$?; exec 4>&-
   output=$(cat "$BATS_TEST_TMPDIR/out"); status=$rc
 }
 
@@ -311,8 +316,10 @@ sig_guard() {
 
 @test 'C1-4 C1-7 Agent and Task with general-purpose or no subagent_type are allowed and logged' {
   for t in Agent Task; do
-    agent "$t" '{"model": "opus", "subagent_type": "general-purpose", "prompt": "p"}'; [ "$status" -eq 0 ]; last 'r["decision"]=="allow"'
-    agent "$t" '{"model": "sonnet", "description": "d", "effort": "high"}'; [ "$status" -eq 0 ]; last 'r["model"]=="sonnet"'
+    agent "$t" '{"model": "opus", "subagent_type": "general-purpose", "prompt": "p"}'; [ "$status" -eq 0 ]
+    last 'r["tool"]=="'"$t"'" and r["decision"]=="allow" and r["model"]=="opus"'
+    agent "$t" '{"model": "sonnet", "description": "d", "effort": "high"}'; [ "$status" -eq 0 ]
+    last 'r["tool"]=="'"$t"'" and r["decision"]=="allow" and r["model"]=="sonnet"'
   done
 }
 
@@ -334,8 +341,8 @@ sig_guard() {
   sig_guard TERM; denied_as signal
 }
 
-@test 'C1-9 SIGHUP and SIGINT deny with exit 2' {
-  sig_guard HUP; denied_as signal; sig_guard INT; denied_as signal
+@test 'C1-9 SIGHUP, SIGINT and SIGQUIT deny with exit 2' {
+  sig_guard HUP; denied_as signal; sig_guard INT; denied_as signal; sig_guard QUIT; denied_as signal
 }
 
 @test 'C1-10 cargo takes no -- tail' {
@@ -346,9 +353,12 @@ sig_guard() {
   allow 'cargo test' 'cargo test -p name' 'cargo check'
 }
 
-@test 'C1-12 a git format with a percent-G placeholder denies' {
-  matched '--format=%G?' "git log --format='%G?'"; deny 'git log --format=%GS' 'git show --pretty=format:%GK'
-  allow 'git log --format=%h -n 1' 'git log --format=%g -n 1'
+@test 'C1-12 a git format with a percent-G placeholder, with or without a modifier, denies' {
+  matched '--format=%G?' "git log --format='%G?'"; matched '--format=%GS' 'git show --format=%GS'
+  matched '--pretty=format:%GK' 'git show --pretty=format:%GK'
+  matched '--format=%+GS' 'git log --format=%+GS -n 1'; matched '--format=%-GK' 'git log --format=%-GK'
+  matched '--format=% GG' "git log '--format=% GG'"
+  allow 'git log --format=%h -n 1' 'git log --format=%g -n 1' 'git show --format=%h' 'git log --pretty=format:%h'
 }
 
 @test 'C1-13 an allowed Bash call is logged' {
