@@ -25,11 +25,12 @@
 # sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
 # inside can send what it reads; the secrets inside are the read-only claude credential file and, for
 # chela, the codex-auth dir. A torn guard.log line voids the run (fail closed). The guard log is
-# forgeable from inside: a consistency check; validate.py counts on stream.jsonl, written here.
+# forgeable from inside: a consistency check. r7: stream.jsonl is claude's stdout; sandboxed tools can
+# rewrite it in place through /proc/<claude>/fd/1, so the verdict is advisory only (agent-devops#1467).
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
-# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1)}; PRP_INTERROGATE_P7_TIMEOUT (seconds, default 300; V2-5).
+# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6)}; PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
 set -uo pipefail
 umask 077
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -54,18 +55,21 @@ REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
 # then cleans up, then prints the one INTERROGATE line. A second entry returns at once.
-FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S=""
-reap() {  # TERM, up to 10 s, then KILL: claude by PID, chela by PID and process group (setsid; the
-  # group may not exist yet if the child has not reached setsid, so its PID is signalled too)
-  local t=0 sig
+FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING=""
+alive() { local p; for p in $KPID $CPID; do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups (both start under setsid;
+  # a group may not exist yet if the child has not reached setsid, so the PID is signalled too)
+  local t=0 sig p
   for sig in TERM KILL; do
-    [ -n "$KPID" ] && kill -"$sig" "$KPID" 2>/dev/null
-    [ -n "$CPID" ] && { kill -"$sig" -- "-$CPID" 2>/dev/null; kill -"$sig" "$CPID" 2>/dev/null; }
-    while [ "$sig" = TERM ] && [ "$t" -lt 10 ] && { { [ -n "$KPID" ] && kill -0 "$KPID" 2>/dev/null; } \
-        || { [ -n "$CPID" ] && { kill -0 "$CPID" || kill -0 -- "-$CPID"; } 2>/dev/null; }; }; do sleep 1; t=$((t + 1)); done
+    for p in $KPID $CPID; do kill -"$sig" -- "-$p" 2>/dev/null; kill -"$sig" "$p" 2>/dev/null; done
+    while [ "$sig" = TERM ] && [ "$t" -lt 10 ] && alive; do sleep 1; t=$((t + 1)); done
   done
   wait 2>/dev/null; return 0
 }
+# Launch window: from the fork to the PID record a signal only sets PENDING; once the PID is recorded the
+# real trap is re-armed and a pending signal runs the funnel, so reap always knows what to kill.
+window_open() { trap 'PENDING=1' INT TERM HUP; }
+window_close() { trap 'exit_once "void — interrupted"' INT TERM HUP; [ -z "$PENDING" ] || exit_once "void — interrupted"; }
 cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "$ARMED" = 1 ] || return 0
   [ "${PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP:-}" = 1 ] && { : > "$OUT/cleanup.started"; sleep 3; }
@@ -115,7 +119,7 @@ R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_I
 # PROF: the profile shared by claude and chela; SB (claude, P7) and CSB (chela) extend it separately
 source "$HERE/../resolve-pkg-root.sh"
 PROF=(--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --clearenv
-    --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME")
+    --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc --size 268435456 --tmpfs /tmp --size 268435456 --tmpfs "$HOME")
 for p in /etc/resolv.conf /etc/nsswitch.conf /etc/hosts /etc/ssl /etc/passwd /etc/group /run/systemd/resolve; do
   [ -e "$p" ] && PROF+=(--ro-bind "$p" "$p")
 done
@@ -160,11 +164,13 @@ if [ "$CHELA_MODEL" != none ]; then
   if [ "$GPT" = none ]; then
     CSB+=(--ro-bind "$AUTH" "$AUTH" --bind "$OUT/chela-work" "$OUT/chela-work" --ro-bind "$ADAPTER" "$ADAPTER")
     git -C "$R" log --format=%B "$BASE..$HEAD" > "$OUT/chela-intent.txt" 2>/dev/null
+    window_open
     setsid bash "$HERE/chela-adversary.sh" start --src "$R" --head "$HEAD" --base "$BASE" --work "$OUT/chela-work" \
       --dir "$OUT/chela" --leftover "$OUT/chela-leftover.tgz" --intent-file "$OUT/chela-intent.txt" \
       --model "$CHELA_MODEL" --adapter "$ADAPTER" --ulimit-nproc "$NPROC" -- "${CSB[@]}" > "$OUT/chela-launcher.log" 2>&1 &
-    CPID=$!; GPT="started"
-    [ "${PRP_INTERROGATE_RUN_TEST_FAIL_AFTER_LAUNCH:-}" = 1 ] && final "void — test failure after launch"
+    CPID=$!; GPT="started"; window_close
+    [ "${PRP_INTERROGATE_RUN_TEST_FAIL_AFTER_LAUNCH:-}" = 1 ] && { for _ in $(seq 150); do [ -s "$OUT/chela/stdout.log" ] && break
+      sleep 0.2; done; final "void — test failure after launch"; }
   fi
 fi
 SB+=(--setenv PATH "$PATHV:/usr/bin" --chdir "$S/wt")
@@ -179,11 +185,13 @@ $INTENT"
 listing() { find "$REPO" -path "$REPO/.git" -prune -o -printf '%P\t%s\t%T@\n' 2>/dev/null | sort | sha256sum; }
 BEFORE=$(listing)
 # in the background, so a signal runs the trap at once instead of after claude returns
-nice -n 19 timeout "$TMO" bwrap "${SB[@]}" -- "${ULIM[@]}" claude -p "$PROMPT" --model "$SESSION_MODEL" \
+window_open
+setsid nice -n 19 timeout "$TMO" bwrap "${SB[@]}" -- "${ULIM[@]}" claude -p "$PROMPT" --model "$SESSION_MODEL" \
   --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --setting-sources "" --strict-mcp-config \
   --settings "$OUT/settings.json" --add-dir "$S" --permission-mode bypassPermissions \
   --output-format stream-json --verbose > "$OUT/stream.jsonl" 2> "$OUT/stderr.log" < /dev/null &
-KPID=$!
+[ "${PRP_INTERROGATE_RUN_TEST_LAUNCH_GAP:-}" = 1 ] && { : > "$OUT/launch.gap"; sleep 2; }
+KPID=$!; window_close
 wait "$KPID"; rc=$?; KPID=""
 echo "exit=$rc" > "$OUT/exit.txt"
 [ -n "$CPID" ] && { wait "$CPID"; CPID=""; GPT="exit=$(sed -n 's/^exit=//p' "$OUT/chela/exit.txt" 2>/dev/null)"; }

@@ -221,7 +221,7 @@ plant() {
 @test 'V2-2 a failure after the chela launch reaps chela before its work dir is removed' {
   tok=stubsleep-$$-$BATS_TEST_NUMBER; conf STUB_SLEEP=1 "STUB_TOKEN=${tok#stubsleep-}"; t0=$SECONDS
   PRP_INTERROGATE_RUN_TEST_FAIL_AFTER_LAUNCH=1 go; final 'void — test failure after launch'; (( SECONDS - t0 < 30 ))
-  [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]
+  grep -q 'chela stub sleeping' "$OUT/chela/stdout.log"; [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]
 }
 
 @test 'V2-3 a leftover archive over 16 MiB is dropped and logged without voiding the run' {
@@ -237,4 +237,14 @@ plant() {
 @test 'V2-5 a scratch commit hung by a planted git filter voids within its time bound' {
   conf STUB_WT=filter; t0=$SECONDS; PRP_INTERROGATE_P7_TIMEOUT=2 go --chela-model none
   final 'void — scratch commit failed'; (( SECONDS - t0 < 30 ))
+}
+
+@test 'V2-6 a signal in the claude launch window is not lost: one line, the whole group reaped fast' {
+  tok=stubsleep-$$-$BATS_TEST_NUMBER; conf STUB_SLEEP=1 STUB_IGNORE_TERM=1 "STUB_TOKEN=${tok#stubsleep-}"
+  PRP_INTERROGATE_RUN_TEST_LAUNCH_GAP=1 bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "$OUT" \
+    --chela-model none > "$T/o" 2> "$T/e" & rp=$!
+  for _ in $(seq 300); do [ -e "$OUT/launch.gap" ] && break; sleep 0.1; done
+  [ -e "$OUT/launch.gap" ]; t0=$SECONDS; kill -TERM "$rp"; wait "$rp" || true; (( SECONDS - t0 < 30 ))
+  [ "$(grep -c '^INTERROGATE: ' "$T/o")" = 1 ]; [ "$(tail -n1 "$T/o")" = 'INTERROGATE: void — interrupted' ]
+  sleep 1; [ "$(pgrep -fc "$tok")" = 0 ]
 }

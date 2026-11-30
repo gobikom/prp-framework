@@ -20,5 +20,5 @@ print(subprocess.run(c["hooks"]["PreToolUse"][0]["command"], capture_output=True
 [[ $STUB_PLANT == *a2* ]] && { ln -s "$STUB_CANARY" "$W/exit.txt"; ln -s "$STUB_CANARY.new" "$W/done"; }
 [[ $STUB_PLANT == *a3* ]] && { rm -rf "$W/wt"; ln -s "$STUB_HOST_REPO" "$W/wt"; }
 [[ $STUB_PLANT == *a4* ]] && { rm -rf "$CWD/.interrogate"; ln -s "$STUB_CANARY_DIR" "$CWD/.interrogate"; }
-[ -n "$STUB_SLEEP" ] && exec -a "stubsleep-$STUB_TOKEN" sleep 300
+[ -n "$STUB_SLEEP" ] && { echo "chela stub sleeping"; exec -a "stubsleep-$STUB_TOKEN" sleep 300; }
 exit 0
