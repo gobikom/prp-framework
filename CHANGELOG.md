@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [2.15.0] — 2026-12-01
+
+**Advisory interrogate pass** — in round 1 only, `prp-review-agents` Phase 2.0c can run a selector-gated advisory interrogate (`--interrogate` forces it, `--no-interrogate` turns it off): a foreground pre step, the bwrap-sandboxed `scripts/review/interrogate/run.sh` in the background with the adversary brief from `brief.md`, and a foreground post step that re-hashes the round files. The report is advisory only — never posted, never part of Step C, never committed (ops#144). Also in this release: review agents read a private per-run clone (`review-clone.sh`, #252), install.sh exits 1 when a project path was not delivered and verifies every write, a timeboxed review pass is void, and install.sh adds the v3 review-scratch `.gitignore` block. Everything below was merged under [Unreleased] since 2.14.0 (2026-11-02).
+
 ### Added — advisory interrogate pass (agent-devops#1456)
 - prp-review-agents Phase 2.0c: in round 1 only, a selector-gated advisory interrogate runs before the agents. `--interrogate` forces it and `--no-interrogate` skips it.
 - 2.0c is three steps: a foreground pre step, the runner in the background (it can take up to 90 min), and a foreground post step. Post re-hashes the round files; a change is the one FATAL. Every other failure is one `INTERROGATE:` line, and the round goes on.
