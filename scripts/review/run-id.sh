@@ -128,8 +128,9 @@ case "$SUB" in
     [[ -r "$SHAS" ]] || die "shas file is not readable: $SHAS"
     pref=${HEX:0:$HEX_PREFIX_LEN}
     while IFS= read -r line; do
-      lc=${line,,}
-      [[ "$lc" =~ ^[0-9a-f]{40}$ ]] || die "shas file holds a non-SHA line: $line"
+      # bash 3.2 (macOS /bin/bash) has no lowercase parameter expansion: validate any-case hex, then lowercase with tr
+      [[ "$line" =~ ^[0-9a-fA-F]{40}$ ]] || die "shas file holds a non-SHA line: $line"
+      lc=$(printf '%s' "$line" | LC_ALL=C tr 'A-F' 'a-f')
       if [[ "${lc:0:$HEX_PREFIX_LEN}" == "$pref" ]]; then
         refuse "hex $HEX starts with commit ${lc:0:$HEX_PREFIX_LEN}"
       fi

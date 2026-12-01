@@ -208,3 +208,18 @@ ck() { # ck <id> <shas-file> <prior-file> [epoch] — check at a fixed clock (de
   [ "$status" -eq 2 ]
   [[ "$output" == *"shas file is not readable"* ]]
 }
+
+@test "B34: no bash-4-only syntax (macOS /bin/bash is 3.2)" {
+  # ${v,,} ${v^^} ${v,} ${v^}, declare -A / local -A, mapfile, readarray, |&, &>>
+  run grep -nE '\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?)\}|(declare|local|typeset) +-[a-zA-Z]*A|\bmapfile\b|\breadarray\b|\|&|&>>' "$S"
+  [ "$status" -eq 1 ]
+}
+
+@test "B35: check runs under bash 3.2 when the host has it (skipped elsewhere)" {
+  [[ -x /bin/bash ]] && /bin/bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ]' || skip "no bash 3.x at /bin/bash"
+  run /bin/bash "$S" check --id 20261031T054631Z-aabbccdd --shas-file shas.ok --prior-file prior.empty --now "$NOW"
+  [ "$status" -eq 0 ]
+  printf 'EC87E0D0BBDC1111111111111111111111111111\n' > shas.upper
+  run /bin/bash "$S" check --id 20261031T054631Z-ec87e0d0 --shas-file shas.upper --prior-file prior.empty --now "$NOW"
+  [ "$status" -eq 3 ]
+}
