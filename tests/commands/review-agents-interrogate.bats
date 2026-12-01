@@ -51,7 +51,7 @@ section() { prompt_text "$ROOT/$1" | awk -v s="$2" -v e="$3" 'index($0, s) == 1 
     c=$(section "$f" '**Step C' '### Post to GitHub' | grep -i interrogate)
     [ "$(grep -c . <<<"$c")" = 1 ] && grep -qE 'timing\.sh" stamp .* r1_end >/dev/null 2>&1 \|\| true$' <<<"$c" \
       || { echo "$f: Step C: $c" >&2; return 1; }
-    grep -qE '^mkdir -p .*timing\.sh" stamp .* r1_agents_start >/dev/null 2>&1 \|\| true$' <<<"$(fence "$ROOT/$f" '### 2.2.0 Pass Budget')"
+    grep -qE '^T=.*timing\.sh" stamp .* r1_agents_start >/dev/null 2>&1 \|\| true$' <<<"$(fence "$ROOT/$f" '### 2.2.0 Pass Budget')"
   done
 }
 
@@ -77,8 +77,8 @@ pre_value() { sed -n 's/^INTERROGATE_PRE=//p' <<<"$output"; }
   setup_repo; pre; [ "$status" -eq 0 ]
   PV=$(pre_value); [[ $PV =~ ^[0-9a-f]{64}\ [0-9a-f]{64}$ ]]
   L=$(sed -n 's/^INTERROGATE_LAUNCH=//p' <<<"$output"); [[ $L == "bash $(readlink -f "$FW")/scripts/review/interrogate/run.sh --pr 7 "* ]]
-  [[ $L == *"--repo $W --base $BASE --head $HEAD --out "*/prp-interrogate/pr-7-* ]]
-  grep -q "^timing stamp .*/pr-7-interrogate/timing.json r1_start$" "$LOG"
+  [[ $L == *"--repo $W --base $BASE --head $HEAD --out "*/prp-interrogate/run-pr7-* ]]
+  grep -q "^timing stamp $(git -C "$W" rev-parse --absolute-git-dir)/prp-interrogate/pr-7/timing.json r1_start$" "$LOG"
   post "$PV"; [ "$status" -eq 0 ]; [ "$output" = 'round files unchanged' ]
 }
 
@@ -90,7 +90,7 @@ pre_value() { sed -n 's/^INTERROGATE_PRE=//p' <<<"$output"; }
 
 @test 'B1 round 2 is not run: no hash, no selector' {
   setup_repo; echo 2 > "$W/.prp-output/reviews/pr-7-round"; pre
-  [ "$status" -eq 0 ]; [ "$output" = 'INTERROGATE: not run — round 2 (pre-R1 only)' ]; ! grep -q '^select' "$LOG"
+  [ "$status" -eq 0 ]; [ "$output" = 'INTERROGATE: not run — round 2 (pre-R1 only)' ]; ! grep -qE '^(select|timing)' "$LOG"
 }
 
 @test 'B4 and B11 a gh failure or conflicting flags skip with one line and exit 0' {

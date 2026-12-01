@@ -19,7 +19,8 @@
 # $OUT/chela (chela's outputs arrive as capped bytes on a pipe, chela-adversary.sh). The scratch
 # commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host. The brief
 # (--brief-file, default brief.md here) is read capped at 64 KiB and never executed: it becomes the head
-# of claude's prompt; missing or over the cap is skipped before any sandbox starts, never truncated.
+# of claude's prompt; missing, empty, holding a NUL or over the cap is skipped before any sandbox starts,
+# never truncated.
 # Residuals (accepted): r1 runner-row code (bash/node/python3/bats/cargo/npm) is not inspected, only
 # sandboxed; r2 Write/Edit paths are not guarded (S, $OUT/guard incl. guard.log, and $OUT/cargo-target
 # are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
@@ -91,9 +92,10 @@ exit_once() {  # a forked child that has not exec'd yet inherits the traps: it m
 final() { exit_once "$1"; }
 trap 'exit_once "void — unexpected exit"' EXIT
 trap 'exit_once "void — interrupted"' INT TERM HUP
-{ [ -f "$BRIEF_FILE" ] && [ -r "$BRIEF_FILE" ]; } || final "skipped — brief missing"
+{ [ -f "$BRIEF_FILE" ] && [ -r "$BRIEF_FILE" ] && [ -s "$BRIEF_FILE" ]; } || final "skipped — brief missing"
 BRIEF_BYTES=$(LC_ALL=C wc -c < "$BRIEF_FILE") || final "skipped — brief missing"
 [ "$BRIEF_BYTES" -le 65536 ] || final "skipped — brief too large"
+[ "$(LC_ALL=C tr -d '\000' < "$BRIEF_FILE" | wc -c)" = "$BRIEF_BYTES" ] || final "skipped — brief not text (NUL byte)"
 BRIEF=$(head -c 65536 -- "$BRIEF_FILE") || final "skipped — brief missing"
 command -v claude >/dev/null 2>&1 || final "skipped — claude CLI not found"
 mkdir -p -- "$OUT" && OUT=$(realpath -e -- "$OUT") || final "void — out dir not usable"

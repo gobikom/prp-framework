@@ -604,10 +604,12 @@ Invariant: 2.0c never changes `pr-{NUMBER}-reviewed-head` or `pr-{NUMBER}-round`
 #### 2.0c-pre (foreground)
 
 ```bash
-D=.prp-output/reviews; T="$D/pr-{NUMBER}-interrogate"; PRP_DIR=$(readlink -f .prp) || { echo "INTERROGATE: skipped — cannot resolve .prp"; exit 0; }
+D=.prp-output/reviews; [ -L .prp ] && TRACKED=$(git ls-files -- .prp) && [ -z "$TRACKED" ] && PRP_DIR=$(readlink -f .prp) \\
+  || { echo "INTERROGATE: skipped — .prp missing, tracked or unresolvable"; exit 0; }
 ROUND=$(cat "$D/pr-{NUMBER}-round" 2>/dev/null); HEAD_SHA=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null)
+[ "$ROUND" = 1 ] || { echo "INTERROGATE: not run — round ${ROUND:-unknown} (pre-R1 only)"; exit 0; }
+T="$(git rev-parse --absolute-git-dir 2>/dev/null)/prp-interrogate/pr-{NUMBER}"  # timing: in the git dir, never tracked
 TN=""; { mkdir -p "$T" && bash "$PRP_DIR/scripts/review/interrogate/timing.sh" stamp "$T/timing.json" r1_start; } >/dev/null 2>&1 || TN=" (timing not recorded)"
-[ "$ROUND" = 1 ] || { echo "INTERROGATE: not run — round ${ROUND:-unknown} (pre-R1 only)$TN"; exit 0; }
 [ "{INTERROGATE_FLAG}" != conflict ] || { echo "INTERROGATE: skipped — conflicting flags$TN"; exit 0; }
 BASE_TIP=$(gh pr view {NUMBER} --json baseRefOid -q .baseRefOid) && { git cat-file -e "$BASE_TIP^{commit}" 2>/dev/null || git fetch -q origin "$BASE_TIP"; } \\
   && BASE=$(git merge-base "$BASE_TIP" "$HEAD_SHA") && [[ $BASE =~ ^[0-9a-f]{40}$ ]] || { echo "INTERROGATE: skipped — cannot compute base$TN"; exit 0; }
@@ -615,7 +617,7 @@ PRE=$(set -o pipefail; sha256sum "$D/pr-{NUMBER}-reviewed-head" "$D/pr-{NUMBER}-
   || { echo "INTERROGATE: skipped — cannot hash round files$TN"; exit 0; }
 echo "INTERROGATE_PRE=$PRE"
 SEL=$(bash "$PRP_DIR/scripts/review/interrogate/select.sh" --repo "$PWD" --base "$BASE" --head "$HEAD_SHA" {INTERROGATE_FLAG} 2>/dev/null); RC=$?
-OUTD="${XDG_CACHE_HOME:-$HOME/.cache}/prp-interrogate/pr-{NUMBER}-$(date -u +%Y%m%dT%H%M%SZ)"  # outside the work tree: run.sh refuses one inside
+OUTD="${XDG_CACHE_HOME:-$HOME/.cache}/prp-interrogate/run-pr{NUMBER}-$(date -u +%Y%m%dT%H%M%SZ)"  # outside the work tree: run.sh refuses one inside
 case $RC in
   0) echo "INTERROGATE_LAUNCH=$(printf '%q ' bash "$PRP_DIR/scripts/review/interrogate/run.sh" --pr {NUMBER} --repo "$PWD" --base "$BASE" --head "$HEAD_SHA" --out "$OUTD")";;
   1) echo "INTERROGATE: not run — $SEL$TN";; 2) echo "INTERROGATE: skipped — selector error$TN";;
@@ -768,7 +770,7 @@ Limit (disclosed, prp-framework#252): the tracked-`.prp` guard refuses only a `.
 Invariant: no pass can run a probe past its budget, and a timeboxed pass is void: it is never posted and never counts toward a clean round. Mint ONE deadline for the round, before the agents are dispatched, and use the same value in every agent prompt below (core and conditional; all passes run in parallel under it):
 
 ```bash
-mkdir -p .prp-output/reviews/pr-{NUMBER}-interrogate && bash "{PRP_DIR}/scripts/review/interrogate/timing.sh" stamp .prp-output/reviews/pr-{NUMBER}-interrogate/timing.json r1_agents_start >/dev/null 2>&1 || true
+T="$(git rev-parse --absolute-git-dir)/prp-interrogate/pr-{NUMBER}" && mkdir -p "$T" && bash "{PRP_DIR}/scripts/review/interrogate/timing.sh" stamp "$T/timing.json" r1_agents_start >/dev/null 2>&1 || true
 # {PRP_DIR} as printed by 2.1.1 (its tracked-.prp guard does not cover a self-referential .prp: see the 2.1.1 limit)
 PASS_DEADLINE=$(bash "{PRP_DIR}/scripts/review/pass-budget.sh" deadline) \\
   || { echo "FATAL: cannot mint the pass deadline — no agents started; run Clone cleanup (Phase 3)" >&2; exit 1; }
@@ -1824,7 +1826,7 @@ for PASS in $PASSES; do
   POSTED="$POSTED $URL"
   echo "$PASS: $URL"
 done
-mkdir -p "$D/pr-{NUMBER}-interrogate" && bash "$PRP_DIR/scripts/review/interrogate/timing.sh" stamp "$D/pr-{NUMBER}-interrogate/timing.json" r1_end >/dev/null 2>&1 || true
+T="$(git rev-parse --absolute-git-dir)/prp-interrogate/pr-{NUMBER}" && mkdir -p "$T" && bash "$PRP_DIR/scripts/review/interrogate/timing.sh" stamp "$T/timing.json" r1_end >/dev/null 2>&1 || true
 ```
 
 Report the posted URLs (they are what the L2 report links, one per pass: three, or one at the trivial tier). If a post fails after an earlier one succeeded, the round is incomplete: say so on the PR (one plain comment naming the abandoned `RUN_ID`) and stop. A later authorized review must re-enter Phase 2.0 and pass the cap guard before dispatch.

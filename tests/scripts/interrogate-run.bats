@@ -260,7 +260,9 @@ plant() {
   grep -qF "Write the report to $S/interrogate-report.md" "$S/.probe/argv"; grep -qxF 'feat: the change' "$S/.probe/argv"
 }
 
-@test 'R-brief-2 a brief over 64 KiB is skipped, never truncated' {
+@test 'R-brief-2 a brief over 64 KiB, empty or holding a NUL is skipped, never truncated' {
+  : > "$T/empty.md"; O=$T/o1 go --chela-model none --brief-file "$T/empty.md"; O=$T/o1 final 'skipped — brief missing'
+  printf 'a\0b\n' > "$T/nul.md"; O=$T/o2 go --chela-model none --brief-file "$T/nul.md"; O=$T/o2 final 'skipped — brief not text (NUL byte)'
   head -c 65537 /dev/zero | tr '\0' x > "$T/big.md"; go --chela-model none --brief-file "$T/big.md"
   final 'skipped — brief too large'; [ ! -e "$S" ]
   head -c 65536 /dev/zero | tr '\0' x > "$T/max.md"; O=$T/out2 go --chela-model none --brief-file "$T/max.md"; O=$T/out2 final 'done'
