@@ -40,6 +40,7 @@ section() { prompt_text "$ROOT/$1" | awk -v s="$2" -v e="$3" 'index($0, s) == 1 
     [ "$(grep -c 'FATAL' <<<"$code")" = 1 ] || { echo "$f: FATAL count" >&2; return 1; }
     grep -F 'FATAL' <<<"$code" | grep -qF 'FATAL: interrogate changed round files — no agents started'
     grep -qF 'run_in_background: true' <<<"$s"; grep -qF '"{INTERROGATE_PRE}"' <<<"$s"
+    grep -qF 'INTERROGATE: void — runner ended without a result (rc=<n>)' <<<"$s"
     grep -qF '[--interrogate|--no-interrogate]' <<<"$(prompt_text "$ROOT/$f")"
   done
 }

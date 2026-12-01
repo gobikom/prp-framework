@@ -291,3 +291,13 @@ PY
   grep -qx 'stdout.log capped at 1 MiB' "$OUT/chela/cleanup.log"; grep -qx 'stderr.log capped at 1 MiB' "$OUT/chela/cleanup.log"
   grep -q '^ulimit [0-9]' "$OUT/chela/findings.md"; gpt 'gpt-sol: exit=0'
 }
+
+@test 'B13b a cap that cannot open its log keeps draining: the writer never gets SIGPIPE, the cap exits 1' {
+  awk '/^LCAP=1048576; cap\(\)/ {f=1} f {print} f && /"\$\(\(LCAP \+ 1\)\)"; }$/ {exit}' \
+    "$REPO_ROOT/scripts/review/interrogate/chela-adversary.sh" > "$T/cap.sh"
+  [ "$(grep -c . "$T/cap.sh")" -ge 5 ]
+  run bash -c 'source "$1"; head -c 3145728 /dev/zero | cap "$2/no/such/dir/x.log"; echo "rc=${PIPESTATUS[*]}"' _ "$T/cap.sh" "$T"
+  [ "$output" = 'rc=0 1' ]
+  run bash -c 'source "$1"; head -c 3145728 /dev/zero | cap "$2/ok.log"; echo "rc=${PIPESTATUS[*]}"' _ "$T/cap.sh" "$T"
+  [ "$output" = 'rc=0 0' ]; [ "$(stat -c %s "$T/ok.log")" = 1048577 ]
+}

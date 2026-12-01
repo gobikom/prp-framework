@@ -53,20 +53,27 @@ IW=$WT/.interrogate
   cat -- "$INTENT"; } > "$WORK/prompt.txt" || finish 1
 
 # --foreground keeps timeout and bwrap in this process group, so run.sh's group kill reaches them
-LCAP=1048576; cap() { python3 -I -c 'import os, sys  # streams up to n bytes to the file, then drains the rest
-f, n = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), int(sys.argv[2])
+LCAP=1048576; cap() { python3 -I -c 'import os, sys  # up to n bytes to the file, then drain; on a file error keep draining, exit 1
+n, f, bad = int(sys.argv[2]), None, 0
+try: f = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+except OSError: bad = 1
 while b := os.read(0, 65536):
-    n -= os.write(f, b[:max(n, 0)]) if n > 0 else 0' "$1" "$((LCAP + 1))"; }
+    if f is not None and n > 0:
+        try: n -= os.write(f, b[:n])
+        except OSError: f, bad = None, 1
+sys.exit(bad)' "$1" "$((LCAP + 1))"; }
 { nice -n 19 timeout --foreground "$TMO" bwrap "${BW[@]}" --setenv CHELA_HOME "$CH" --setenv TMPDIR "$IW/scratch" \
   --setenv PRP_INTERROGATE_SCRATCH "$WORK" --chdir "$WT" -- "${UL[@]}" chela --prompt-file "$WORK/prompt.txt" \
   --model "$MODEL" --cwd "$WT" --policy allow-all \
   --tools bash,read_file,read_files,edit_file,write_file,glob_search,grep_search \
-  --result "$WORK/result.json" --output-format text < /dev/null 2>&1 >&3 3>&- | cap "$DIR/stderr.log"; exit "${PIPESTATUS[0]}"; } \
+  --result "$WORK/result.json" --output-format text < /dev/null 2>&1 >&3 3>&- | cap "$DIR/stderr.log"; ps=("${PIPESTATUS[@]}")
+  [ "${ps[1]}" = 0 ] || echo "stderr.log cap failed (rc=${ps[1]})" >> "$DIR/cleanup.log"; exit "${ps[0]}"; } \
   3>&1 | cap "$DIR/stdout.log"  # stderr -> its own capped pipe, stdout -> fd 3; bash waits for every element
-rc=${PIPESTATUS[0]}
+ps=("${PIPESTATUS[@]}"); rc=${ps[0]}
+[ "${ps[1]}" = 0 ] || echo "stdout.log cap failed (rc=${ps[1]})" >> "$DIR/cleanup.log"
 for f in stdout stderr; do  # --dir is runner-owned: only the host writes there
   if [ "$(stat -c %s -- "$DIR/$f.log" 2>/dev/null || echo 0)" -gt "$LCAP" ]; then
-    truncate -s "$LCAP" -- "$DIR/$f.log"; echo "$f.log capped at 1 MiB" >> "$DIR/cleanup.log"; fi
+    if truncate -s "$LCAP" -- "$DIR/$f.log"; then echo "$f.log capped at 1 MiB"; else echo "$f.log cap truncate FAILED"; fi >> "$DIR/cleanup.log"; fi
 done
 inside() { timeout --foreground 300 bwrap "${BW[@]}" --chdir "$WORK" -- "${UL[@]}" /usr/bin/bash -c "$1"; }
 inside 'timeout 30 head -c 1048576 -- result.json' > "$DIR/result.json" || rm -f -- "$DIR/result.json"
