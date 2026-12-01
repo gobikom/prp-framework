@@ -215,8 +215,8 @@ ck() { # ck <id> <shas-file> <prior-file> [epoch] — check at a fixed clock (de
   [ "$status" -eq 1 ]
 }
 
-@test "B35: check runs under bash 3.2 when the host has it (skipped elsewhere)" {
-  [[ -x /bin/bash ]] && /bin/bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ]' || skip "no bash 3.x at /bin/bash"
+@test "B35: check passes and refuses under the host /bin/bash (3.2 on macOS; never skipped — CI forbids skips)" {
+  [ -x /bin/bash ]
   run /bin/bash "$S" check --id 20261031T054631Z-aabbccdd --shas-file shas.ok --prior-file prior.empty --now "$NOW"
   [ "$status" -eq 0 ]
   printf 'EC87E0D0BBDC1111111111111111111111111111\n' > shas.upper
