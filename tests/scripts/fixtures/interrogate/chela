@@ -4,8 +4,9 @@
 # output: the host gets them only through the
 # runner's extraction). From stub.conf beside it: STUB_PLANT (a1 a2 a3 a4 empty) plants the C2b-A rows'
 # links to STUB_CANARY / STUB_CANARY_DIR / STUB_HOST_REPO; STUB_BIG=1 leaves a 20 MiB untracked file;
-# STUB_SLEEP=1 sleeps as stubsleep-$STUB_TOKEN.
-STUB_PATHS="" STUB_PLANT="" STUB_SLEEP="" STUB_TOKEN=x STUB_BIG=""; . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
+# STUB_SLEEP=1 sleeps as stubsleep-$STUB_TOKEN; STUB_FLOOD=1 writes 2 MiB to stdout and to stderr first.
+STUB_PATHS="" STUB_PLANT="" STUB_SLEEP="" STUB_TOKEN=x STUB_BIG="" STUB_FLOOD=""; . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
+[ -n "$STUB_FLOOD" ] && { head -c 2097152 /dev/zero; head -c 2097152 /dev/zero >&2; }
 while [ $# -gt 0 ]; do case $1 in --result) RES=$2;; --cwd) CWD=$2;; esac; shift; done
 W=${RES%/*} F=$CWD/.interrogate/findings.md
 printf '{"schema": 1, "status": "completed", "exit_reason": "done", "exit_code": 0}\n' > "$RES"

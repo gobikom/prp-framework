@@ -33,6 +33,12 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Added — advisory interrogate pass (agent-devops#1456)
+- prp-review-agents Phase 2.0c: in round 1 only, a selector-gated advisory interrogate runs before the agents. `--interrogate` forces it and `--no-interrogate` skips it.
+- 2.0c is three steps: a foreground pre step, the runner in the background (it can take up to 90 min), and a foreground post step. Post re-hashes the round files; a change is the one FATAL. Every other failure is one `INTERROGATE:` line, and the round goes on.
+- `scripts/review/interrogate/brief.md` holds the adversary brief. `run.sh --brief-file` reads it capped at 64 KiB; a missing or oversized brief is skipped, never truncated.
+- The report is advisory: it is never posted, never part of Step C, and never committed (ops#144).
+
 ### Added
 - Advisory interrogate pass, first parts (agent-devops#1456): the selector and timing helpers (#283), and `timing.sh` now fsyncs its atomic write, bounds its lock wait to 5 s, and states its exit-code contract (exit 2 means the timing file is unchanged; a durability failure after the write exits 0 with one warning) (#284).
 

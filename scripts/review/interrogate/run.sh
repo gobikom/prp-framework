@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Interrogate runner (agent-devops#1456, PR-C2b): claude -p and the chela adversary in a bwrap sandbox.
 # usage: run.sh --pr <N> --repo <dir> --base <sha> --head <sha> --out <new dir> [--reviewers "opus high, sonnet high"]
-#               [--chela-model chatgpt-codex/gpt-6.2-sol|none] [--session-model sonnet] [--timeout 90m]
+#               [--chela-model chatgpt-codex/gpt-6.2-sol|none] [--session-model sonnet] [--timeout 90m] [--brief-file <path>]
 # Prints exactly one final line, INTERROGATE: skipped — <why> | void — <why> | done — verdict=<v> report=<path>,
 # and exits 0 (2 on bad arguments). ADVISORY output: never paste it into a PR comment (ops#144).
 #
@@ -17,7 +17,9 @@
 # only after every sandbox exited and only a path checked -f and ! -L, and deletes only with rm -rf
 # after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
 # $OUT/chela (chela's outputs arrive as capped bytes on a pipe, chela-adversary.sh). The scratch
-# commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host.
+# commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host. The brief
+# (--brief-file, default brief.md here) is read capped at 64 KiB and never executed: it becomes the head
+# of claude's prompt; missing or over the cap is skipped before any sandbox starts, never truncated.
 # Residuals (accepted): r1 runner-row code (bash/node/python3/bats/cargo/npm) is not inspected, only
 # sandboxed; r2 Write/Edit paths are not guarded (S, $OUT/guard incl. guard.log, and $OUT/cargo-target
 # are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
@@ -34,7 +36,7 @@
 set -uo pipefail
 umask 077
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REVIEWERS="opus high, sonnet high"; CHELA_MODEL="chatgpt-codex/gpt-6.2-sol"; SESSION_MODEL=sonnet; TMO=90m
+REVIEWERS="opus high, sonnet high"; CHELA_MODEL="chatgpt-codex/gpt-6.2-sol"; SESSION_MODEL=sonnet; TMO=90m; BRIEF_FILE=$HERE/brief.md
 PR="" REPO="" BASE="" HEAD="" OUT=""
 usage() { sed -n '3,4p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -42,7 +44,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --pr) PR=$2;; --repo) REPO=$2;; --base) BASE=$2;; --head) HEAD=$2;; --out) OUT=$2;;
     --reviewers) REVIEWERS=$2;; --chela-model) CHELA_MODEL=$2;; --session-model) SESSION_MODEL=$2;;
-    --timeout) TMO=$2;; *) usage;;
+    --timeout) TMO=$2;; --brief-file) BRIEF_FILE=$2;; *) usage;;
   esac
   shift 2
 done
@@ -89,12 +91,18 @@ exit_once() {  # a forked child that has not exec'd yet inherits the traps: it m
 final() { exit_once "$1"; }
 trap 'exit_once "void — unexpected exit"' EXIT
 trap 'exit_once "void — interrupted"' INT TERM HUP
+{ [ -f "$BRIEF_FILE" ] && [ -r "$BRIEF_FILE" ]; } || final "skipped — brief missing"
+BRIEF_BYTES=$(LC_ALL=C wc -c < "$BRIEF_FILE") || final "skipped — brief missing"
+[ "$BRIEF_BYTES" -le 65536 ] || final "skipped — brief too large"
+BRIEF=$(head -c 65536 -- "$BRIEF_FILE") || final "skipped — brief missing"
 command -v claude >/dev/null 2>&1 || final "skipped — claude CLI not found"
 mkdir -p -- "$OUT" && OUT=$(realpath -e -- "$OUT") || final "void — out dir not usable"
 git -C "$OUT" rev-parse --is-inside-work-tree >/dev/null 2>&1 && final "void — out dir inside a git work tree"
 command -v bwrap >/dev/null 2>&1 || final "void — bwrap unavailable"
 LIBS=(--symlink usr/bin /bin --symlink usr/lib /lib); [ -d /usr/lib64 ] && LIBS+=(--symlink usr/lib64 /lib64)
-bwrap --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc -- /usr/bin/true >/dev/null 2>&1 \
+NPROC=$(( $(ps -L -u "$(id -u)" --no-headers | wc -l) + 600 ))
+ULIM=(/usr/bin/bash -c 'ulimit -u "$1" || exit 1; shift; exec "$@"' -- "$NPROC")
+timeout -k 5 30 bwrap --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc -- "${ULIM[@]}" /usr/bin/true >/dev/null 2>&1 \
   || final "void — bwrap probe failed"
 CRED=${PRP_INTERROGATE_CREDENTIALS:-$HOME/.claude/.credentials.json}
 [ -f "$CRED" ] || final "void — credentials file missing"
@@ -140,8 +148,6 @@ PROF+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
 SB=("${PROF[@]}"); CSB=("${PROF[@]}")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
-NPROC=$(( $(ps -L -u "$(id -u)" --no-headers | wc -l) + 600 ))
-ULIM=(/usr/bin/bash -c 'ulimit -u "$1" || exit 1; shift; exec "$@"' -- "$NPROC")
 
 python3 -I -c 'import json, sys; json.dump({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type":
   "command", "command": "python3 -I " + sys.argv[1], "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
@@ -176,7 +182,9 @@ fi
 SB+=(--setenv PATH "$PATHV:/usr/bin" --chdir "$S/wt")
 
 INTENT=$(git -C "$R" log --format=%B "$BASE..$HEAD" 2>/dev/null)
-PROMPT="Interrogate the change $BASE..$HEAD in the git worktree $S/wt (detached at $HEAD; the clone $R is read-only).
+PROMPT="$BRIEF
+
+Interrogate the change $BASE..$HEAD in the git worktree $S/wt (detached at $HEAD; the clone $R is read-only).
 Reviewers: $REVIEWERS. Fan out one adversary per entry with the Agent tool, passing that model and effort.
 $([ -n "$CPID" ] && echo "A gpt-sol adversary runs outside this session: wait with 'bash $S/.chela-wait.sh' (it returns within 100 s); re-run it until it prints DONE, then verify $OUT/chela/findings.md like the others.")
 Re-run every finding's command and keep only those that reproduce. Write the report to $S/interrogate-report.md, headed: ADVISORY — not a review pass; do not paste into PR comments (ops#144).

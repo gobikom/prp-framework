@@ -29,7 +29,7 @@ final() {
 gpt() { python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["gpt_sol"]; assert g==sys.argv[2], g' "$OUT/evidence.json" "$1"; }
 # only_path DIR: a PATH dir holding just the tools run.sh needs before its bwrap check (optionally claude).
 only_path() {
-  mkdir -p "$1"; local t; for t in dirname tr awk paste mkdir realpath git sed bash; do ln -sf "$(command -v "$t")" "$1/$t"; done
+  mkdir -p "$1"; local t; for t in dirname tr awk paste mkdir realpath git sed bash wc head; do ln -sf "$(command -v "$t")" "$1/$t"; done
 }
 
 @test 'R1 bwrap missing voids before anything starts' {
@@ -247,4 +247,45 @@ plant() {
   [ -e "$OUT/launch.gap" ]; t0=$SECONDS; kill -TERM "$rp"; wait "$rp" || true; (( SECONDS - t0 < 30 ))
   [ "$(grep -c '^INTERROGATE: ' "$T/o")" = 1 ]; [ "$(tail -n1 "$T/o")" = 'INTERROGATE: void — interrupted' ]
   sleep 1; [ "$(pgrep -fc "$tok")" = 0 ]
+}
+
+@test 'R-brief-1 a missing brief is skipped before any sandbox starts' {
+  go --chela-model none --brief-file "$T/nope.md"; final 'skipped — brief missing'; [ ! -e "$S" ]; [ ! -e "$OUT/guard" ]
+}
+
+@test 'R-brief-1b the session prompt is the brief followed by the per-run lines' {
+  printf 'BRIEF-LINE-ONE\nBRIEF-LINE-TWO\n' > "$T/b.md"; go --chela-model none --brief-file "$T/b.md"; final 'done'
+  a=$(grep -nxF BRIEF-LINE-ONE "$S/.probe/argv" | cut -d: -f1); b=$(grep -nF 'Interrogate the change' "$S/.probe/argv" | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; grep -qxF BRIEF-LINE-TWO "$S/.probe/argv"
+  grep -qF "Write the report to $S/interrogate-report.md" "$S/.probe/argv"; grep -qxF 'feat: the change' "$S/.probe/argv"
+}
+
+@test 'R-brief-2 a brief over 64 KiB is skipped, never truncated' {
+  head -c 65537 /dev/zero | tr '\0' x > "$T/big.md"; go --chela-model none --brief-file "$T/big.md"
+  final 'skipped — brief too large'; [ ! -e "$S" ]
+  head -c 65536 /dev/zero | tr '\0' x > "$T/max.md"; O=$T/out2 go --chela-model none --brief-file "$T/max.md"; O=$T/out2 final 'done'
+}
+
+@test 'R-brief-3 the guard hint quoted in brief.md is the guard-hook.py HINT' {
+  python3 -I - "$REPO_ROOT/scripts/review/interrogate" <<'PY'
+import ast, sys
+d = sys.argv[1]
+tree = ast.parse(open(d + "/guard-hook.py").read())
+hint = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+            and any(getattr(t, "id", "") == "HINT" for t in n.targets))
+lines = [l for l in open(d + "/brief.md").read().splitlines() if l.startswith('"allowed:')]
+assert lines == ['"' + hint + '"'], (lines, hint)
+PY
+}
+
+@test 'B12 a hung bwrap probe voids within its 30 s bound' {
+  printf '#!/bin/sh\nexec sleep 300\n' > "$BIN/bwrap"; chmod +x "$BIN/bwrap"; t0=$SECONDS; go --chela-model none
+  final 'void — bwrap probe failed'; (( SECONDS - t0 < 45 ))
+}
+
+@test 'B13 chela stdout and stderr over 1 MiB are capped and logged, chela is not cut off' {
+  conf STUB_FLOOD=1; go; final 'done — verdict=valid'
+  [ "$(stat -c %s "$OUT/chela/stdout.log")" = 1048576 ]; [ "$(stat -c %s "$OUT/chela/stderr.log")" = 1048576 ]
+  grep -qx 'stdout.log capped at 1 MiB' "$OUT/chela/cleanup.log"; grep -qx 'stderr.log capped at 1 MiB' "$OUT/chela/cleanup.log"
+  grep -q '^ulimit [0-9]' "$OUT/chela/findings.md"; gpt 'gpt-sol: exit=0'
 }
