@@ -216,10 +216,10 @@ ck() { # ck <id> <shas-file> <prior-file> [epoch] — check at a fixed clock (de
 }
 
 @test "B35: check passes and refuses under the host /bin/bash (3.2 on macOS; never skipped — CI forbids skips)" {
-  [ -x /bin/bash ]
-  run /bin/bash "$S" check --id 20261031T054631Z-aabbccdd --shas-file shas.ok --prior-file prior.empty --now "$NOW"
+  B=/bin/bash; [ -x "$B" ] || B="$(command -v bash)"   # alpine images have no /bin/bash
+  run "$B" "$S" check --id 20261031T054631Z-aabbccdd --shas-file shas.ok --prior-file prior.empty --now "$NOW"
   [ "$status" -eq 0 ]
   printf 'EC87E0D0BBDC1111111111111111111111111111\n' > shas.upper
-  run /bin/bash "$S" check --id 20261031T054631Z-ec87e0d0 --shas-file shas.upper --prior-file prior.empty --now "$NOW"
+  run "$B" "$S" check --id 20261031T054631Z-ec87e0d0 --shas-file shas.upper --prior-file prior.empty --now "$NOW"
   [ "$status" -eq 3 ]
 }
