@@ -8,7 +8,8 @@
 # profile run.sh passes after -- (the work dir is its only rw dir of its own). After it exits, result.json,
 # findings.md and the leftover tar of wt are read by more bwrap runs in the same profile and reach the
 # host only as capped bytes on a pipe, written to fresh files in the runner-owned --dir and --leftover:
-# result.json and findings.md at 1 MiB, the leftover tgz at 16 MiB (over: dropped and logged). Every
+# result.json and findings.md at 1 MiB, the leftover tgz at 16 MiB (over: dropped and logged); chela's
+# stdout/stderr logs at 1 MiB each (over: cut to 1 MiB and logged; the rest is drained, never SIGPIPE). Every
 # sandbox run goes through the ulimit -u wrapper and a timeout.
 # The host never opens a path in the work dir after chela started; run.sh removes it with rm -rf.
 # --dir/exit.txt and --dir/done are written last on every path once --dir is known.
@@ -52,12 +53,28 @@ IW=$WT/.interrogate
   cat -- "$INTENT"; } > "$WORK/prompt.txt" || finish 1
 
 # --foreground keeps timeout and bwrap in this process group, so run.sh's group kill reaches them
-nice -n 19 timeout --foreground "$TMO" bwrap "${BW[@]}" --setenv CHELA_HOME "$CH" --setenv TMPDIR "$IW/scratch" \
+LCAP=1048576; cap() { python3 -I -c 'import os, sys  # up to n bytes to the file, then drain; on a file error keep draining, exit 1
+n, f, bad = int(sys.argv[2]), None, 0
+try: f = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+except OSError: bad = 1
+while b := os.read(0, 65536):
+    if f is not None and n > 0:
+        try: n -= os.write(f, b[:n])
+        except OSError: f, bad = None, 1
+sys.exit(bad)' "$1" "$((LCAP + 1))"; }
+{ nice -n 19 timeout --foreground "$TMO" bwrap "${BW[@]}" --setenv CHELA_HOME "$CH" --setenv TMPDIR "$IW/scratch" \
   --setenv PRP_INTERROGATE_SCRATCH "$WORK" --chdir "$WT" -- "${UL[@]}" chela --prompt-file "$WORK/prompt.txt" \
   --model "$MODEL" --cwd "$WT" --policy allow-all \
   --tools bash,read_file,read_files,edit_file,write_file,glob_search,grep_search \
-  --result "$WORK/result.json" --output-format text > "$DIR/stdout.log" 2> "$DIR/stderr.log" < /dev/null
-rc=$?
+  --result "$WORK/result.json" --output-format text < /dev/null 2>&1 >&3 3>&- | cap "$DIR/stderr.log"; ps=("${PIPESTATUS[@]}")
+  [ "${ps[1]}" = 0 ] || echo "stderr.log cap failed (rc=${ps[1]})" >> "$DIR/cleanup.log"; exit "${ps[0]}"; } \
+  3>&1 | cap "$DIR/stdout.log"  # stderr -> its own capped pipe, stdout -> fd 3; bash waits for every element
+ps=("${PIPESTATUS[@]}"); rc=${ps[0]}
+[ "${ps[1]}" = 0 ] || echo "stdout.log cap failed (rc=${ps[1]})" >> "$DIR/cleanup.log"
+for f in stdout stderr; do  # --dir is runner-owned: only the host writes there
+  if [ "$(stat -c %s -- "$DIR/$f.log" 2>/dev/null || echo 0)" -gt "$LCAP" ]; then
+    if truncate -s "$LCAP" -- "$DIR/$f.log"; then echo "$f.log capped at 1 MiB"; else echo "$f.log cap truncate FAILED"; fi >> "$DIR/cleanup.log"; fi
+done
 inside() { timeout --foreground 300 bwrap "${BW[@]}" --chdir "$WORK" -- "${UL[@]}" /usr/bin/bash -c "$1"; }
 inside 'timeout 30 head -c 1048576 -- result.json' > "$DIR/result.json" || rm -f -- "$DIR/result.json"
 inside 'timeout 30 head -c 1048576 -- wt/.interrogate/findings.md' > "$DIR/findings.md" || rm -f -- "$DIR/findings.md"
