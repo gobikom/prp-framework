@@ -547,3 +547,12 @@ fhome() { export HOME=$BATS_TEST_TMPDIR/h; mkdir -p "$HOME/.claude" "$BATS_TEST_
   mkdir -p "$BATS_TEST_TMPDIR/procx"; fallow Read file_path "$BATS_TEST_TMPDIR/procx/a"; fallow Read file_path /procfoo
   fallow Glob pattern '**/*.py'; fallow Grep path "$S"; fallow Glob path "$R"; fallow Read file_path "$HOME"
 }
+@test 'G-B8e a Glob wildcard or brace inside a path component still denies; a plain sub-dir glob is allowed' {
+  fhome; fdeny Glob pattern '/pro[c]/self/environ'; fdeny Glob pattern '/pr*/self/environ'
+  fdeny Glob pattern "$HOME/.cl*/x"; fdeny Glob pattern "$HOME/.cl{a,}ude/x"; fdeny Glob pattern '{/proc,/nx}/*/environ'
+  fdeny Glob pattern '/{proc}/self/environ'; fdeny Glob pattern '~/.claude/*'; fdeny Glob pattern "$(printf '{a,b}%.0s' 1 2 3 4 5 6 7)"
+  fallow Glob pattern "$R/src/*.py"; fallow Glob pattern "$S/{a,b}/*.sh"
+}
+@test 'G-B8f a file-tool payload whose tool_input is not an object denies' {
+  fhome; payload '{"tool_name": "Read", "cwd": "/", "tool_input": "/proc/self/environ"}'; [ "$status" -eq 2 ]
+}

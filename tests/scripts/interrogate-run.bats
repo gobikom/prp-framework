@@ -162,9 +162,11 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 
 @test 'R22 a credential that is not JSON, has no claudeAiOauth, or has an empty access token voids before scratch' {
   printf 'not json' > "$T/c1"; printf '{"other": {}}' > "$T/c2"; printf '{"claudeAiOauth": {"accessToken": "", "expiresAt": 9999999999999}}' > "$T/c3"
-  for i in 1 2 3; do
+  printf '{"claudeAiOauth": {"accessToken": "x"}}' > "$T/c4"; printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": true}}' > "$T/c5"
+  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": NaN}}' > "$T/c6"
+  for i in 1 2 3 4 5 6; do
     O=$T/o$i PRP_INTERROGATE_CREDENTIALS=$T/c$i go --chela-model none; O=$T/o$i final 'void — credentials not usable'
-    [ ! -e "$T/o$i/scratch" ]; [ ! -e "$T/o$i/guard/cred" ]
+    [ ! -e "$T/o$i/scratch" ]; [ ! -e "$T/o$i/guard/cred" ]; [ -s "$T/o$i/cred-derive.log" ]; ! grep -q 'fake\|"x"' "$T/o$i/cred-derive.log"
   done
 }
 
@@ -175,6 +177,7 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
   O=$T/o2 final 'done — verdict=valid'
   O=$T/o3 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 1h; O=$T/o3 final 'void — credentials expire before the run ends'
   O=$T/o4 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 08m; O=$T/o4 final 'void — credentials expire before the run ends'
+  for z in 0 0s 00m; do O=$T/o5 go --chela-model none --timeout "$z"; [ "$status" -eq 2 ]; [ ! -e "$T/o5" ]; done
 }
 
 @test 'R24 a tool command runs in its own PID namespace: pid 1 is bwrap, claude is invisible, the credential is hidden' {
@@ -186,6 +189,22 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 @test 'R25 a tool namespace that cannot start voids before claude starts' {
   PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1 go --chela-model none; final 'void — tool namespace probe failed'
   [ ! -e "$S/.probe" ]; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R26 chela sees neither the credential bind target nor the per-run credential dir; claude still has the copy' {
+  conf "STUB_PATHS='$HOME/.claude/.credentials.json $OUT/guard/cred/.credentials.json'"; go; final 'done — verdict=valid'
+  grep -qx "absent $HOME/.claude/.credentials.json" "$OUT/chela/findings.md"
+  grep -qx "absent $OUT/guard/cred/.credentials.json" "$OUT/chela/findings.md"
+  grep -qx "present $HOME/.claude/.credentials.json" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R27 a credential dir locked from inside (chmod 500) is still removed and the run is done' {
+  conf STUB_LOCKCRED=1; go --chela-model none; final 'done — verdict=valid'; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R28 a credential copy cleanup cannot remove voids the run and names it on stderr' {
+  printf '#!/bin/sh\nfor a; do case $a in */guard/cred) exit 1;; esac; done\nexec /usr/bin/rm "$@"\n' > "$BIN/rm"; chmod +x "$BIN/rm"
+  go --chela-model none; final 'void — credential copy not removed'; [[ $stderr == *"credential copy not removed: "*guard/cred* ]]
 }
 
 @test 'C2b-M2 a symlinked out parent: the guard log path is the canonical one' {

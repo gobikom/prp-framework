@@ -170,3 +170,34 @@ The adversary is code or prompt content from the PR under review, running as cla
 8/10. The probes P1–P3 settled the claude contract on 2.1.334. The two open risks:
 - A future claude could change how it calls the prefix. argc ≠ 1 fails closed, and the probe would void.
 - Guard hooks may also run via the prefix. That is harmless, because the inner ns still sees `$GD` through `--dev-bind`, but verify it in the smoke: guard.log must still get its allow lines.
+
+## Addendum R1 (re-plan before the one R1 fix commit, 2026-12-02)
+
+R1 on PR #309 (run 20261202T143509Z-712487a9) found one defect family in three places: a credential copy still
+reachable or left behind. Same Invariant, now stated per arm:
+
+Invariant: no file, env value or /proc entry reachable by a sandboxed tool command (claude's or chela's) holds a
+claude credential that outlives the run; the copy is gone when the runner prints `done`, or the run is void.
+
+Design (mechanism over patching):
+- F1 bind per profile, not shared. The credential bind moves from PROF to SB only; CSB gets `--tmpfs "$GD/cred"`
+  after the `$GD` bind. Boundary: chela sees neither `$HOME/.claude/.credentials.json` nor `$GD/cred/*` (new row
+  R26 via the chela stub's STUB_PATHS); claude still reads the access-only copy (R21 unchanged).
+- F2 removal is verified. cleanup() runs `chmod -R u+rwx` then `rm -rf` on `$GD/cred`, then checks it is gone; a
+  leftover turns the final line into `void — credential copy not removed` (stderr names the path). Boundary: an
+  in-sandbox `chmod 500 $GD/cred` (new stub STUB_LOCKCRED, row R27) → still removed, `done`.
+- F3 probe checks what it protects. The tool-ns probe asserts pid 1 = bwrap, `$HOME/.claude` empty AND the
+  credential dir empty, each `ls` status checked separately; stderr goes to `$OUT/probe.log`. `timeout` missing →
+  `void — timeout missing`.
+- F4 Glob prefix. Braces are expanded (non-nested-limit 64 alternatives, more → deny); each alternative is cut at
+  the first of `*?[`, then trimmed to its last `/`, `~` expanded, anchored; the existing equal/inside/ancestor rule
+  applies. Boundary rows: `/pro[c]/self/environ`, `/pr*/self/environ`, `$HOME/.cl*/x`, `$HOME/.cl{a,}ude/x`,
+  `{/proc,/nx}/*/environ` deny; `$R/src/*.py`, `**/*.py` allow.
+- F5 derivation hardening: `math.isfinite` on expiresAt and `not (exp/1000 > now+TMO+300)`; claudeAiOauth keys by
+  allowlist (accessToken, expiresAt, scopes, subscriptionType, subscriptionTypeSource, rateLimitTier, accountUuid,
+  organizationUuid); exception type names only to `$OUT/cred-derive.log`; TMO of 0 rejected at argument check.
+  Boundary rows: R22 c4 no expiresAt, c5 `expiresAt: true`, c6 NaN; R23 `--timeout 0` usage error.
+- F6 guard fallthroughs: a non-dict file-tool input denies (malformed payload).
+- Residuals added to r7′: B8 is checked at hook time, not open time (a racing Bash can swap a symlink in S); and
+  nothing proves claude honours CLAUDE_CODE_SHELL_PREFIX at run time beyond the R24/R25 contract and the live
+  smoke. Header text 9-10 and r2 updated to match.

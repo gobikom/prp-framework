@@ -6,9 +6,10 @@
 # and exits 0 (2 on bad arguments). ADVISORY output: never paste it into a PR comment (ops#144).
 #
 # Invariant: the child (claude, its adversaries, everything they start) sees only: read-only /usr, the
-# named /etc files, R (the private clone), the claude/bats package roots, this script dir, the credential
-# file, $OUT/settings.json and $OUT/chela; read-write S=$OUT/scratch, $OUT/guard and $OUT/cargo-target, a
-# private /tmp and $HOME. chela gets the same base profile without S, $OUT/chela or settings.json, plus its
+# named /etc files, R (the private clone), the claude/bats package roots, this script dir, the per-run
+# access-token-only credential copy (claude only), $OUT/settings.json and $OUT/chela; read-write S=$OUT/scratch, $OUT/guard and $OUT/cargo-target, a
+# private /tmp and $HOME. chela gets the same base profile without S, $OUT/chela, settings.json or the
+# credential copy ($OUT/guard/cred is an empty tmpfs there), plus its
 # package root, the codex-auth dir and the hook adapter read-only and $OUT/chela-work read-write. The env
 # is the --setenv whitelist (chela also gets CHELA_HOME and its own TMPDIR/SCRATCH). A failing
 # precondition voids (claude missing: skipped; chela missing: gpt-sol skipped) before the child starts.
@@ -22,20 +23,24 @@
 # of claude's prompt; missing, empty, holding a NUL or over the cap is skipped before any sandbox starts,
 # never truncated.
 # Residuals (accepted): r1 runner-row code (bash/node/python3/bats/cargo/npm) is not inspected, only
-# sandboxed; r2 Write/Edit paths are not guarded (S, $OUT/guard incl. guard.log, and $OUT/cargo-target
-# are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
+# sandboxed; r2 Write/Edit paths are guarded only by B8 (/proc, $HOME/.claude, the credential dir); S,
+# $OUT/guard incl. guard.log, and $OUT/cargo-target stay writable; settings.json is read-only; r3 removed: every unreadable payload denies (C1); r4
 # repo-config execution is neutralised by the env and local config, and host git never runs on a
 # sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
 # inside can send what it reads. r6' (agent-devops#1463): the only claude credential inside is a per-run,
 # access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), bound at
-# $HOME/.claude/.credentials.json and removed by cleanup; claude itself, and so its in-process tools, can
+# $HOME/.claude/.credentials.json in claude's profile only and removed by cleanup (a leftover voids the
+# run); claude itself, and so its in-process tools, can
 # still read that access token for the run (at most its remaining lifetime, about 8 h). r6b: chela still
 # gets the codex-auth dir (agent-devops#1477). A torn
 # guard.log line voids the run (fail closed). The guard log is forgeable from inside: a consistency check.
 # r7' (agent-devops#1467): Bash tool commands run under tool-ns.sh in their own PID namespace with
 # $HOME/.claude and the credential dir hidden, so they cannot open /proc/<claude>/*; the guard denies
 # Read/Grep/Glob/Write/Edit into /proc, $HOME/.claude and that dir (B8). In-process tools are not namespaced,
-# and stream.jsonl stays claude's stdout, so the verdict is still advisory only.
+# and stream.jsonl stays claude's stdout, so the verdict is still advisory only. B8 checks a path when the
+# hook runs, not when the tool opens it: a racing Bash command can swap a symlink in S between the two.
+# Nothing at run time proves claude honours CLAUDE_CODE_SHELL_PREFIX beyond the probe of tool-ns.sh itself,
+# the R24/R25 contract rows and the live smoke on claude 2.1.334.
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
@@ -57,14 +62,14 @@ while [ $# -gt 0 ]; do
 done
 MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -sd, -)
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
-   && $TMO =~ ^[0-9]+[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
+   && $TMO =~ ^0*[1-9][0-9]*[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
-for f in timing.json stream.jsonl guard scratch settings.json chela chela-work; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
+for f in timing.json stream.jsonl guard scratch settings.json chela chela-work probe.log cred-derive.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
 # then cleans up, then prints the one INTERROGATE line. A second entry returns at once.
-FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING=""
+FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING="" CRED_LEFT=0
 alive() { local p; for p in $KPID $CPID; do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups (both start under setsid;
   # a group may not exist yet if the child has not reached setsid, so the PID is signalled too)
@@ -82,7 +87,15 @@ window_close() { trap 'exit_once "void — interrupted"' INT TERM HUP; [ -z "$PE
 cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "$ARMED" = 1 ] || return 0
   [ "${PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP:-}" = 1 ] && { : > "$OUT/cleanup.started"; sleep 3; }
-  rm -rf -- "$OUT/guard/cred"  # B5: the per-run credential never outlives the run (agent-devops#1463)
+  # B5: the per-run credential never outlives the run (agent-devops#1463). Same-uid code inside may have
+  # chmod-ed the dir, so permissions are restored first and the removal is checked; a leftover voids the run.
+  if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ]; then
+    [ -L "$OUT/guard/cred" ] || chmod -R u+rwx -- "$OUT/guard/cred" 2>/dev/null
+    rm -rf -- "$OUT/guard/cred" 2>/dev/null
+    if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ]; then
+      CRED_LEFT=1; echo "interrogate: credential copy not removed: $OUT/guard/cred" >&2
+    fi
+  fi
   rm -rf -- "$OUT/cargo-target" "$OUT/chela-work"
   [ -d "$S" ] && find "$S" -name CACHEDIR.TAG -printf '%h\0' 2>/dev/null | xargs -0 -r rm -rf --
   [ -z "$CLONE_ID" ] || (cd "$REPO" && bash "$HERE/../review-clone.sh" remove "$PR" "$CLONE_ID") >/dev/null 2>&1 \
@@ -94,7 +107,8 @@ exit_once() {  # a forked child that has not exec'd yet inherits the traps: it m
   [ "$FINAL_DONE" = 1 ] && return 0
   FINAL_DONE=1; trap '' INT TERM HUP
   reap; cleanup
-  printf 'INTERROGATE: %s\n' "$1"; trap - EXIT; exit 0
+  local msg=$1; [ "$CRED_LEFT" = 1 ] && msg="void — credential copy not removed"
+  printf 'INTERROGATE: %s\n' "$msg"; trap - EXIT; exit 0
 }
 final() { exit_once "$1"; }
 trap 'exit_once "void — unexpected exit"' EXIT
@@ -128,26 +142,32 @@ ARMED=1
 case $TMO in *h) TMO_S=$(( 10#${TMO%h} * 3600 ));; *m) TMO_S=$(( 10#${TMO%m} * 60 ));; *s) TMO_S=$(( 10#${TMO%s} ));;
   *) TMO_S=$(( 10#$TMO ));; esac
 mkdir -m 700 -- "$GD/cred" 2>/dev/null || final "void — credentials not usable"
-python3 -I - "$CRED" "$GD/cred/.credentials.json" "$TMO_S" >/dev/null 2>&1 <<'PY'
-import json, os, sys, time
+# Its stderr (cred-derive.log) carries a reason word or an exception type name only, never a value.
+python3 -I - "$CRED" "$GD/cred/.credentials.json" "$TMO_S" >/dev/null 2>"$OUT/cred-derive.log" <<'PY'
+import json, math, os, sys, time
+KEEP = ("accessToken", "expiresAt", "scopes", "subscriptionType", "subscriptionTypeSource", "rateLimitTier",
+        "accountUuid", "organizationUuid")
+def bad(why):
+    sys.stderr.write(why + "\n")
+    sys.exit(3)
 try:
     with open(sys.argv[1], "rb") as f:
         o = json.loads(f.read(1 << 20))["claudeAiOauth"]
     if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
-        sys.exit(3)
+        bad("no access token")
     exp = o.get("expiresAt")
-    if not isinstance(exp, (int, float)) or isinstance(exp, bool):
-        sys.exit(3)
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or not math.isfinite(exp):
+        bad("expiresAt not a finite number")
+    if not exp / 1000 > time.time() + int(sys.argv[3]) + 300:
+        sys.exit(4)
+    d = {"claudeAiOauth": {k: o[k] for k in KEEP if k in o}}
+    fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
 except SystemExit:
     raise
-except BaseException:
-    sys.exit(3)
-if exp / 1000 <= time.time() + int(sys.argv[3]) + 300:
-    sys.exit(4)
-d = {"claudeAiOauth": {k: v for k, v in o.items() if k not in ("refreshToken", "refreshTokenExpiresAt")}}
-fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-with os.fdopen(fd, "w") as f:
-    json.dump(d, f)
+except BaseException as e:
+    bad(type(e).__name__)
 PY
 case $? in 0) ;; 4) final "void — credentials expire before the run ends";; *) final "void — credentials not usable";; esac
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
@@ -173,7 +193,7 @@ mount_tool() {  # mount_tool CMD ARRAY: bind CMD's package root (and its bin dir
   TOOL_BIN=${bin%/*}; into+=(--ro-bind "$root" "$root")
   [[ $TOOL_BIN == "$root"* ]] || into+=(--ro-bind "$TOOL_BIN" "$TOOL_BIN")
 }
-PROF+=(--ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
+PROF+=(--ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
      --bind "$GD" "$GD" --bind "$OUT/cargo-target" "$OUT/cargo-target"
      --setenv HOME "$HOME" --setenv LANG C.UTF-8 --setenv TMPDIR "$S/tmp" --setenv USER "${USER:-$(id -un)}"
      --setenv CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS 0 --setenv GIT_OPTIONAL_LOCKS 0 --setenv GIT_TERMINAL_PROMPT 0
@@ -181,7 +201,10 @@ PROF+=(--ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json" 
      --setenv CARGO_TARGET_DIR "$OUT/cargo-target" --setenv CARGO_BUILD_JOBS 2
      --setenv PRP_INTERROGATE_ALLOWED_MODELS "$MODELS" --setenv PRP_INTERROGATE_GUARD_LOG "$LOG"
      --setenv PRP_INTERROGATE_SCRATCH "$S" --setenv PRP_INTERROGATE_ROOT "$R")
-SB=("${PROF[@]}"); CSB=("${PROF[@]}")
+# B1/F1 (agent-devops#1463): only claude's profile gets the per-run credential; chela's profile hides the
+# credential dir under its read-write $GD bind, so neither chela nor its commands can read the copy.
+SB=("${PROF[@]}" --ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json")
+CSB=("${PROF[@]}" --tmpfs "$GD/cred")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
 
@@ -192,9 +215,14 @@ SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
 # B6/B7 (agent-devops#1467, r7): every Bash tool command runs in its own PID namespace (tool-ns.sh); a sandbox
 # where that namespace cannot be made voids here, before chela or claude starts.
 SB+=(--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh")
-TNP=('test "$(cat /proc/1/comm)" = bwrap && test -z "$(ls -A "$HOME/.claude")"')
+# The probe checks each thing the namespace hides: pid 1, $HOME/.claude and the credential dir (each ls status
+# checked on its own, so a failing ls never reads as empty). Its output goes to $OUT/probe.log.
+TNP=('test "$(cat /proc/1/comm)" = bwrap || { echo "probe: pid 1 is not bwrap"; exit 1; }
+h=$(ls -A "$HOME/.claude") && test -z "$h" || { echo "probe: $HOME/.claude not empty or unreadable"; exit 1; }
+c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }')
 [ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS:-}" = 1 ] && TNP+=(extra)  # tool-ns.sh refuses argc != 1
-timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >/dev/null 2>&1 \
+command -v timeout >/dev/null 2>&1 || final "void — timeout missing"
+timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >"$OUT/probe.log" 2>&1 \
   || final "void — tool namespace probe failed"
 
 GPT="none"; CH_ARGS=()

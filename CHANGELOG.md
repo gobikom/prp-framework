@@ -39,8 +39,8 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Security
 
-- interrogate: claude now gets a per-run credential that holds only the access token. The refresh token and any `mcpOAuth` block never enter the sandbox. The run voids if the credential is unusable or expires before the run can end, and the copy is removed on every exit path (agent-devops#1463).
-- interrogate: Bash tool commands run in their own PID namespace (`tool-ns.sh`, via `CLAUDE_CODE_SHELL_PREFIX`), so they cannot read claude's `/proc` entries or its credential. A sandbox where that namespace cannot be made voids before claude starts. The guard also denies Read/Grep/Glob/Write/Edit into `/proc`, `$HOME/.claude` and the credential dir (agent-devops#1467).
+- interrogate: claude now gets a per-run credential that holds only the access token. The refresh token and any `mcpOAuth` block never enter the sandbox. The run voids if the credential is unusable or expires before the run can end, and the copy is removed on every exit path; a copy that cannot be removed voids the run (`void — credential copy not removed`). chela's sandbox never gets the copy (agent-devops#1463).
+- interrogate: Bash tool commands run in their own PID namespace (`tool-ns.sh`, via `CLAUDE_CODE_SHELL_PREFIX`), so they cannot read claude's `/proc` entries or its credential. A sandbox where that namespace cannot be made voids before claude starts. The guard also denies Read/Grep/Glob/Write/Edit into `/proc`, `$HOME/.claude` and the credential dir, including a Glob whose wildcard or brace sits inside a path component (agent-devops#1467).
 
 ## [2.15.2] — 2026-12-02
 
