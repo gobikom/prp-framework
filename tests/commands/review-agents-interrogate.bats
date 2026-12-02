@@ -114,7 +114,7 @@ pre_value() { sed -n 's/^INTERROGATE_PRE=//p' <<<"$output"; }
   for f in $EXPECTED_FILES; do
     rc=$(section "$f" '### Round Check' '```bash')
     grep -qF 'terminal only' <<<"$rc" || { echo "$f: Round Check lacks terminal only" >&2; return 1; }
-    ! grep -i 'interrogate' <<<"$rc" | grep -i 'artifact' | grep -vqi 'never\|terminal only' || { echo "$f: artifact sentence" >&2; return 1; }
+    grep -qF 'never into the `.prp-output/reviews/` artifact' <<<"$rc" || { echo "$f: Interrogate bullet lacks the never-into-artifact sentence" >&2; return 1; }
     grep -qF 'never a file under `.prp-output/`' <<<"$(section "$f" '### 2.0c Advisory Interrogate' '### 2.0a')" || { echo "$f: invariant" >&2; return 1; }
   done
 }
@@ -122,7 +122,7 @@ pre_value() { sed -n 's/^INTERROGATE_PRE=//p' <<<"$output"; }
 @test 'T2 a failed timing stamp on the LAUNCH path prints INTERROGATE_TIMING; a good one does not' {
   setup_repo; TIMING_FAIL=1 pre; [ "$status" -eq 0 ]
   grep -q '^INTERROGATE_LAUNCH=' <<<"$output"; [ "${lines[-1]}" = 'INTERROGATE_TIMING=not recorded' ]
-  pre; ! grep -q 'INTERROGATE_TIMING' <<<"$output"
+  pre; [ "$(grep -c 'INTERROGATE_TIMING' <<<"$output")" = 0 ]
   for f in $EXPECTED_FILES; do
     grep -qF 'append ` (timing not recorded)`' <<<"$(section "$f" '#### 2.0c-run' '#### 2.0c-post')" || { echo "$f: run prose" >&2; return 1; }
   done
@@ -143,16 +143,23 @@ run_stamp() {
   for pair in "L1:r1_agents_start" "L2:r1_end"; do
     v=${pair%%:*}; key=${pair##*:}; line=${!v}
     run_stamp 1 "$line" "$key"; [ "$status" -eq 0 ]; grep -q "timing stamp .* $key$" "$LOG"
-    run_stamp 2 "$line" "$key"; [ "$status" -eq 0 ]; ! grep -q '^timing' "$LOG"
-    run_stamp '' "$line" "$key"; [ "$status" -eq 0 ]; ! grep -q '^timing' "$LOG"
+    run_stamp 2 "$line" "$key"; [ "$status" -eq 0 ]; [ "$(grep -c '^timing' "$LOG")" = 0 ]
+    run_stamp '' "$line" "$key"; [ "$status" -eq 0 ]; [ "$(grep -c '^timing' "$LOG")" = 0 ]
   done
 }
 
 @test 'T4 a hanging gh is cut at the bound; a bad bound falls back to 60 and still launches' {
-  setup_repo; SECONDS=0; PRP_INTERROGATE_NET_SECS=1 GH_SLEEP=5 pre
+  setup_repo; RT=$(command -v timeout)
+  printf '#!/bin/sh\necho "timeout $*" >> %s\nexec %s "$@"\n' "$LOG" "$RT" > "$BIN/timeout"; chmod +x "$BIN/timeout"
+  SECONDS=0; PRP_INTERROGATE_NET_SECS=1 GH_SLEEP=5 pre
   [ "$status" -eq 0 ]; [ "${lines[-1]}" = 'INTERROGATE: skipped — cannot compute base' ]; [ "$SECONDS" -lt 4 ]
-  PRP_INTERROGATE_NET_SECS=abc pre; [ "$status" -eq 0 ]; grep -q '^INTERROGATE_LAUNCH=' <<<"$output"
-  PRP_INTERROGATE_NET_SECS=0 pre; grep -q '^INTERROGATE_LAUNCH=' <<<"$output"
+  grep -q '^timeout -k 5 1 gh ' "$LOG"
+  # every bad bound must reach timeout as 60 (timeout 0 would mean no limit at all)
+  for bad in abc 0 99999 ' 5' '5 '; do
+    : > "$LOG"; PRP_INTERROGATE_NET_SECS="$bad" pre; [ "$status" -eq 0 ]
+    grep -q '^INTERROGATE_LAUNCH=' <<<"$output" || { echo "bound '$bad': no launch" >&2; return 1; }
+    grep -q '^timeout -k 5 60 gh ' "$LOG" || { echo "bound '$bad' did not fall back to 60" >&2; return 1; }
+  done
 }
 
 @test 'T5 no timeout binary skips with one line and never calls gh; the fetch is wrapped' {
@@ -162,8 +169,9 @@ run_stamp() {
   ln -s "$BIN/gh" "$NB/gh"
   fence "$ROOT/prompts/review-agents.md" '#### 2.0c-pre' | sed 's/{INTERROGATE_FLAG}//g' > "$BATS_TEST_TMPDIR/pre.sh"
   run --separate-stderr env PATH="$NB" "$NB/bash" -c 'cd "$1" && bash "$2"' _ "$W" "$BATS_TEST_TMPDIR/pre.sh"
-  [ "$status" -eq 0 ]; [ "${lines[-1]}" = 'INTERROGATE: skipped — no timeout command' ]; ! grep -q '^gh ' "$LOG"
-  grep -qF '"$TO" "$NS" git fetch' "$BATS_TEST_TMPDIR/pre.sh"
+  [ "$status" -eq 0 ]; [ "${lines[-1]}" = 'INTERROGATE: skipped — no timeout command' ]
+  n=$(grep -c '^gh ' "$LOG" 2>/dev/null || true); [ "${n:-0}" = 0 ]
+  grep -qF '"$TO" -k 5 "$NS" git fetch' "$BATS_TEST_TMPDIR/pre.sh"
 }
 
 @test 'T6 a selector error carries its stderr reason; empty stderr and rc 0/1 stay unchanged' {
@@ -178,5 +186,5 @@ run_stamp() {
   setup_repo
   SEL_RC=3 SEL_ERR=$'\e[31mred\e[0m'"$(printf 'x%.0s' {1..300})" pre
   last=${lines[-1]}; pfx='INTERROGATE: skipped — diff over the selector cap: '
-  [[ $last == "$pfx"* ]]; ! grep -q $'\e' <<<"$output"; r=${last#"$pfx"}; [ "${#r}" -le 200 ]; [ "${#r}" -gt 0 ]
+  [[ $last == "$pfx"* ]]; [ "$(grep -c $'\e' <<<"$output")" = 0 ]; r=${last#"$pfx"}; [ "${#r}" -le 200 ]; [ "${#r}" -gt 0 ]
 }
