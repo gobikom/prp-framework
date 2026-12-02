@@ -37,6 +37,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 - CI checks that the CHANGELOG, README, and Codex plugin manifest release versions agree (#306).
 
+### Fixed
+
+- The review scripts work on macOS (BSD userland, bash 3.2) (#310). `review-clone.sh` no longer needs GNU `stat -c`, `realpath -e` or `mv -T`, and its BSD mode check keeps the setuid/setgid/sticky bits, so a 1700 base is refused on both userlands. `interrogate/select.sh` no longer uses the bash-4 `${path,,}` lowercase expansion, so path hits match again on bash 3.2. The Step C final-byte check in prp-review-agents strips `od` padding, so it no longer refuses a valid listing on macOS. `tests/scripts/macos-portability.bats` proves the BSD branches on Linux CI by putting shims on PATH. `tests/commands/l2-comments.bats` now parses under bash 3.2. Out of scope: the interrogate runner and sandbox (`interrogate/run.sh`, `interrogate/chela-adversary.sh`, `sandbox.sh`) need `bwrap` and stay Linux-only.
+
 ### Security
 
 - interrogate: claude now gets a per-run credential that holds only the access token. The refresh token and any `mcpOAuth` block never enter the sandbox. The run voids if the credential is unusable or expires before the run can end, and the copy is removed on every exit path; a copy that cannot be removed voids the run (`void — credential copy not removed`). chela's sandbox never gets the copy. The copy is removed as soon as claude exits, and the scratch commit runs without it and without network, so a git filter planted by a tool finds nothing to read (agent-devops#1463).

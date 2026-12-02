@@ -1808,8 +1808,8 @@ bad_footers() { printf 'FATAL: cannot read prior review footers: %s; nothing pos
 EXTRA=$(set -o pipefail; LC_ALL=C tr -d 'A-Za-z0-9+/=\n' < "$LISTING" | wc -c) || bad_footers 'listing byte check failed'
 [ "$EXTRA" -eq 0 ] || bad_footers 'invalid listing bytes'
 if [ -s "$LISTING" ]; then
-  LAST=$(set -o pipefail; tail -c 1 "$LISTING" | od -An -tx1) || bad_footers 'cannot read the final listing byte'
-  [[ "$LAST" == *' 0a' ]] || bad_footers 'unterminated final record'
+  LAST=$(set -o pipefail; tail -c 1 "$LISTING" | od -An -tx1 | tr -d ' \n') || bad_footers 'cannot read the final listing byte'
+  [[ "$LAST" == 0a ]] || bad_footers 'unterminated final record'
 fi
 : > "$RID_DIR/prior" && : > "$RID_DIR/prior-footers" || bad_footers 'cannot initialize decoded output'
 N=0
