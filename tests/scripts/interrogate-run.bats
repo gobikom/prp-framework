@@ -178,6 +178,21 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
   O=$T/o3 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 1h; O=$T/o3 final 'void — credentials expire before the run ends'
   O=$T/o4 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 08m; O=$T/o4 final 'void — credentials expire before the run ends'
   for z in 0 0s 00m; do O=$T/o5 go --chela-model none --timeout "$z"; [ "$status" -eq 2 ]; [ ! -e "$T/o5" ]; done
+  # a timeout too large for bash arithmetic is a usage error, never a wrapped-around TMO_S (interrogate F2)
+  for z in 9223372036854775808s 2562047788015216h 99999999999999999h 1000000m; do
+    O=$T/o6 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout "$z"; [ "$status" -eq 2 ]; [ ! -e "$T/o6" ]
+  done
+}
+
+@test 'R30 tool-ns: a namespace that cannot be set up exits 2, so a wrapped hook blocks; a started command keeps its status' {
+  T=$BATS_TEST_TMPDIR; mkdir -p "$T/g/cred" "$T/h/.claude"; P=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh
+  tn() { run env HOME="$1" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "$2"; }
+  tn "$T/h" 'exit 7'; [ "$status" -eq 7 ]; tn "$T/h" 'exit 1'; [ "$status" -eq 1 ]; tn "$T/h" 'exit 2'; [ "$status" -eq 2 ]
+  tn "$T/h" 'echo out'; [ "$status" -eq 0 ]; [ "$output" = out ]
+  tn "$T/h" 'test -e /proc/self/fd/3 && echo open || echo closed'; [ "$output" = closed ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash -c 'echo in | /usr/bin/bash "$1" cat' _ "$P"; [ "$output" = in ]
+  # bwrap cannot create the tmpfs mount point under an uncreatable HOME: setup fails before the command runs
+  tn /nonexistent-tool-ns/h 'touch "$1"'; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: namespace setup failed'* ]]
 }
 
 @test 'R24 a tool command runs in its own PID namespace: pid 1 is bwrap, claude is invisible, the credential is hidden' {
@@ -200,6 +215,18 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 
 @test 'R27 a credential dir locked from inside (chmod 500) is still removed and the run is done' {
   conf STUB_LOCKCRED=1; go --chela-model none; final 'done — verdict=valid'; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R27b a guard dir locked from inside (chmod 000) still has its credential copy removed' {
+  conf STUB_LOCKCRED=2; go --chela-model none; [ "$status" -eq 0 ]
+  chmod u+rwx "$OUT/guard" 2>/dev/null || true; [ ! -e "$OUT/guard/cred" ]
+  [[ $stderr != *'credential copy not removed'* ]]
+}
+
+@test 'R28b a whole credential copy moved into scratch voids; a same-size decoy does not' {
+  conf STUB_CREDCOPY=whole; go --chela-model none; final 'void — credential copy not removed'
+  [[ $stderr == *'credential copy found outside the credential dir'* ]]
+  O=$BATS_TEST_TMPDIR/o2; : > "$BIN/stub.conf"; conf STUB_CREDCOPY=decoy; O=$O go --chela-model none; O=$O final 'done — verdict=valid'
 }
 
 @test 'R28 a credential copy cleanup cannot remove voids the run and names it on stderr' {

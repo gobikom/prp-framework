@@ -63,14 +63,14 @@ while [ $# -gt 0 ]; do
 done
 MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -sd, -)
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
-   && $TMO =~ ^0*[1-9][0-9]*[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
+   && $TMO =~ ^0*[1-9][0-9]{0,5}[smh]?$&& $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
 for f in timing.json stream.jsonl guard scratch settings.json chela chela-work probe.log cred-derive.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
 # then cleans up, then prints the one INTERROGATE line. A second entry returns at once.
-FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING="" CRED_LEFT=0
+FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING="" CRED_LEFT=0 CRED_SUM="" CRED_SZ=""
 alive() { local p; for p in $KPID $CPID; do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups (both start under setsid;
   # a group may not exist yet if the child has not reached setsid, so the PID is signalled too)
@@ -86,15 +86,26 @@ reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups 
 window_open() { trap 'PENDING=1' INT TERM HUP; }
 window_close() { trap 'exit_once "void — interrupted"' INT TERM HUP; [ -z "$PENDING" ] || exit_once "void — interrupted"; }
 drop_cred() {  # B5: remove the per-run credential and check it is gone; a leftover sets CRED_LEFT (returns 1)
-  # Same-uid code inside may have chmod-ed the dir, so permissions are restored first (never through a symlink).
+  # Same-uid code inside may have chmod-ed the dir or its parent, so permissions are restored first (never through
+  # a symlink): with $OUT/guard at mode 000, -e on the copy is false while the copy stays (interrogate F3).
+  [ -d "$OUT/guard" ] && [ ! -L "$OUT/guard" ] && chmod u+rwx -- "$OUT/guard" 2>/dev/null
   if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ]; then
     [ -L "$OUT/guard/cred" ] || chmod -R u+rwx -- "$OUT/guard/cred" 2>/dev/null
     rm -rf -- "$OUT/guard/cred" 2>/dev/null
-    if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ]; then
-      CRED_LEFT=1; echo "interrogate: credential copy not removed: $OUT/guard/cred" >&2; return 1
-    fi
   fi
-  return 0
+  if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ] || { [ -e "$OUT/guard" ] && ! ls -A -- "$OUT/guard" >/dev/null 2>&1; }; then
+    CRED_LEFT=1; echo "interrogate: credential copy not removed: $OUT/guard/cred" >&2; return 1
+  fi
+  # A copy moved or copied whole elsewhere under the out dir (scratch included; interrogate F4) is found by size and
+  # hash; a scan that cannot finish counts as a leftover. Partial copies of the token are residual r6'.
+  [ -n "$CRED_SUM" ] || return 0
+  local f hit=0 list
+  list=$(find "$OUT" -xdev -type f -size "${CRED_SZ}c" -print0 2>/dev/null | xargs -0 -r sha256sum -- 2>/dev/null
+    printf ':%s:%s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  case $list in *":0:0") ;; *) hit=1;; esac
+  while IFS= read -r f; do case $f in "$CRED_SUM "*) hit=1;; esac; done <<< "${list%:*:*}"
+  [ "$hit" = 0 ] && return 0
+  CRED_LEFT=1; echo "interrogate: credential copy found outside the credential dir (or scan incomplete)" >&2; return 1
 }
 cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "$ARMED" = 1 ] || return 0
@@ -176,6 +187,10 @@ except BaseException as e:
     bad(type(e).__name__)
 PY
 case $? in 0) ;; 4) final "void — credentials expire before the run ends";; *) final "void — credentials not usable";; esac
+# Size and hash of the copy, for drop_cred's scan (internal only, never printed).
+CRED_SZ=$(stat -c %s -- "$GD/cred/.credentials.json" 2>/dev/null) && [[ $CRED_SZ =~ ^[1-9][0-9]*$ ]] \
+  && CRED_SUM=$(sha256sum < "$GD/cred/.credentials.json" 2>/dev/null) && CRED_SUM=${CRED_SUM%% *} \
+  && [[ $CRED_SUM =~ ^[0-9a-f]{64}$ ]] || { CRED_SUM=""; final "void — credentials not usable"; }
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
 CO=$(cd "$REPO" && bash "$HERE/../review-clone.sh" create "$PR" "$HEAD" 2>"$OUT/clone.log") || final "void — clone failed"
 R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_ID=//p' <<<"$CO")

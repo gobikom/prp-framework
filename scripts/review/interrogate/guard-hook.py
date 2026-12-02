@@ -12,9 +12,10 @@ Every other outcome exits 2 with the deny JSON: a deny, an internal error, the t
 every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
 Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox), except B8 (agent-devops#1467): a
 file_path/path/notebook_path, or the literal dir prefix of each brace alternative of a Glob pattern (cut at the
-first of *?[{ and back to its last /; over 64 alternatives denies), that realpaths to /proc, under /proc/, under
-$HOME/.claude, or under the per-run credential dir beside the guard log denies (logged); for Grep and Glob,
-which recurse, so does a path that is an ancestor of one of those trees (/, $HOME, the out dir). A file-tool
+first of *?[{ and back to its last /; over 64 alternatives denies), that realpaths (or lexically normalises,
+since realpath follows /proc magic links) to /proc, under /proc/, under $HOME/.claude, or under the per-run
+credential dir beside the guard log denies (logged); for Grep and Glob, which recurse, so does a path that is
+an ancestor of one of those trees (/, $HOME, the out dir), and a Grep with no path is checked at its cwd. A file-tool
 payload whose tool_input is not an object denies. B8 checks the path when the hook runs, not when the tool
 opens it (a racing Bash command can swap a symlink in between): it narrows, it does not close, r7'.
 
@@ -346,14 +347,23 @@ def file_tool(tool, inp, cwd):
             return tool, True, pat[:80], "Glob pattern has too many brace alternatives", {"match_context": pat[:200]}
         for alt in alts:
             paths.append(os.path.join(base, os.path.expanduser(anchor), os.path.expanduser(glob_prefix(alt))))
+    if tool == "Grep" and not (isinstance(inp.get("path"), str) and inp["path"]):
+        paths.append(base)  # Grep with no path searches the cwd (interrogate F5)
     roots = denied_roots()
     for p in paths:
-        real = os.path.realpath(os.path.join(base, os.path.expanduser(p)))
-        for root in roots:
-            if real == root or real.startswith(root.rstrip("/") + "/"):
-                return tool, True, p[:80], "file path into a protected tree (%s)" % root, {"match_context": p[:200]}
-            if tool in ("Grep", "Glob") and root.startswith(real.rstrip("/") + "/"):
-                return tool, True, p[:80], "search path holds a protected tree (%s)" % root, {"match_context": p[:200]}
+        full = os.path.join(base, os.path.expanduser(p))
+        # the lexical form first: realpath follows /proc magic links (/proc/<pid>/cwd, fd/N) out of /proc,
+        # and can raise on one it may not read (/proc/1/root); a path that cannot be resolved denies
+        try:
+            forms = (os.path.normpath(full), os.path.realpath(full))
+        except (OSError, ValueError) as e:
+            return tool, True, p[:80], "file path cannot be resolved (%s)" % type(e).__name__, {"match_context": p[:200]}
+        for real in forms:
+            for root in roots:
+                if real == root or real.startswith(root.rstrip("/") + "/"):
+                    return tool, True, p[:80], "file path into a protected tree (%s)" % root, {"match_context": p[:200]}
+                if tool in ("Grep", "Glob") and root.startswith(real.rstrip("/") + "/"):
+                    return tool, True, p[:80], "search path holds a protected tree (%s)" % root, {"match_context": p[:200]}
     return tool, None, None, "", {}
 
 def decide(payload):

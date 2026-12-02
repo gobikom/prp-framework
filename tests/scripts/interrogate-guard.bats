@@ -316,7 +316,8 @@ sig_guard() {
 }
 
 @test 'C1-2 Read, Grep, Glob, Write and Edit are allowed and not logged' {
-  for t in Read Grep Glob Write Edit; do agent "$t" '{"file_path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]; done
+  for t in Read Glob Write Edit; do agent "$t" '{"file_path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]; done
+  agent Grep '{"pattern": "x", "path": "/etc"}'; [ "$status" -eq 0 ]; [ -z "$output" ]
   [ ! -e "$LOG" ]
 }
 
@@ -552,6 +553,13 @@ fhome() { export HOME=$BATS_TEST_TMPDIR/h; mkdir -p "$HOME/.claude" "$BATS_TEST_
   fdeny Glob pattern "$HOME/.cl*/x"; fdeny Glob pattern "$HOME/.cl{a,}ude/x"; fdeny Glob pattern '{/proc,/nx}/*/environ'
   fdeny Glob pattern '/{proc}/self/environ'; fdeny Glob pattern '~/.claude/*'; fdeny Glob pattern "$(printf '{a,b}%.0s' 1 2 3 4 5 6 7)"
   fallow Glob pattern "$R/src/*.py"; fallow Glob pattern "$S/{a,b}/*.sh"
+}
+@test 'G-B8g a Grep with no path is checked at its cwd; a /proc magic link is denied by its lexical path' {
+  fhome; gcwd() { payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Grep", "cwd": sys.argv[1], "tool_input": {"pattern": "x"}}))' "$1")"; }
+  gcwd /; [ "$status" -eq 2 ]; gcwd "$HOME"; [ "$status" -eq 2 ]; gcwd "$HOME/.claude"; [ "$status" -eq 2 ]
+  gcwd "$S"; [ "$status" -eq 0 ]; [ -z "$output" ]
+  fdeny Read file_path /proc/self/cwd/x; fdeny Write file_path /proc/self/fd/1; fdeny Edit file_path /proc/1/root/etc/hostname
+  fdeny Read file_path "$S/../../../../../../proc/self/cwd"
 }
 @test 'G-B8f a file-tool payload whose tool_input is not an object denies' {
   fhome; payload '{"tool_name": "Read", "cwd": "/", "tool_input": "/proc/self/environ"}'; [ "$status" -eq 2 ]

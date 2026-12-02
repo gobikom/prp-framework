@@ -9,5 +9,14 @@ set -u
 [ "$#" = 1 ] || { echo "tool-ns: expected 1 arg, got $#" >&2; exit 2; }
 L=${PRP_INTERROGATE_GUARD_LOG:-}
 [[ $L == /*/* ]] || { echo "tool-ns: PRP_INTERROGATE_GUARD_LOG not absolute" >&2; exit 2; }
-exec /usr/bin/bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc \
-  --tmpfs "$HOME/.claude" --tmpfs "${L%/*}/cred" -- /usr/bin/bash -c "$1"
+# claude runs its hooks (the B8 guard included) through this prefix too, and a hook's exit 1 does not block,
+# so a namespace that cannot be set up must exit 2, never bwrap's own 1 (interrogate F1). The inner shell
+# writes S to fd 3, closes it, then runs the command: no S means the command never started, and the exit is 2.
+# Once S is written, the command's own status is passed through unchanged.
+{ R=$(/usr/bin/bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc \
+    --tmpfs "$HOME/.claude" --tmpfs "${L%/*}/cred" -- /usr/bin/bash -c 'printf S >&3 && exec 3>&- && exec /usr/bin/bash -c "$1"' \
+    tool-ns "$1" 3>&1 1>&4 4>&-; printf ':%s' "$?"); } 4>&1
+case $R in
+  S:[0-9]*) exit "${R#S:}";;
+  *) echo "tool-ns: namespace setup failed (${R#*:})" >&2; exit 2;;
+esac

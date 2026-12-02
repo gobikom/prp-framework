@@ -224,3 +224,30 @@ Design (replacement PR from origin/main):
   runs anything (R28); (d) a filter that hangs P7 still voids in its bound (V2-5); (e) negative control:
   R29 fails when P7 runs under `SB` without the early removal (checked by hand).
 - Also from R2 Lows: `command -v timeout` moved before the first use of `timeout`.
+
+## Addendum pre-R1 interrogate (2026-12-03, before R1 of prp-framework#314)
+
+The round-1 interrogate run (advisory, `run-pr314-20261202T174650Z`) raised five gaps against the same
+invariant. Fixed before R1 so R1 reviews the hardened head; no R1 comment existed yet, so this is still round 1.
+
+Invariant (unchanged, widened to file tools): the claude credential exists only while claude's own sandbox
+runs; a Bash tool runs in its own PID namespace with both credential paths empty; a file tool (Read, Grep,
+Glob, Write, Edit) cannot open /proc, $HOME/.claude or the per-run credential dir, by any spelling of the path.
+
+- F1 tool-ns.sh: claude also runs hooks through CLAUDE_CODE_SHELL_PREFIX, and a hook's exit 1 does not block.
+  A namespace that cannot be set up exited with bwrap's 1, so the B8 guard failed open. Now the inner shell
+  writes a marker on fd 3 before it execs the command; no marker → exit 2. A started command keeps its own
+  status (1, 2, 7 pass through). Boundary: setup failure (uncreatable tmpfs target) → 2; fd 3 is closed for
+  the command; stdin/stdout pass through (R30).
+- F2 run.sh: `--timeout` digits are capped at 6 (`^0*[1-9][0-9]{0,5}[smh]?$`), so `10#…*3600` can no
+  longer wrap negative and pass the expiry check. Boundary: 2^63 s, 2562047788015216h, 1000000m → usage 2 (R23).
+- F3 drop_cred: same-uid code can chmod 000 `$OUT/guard`, making `-e` on the copy false while it stays.
+  `$OUT/guard` (never through a symlink) is restored first, and an unlistable guard dir counts as a leftover (R27b).
+- F4 drop_cred: a whole copy moved or copied under `$OUT` (scratch included) is found by size + sha256
+  recorded at creation; an incomplete scan counts as a leftover → void. Boundary: whole copy → void; same-size
+  decoy → done (R28b). Partial or re-encoded copies of the token stay residual r6' (claude's own session holds it).
+- F5 guard-hook.py: a Grep without path is checked at its cwd (no cwd → `/` → deny); every path is checked in
+  lexical form as well as realpath, because realpath follows /proc magic links (/proc/self/cwd, fd/N, 1/root)
+  out of /proc; a path realpath cannot resolve denies (G-B8g; C1-2 now gives Grep an explicit path).
+- Negative control: R23, R30, R27b, R28b and G-B8g all fail against the e583b21 scripts with the new tests
+  (checked by hand, 2026-12-03).
