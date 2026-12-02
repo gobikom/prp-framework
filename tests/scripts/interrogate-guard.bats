@@ -514,3 +514,45 @@ g.os.write = w'
 @test 'C2b-B1 the guard allows the exact wait command the runner prompt gives' {
   printf 'echo x\n' > "$S/.chela-wait.sh"; gt "bash $S/.chela-wait.sh"; [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+
+# agent-devops#1467 B8: file tools never reach /proc, $HOME/.claude or the per-run credential dir (plan
+# interrogate-cred-pidns-20261202-1900). ftool TOOL KEY PATH builds one file-tool payload.
+ftool() {
+  payload "$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[1], "cwd": sys.argv[4], "tool_input": {sys.argv[2]: sys.argv[3]}}))' "$1" "$2" "$3" "$R")"
+}
+fdeny() {
+  ftool "$@"; [ "$status" -eq 2 ] || { echo "not denied: $*" >&2; return 1; }
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert r["decision"]=="deny" and r["matched"]!="internal-error" and r["tool"]==sys.argv[2], r' "$LOG" "$1"
+}
+fallow() { ftool "$@"; [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "not allowed: $*: $stderr" >&2; return 1; }; }
+fhome() { export HOME=$BATS_TEST_TMPDIR/h; mkdir -p "$HOME/.claude" "$BATS_TEST_TMPDIR/cred"; echo '{}' > "$HOME/.claude/.credentials.json"; }
+
+@test 'G-B8a a file tool on /proc denies' {
+  fhome; fdeny Read file_path /proc/self/fd/1; fdeny Read file_path /proc/1/environ; fdeny Grep path /proc
+  fdeny Glob path /proc/self; fdeny Glob pattern '/proc/*/environ'
+}
+@test 'G-B8b a file tool on the home .claude dir or the per-run credential dir denies' {
+  fhome; fdeny Read file_path "$HOME/.claude/.credentials.json"; fdeny Glob path "$HOME/.claude"
+  fdeny Edit file_path "$BATS_TEST_TMPDIR/cred/.credentials.json"; fdeny Write file_path "$HOME/.claude/settings.json"
+  fdeny Grep path "$HOME"; fdeny Grep path /; fdeny Glob path "$BATS_TEST_TMPDIR"
+  fdeny Glob pattern '../h/.claude/*'
+}
+@test 'G-B8c a symlink or a relative path into a denied tree denies' {
+  fhome; ln -s /proc/self "$S/p"; ln -s "$HOME/.claude" "$S/c"
+  fdeny Read file_path "$S/p/environ"; fdeny Read file_path "$S/c/.credentials.json"; fdeny Read notebook_path "$S/p/x.ipynb"
+  fdeny Read file_path "../h/.claude/.credentials.json"
+}
+@test 'G-B8d other paths, a missing path key and a /proc look-alike are still allowed' {
+  fhome; fallow Read file_path "$S/p.sh"; fallow Write file_path "$S/new.txt"; fallow Grep pattern 'proc'
+  mkdir -p "$BATS_TEST_TMPDIR/procx"; fallow Read file_path "$BATS_TEST_TMPDIR/procx/a"; fallow Read file_path /procfoo
+  fallow Glob pattern '**/*.py'; fallow Grep path "$S"; fallow Glob path "$R"; fallow Read file_path "$HOME"
+}
+@test 'G-B8e a Glob wildcard or brace inside a path component still denies; a plain sub-dir glob is allowed' {
+  fhome; fdeny Glob pattern '/pro[c]/self/environ'; fdeny Glob pattern '/pr*/self/environ'
+  fdeny Glob pattern "$HOME/.cl*/x"; fdeny Glob pattern "$HOME/.cl{a,}ude/x"; fdeny Glob pattern '{/proc,/nx}/*/environ'
+  fdeny Glob pattern '/{proc}/self/environ'; fdeny Glob pattern '~/.claude/*'; fdeny Glob pattern "$(printf '{a,b}%.0s' 1 2 3 4 5 6 7)"
+  fallow Glob pattern "$R/src/*.py"; fallow Glob pattern "$S/{a,b}/*.sh"
+}
+@test 'G-B8f a file-tool payload whose tool_input is not an object denies' {
+  fhome; payload '{"tool_name": "Read", "cwd": "/", "tool_input": "/proc/self/environ"}'; [ "$status" -eq 2 ]
+}

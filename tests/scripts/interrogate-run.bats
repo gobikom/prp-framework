@@ -9,7 +9,7 @@ FX="$BATS_TEST_DIRNAME/fixtures/interrogate"
 setup() {
   T=$BATS_TEST_TMPDIR; A=$T/author; OUT=$T/out; BIN=$T/bin; S=$T/out/scratch
   mkdir -p "$A" "$BIN" "$T/home/.ssh" "$T/home/.config/gh" "$T/home/.task-state" "$T/home/.chela/codex-auth"
-  echo key > "$T/home/.ssh/id_ed25519"; echo cred > "$T/cred"
+  echo key > "$T/home/.ssh/id_ed25519"; fcred "$T/cred" $(( $(date +%s) + 86400 ))
   printf '#!/bin/sh\n"$@" < /dev/null > /dev/null 2>&1; echo "hook-rc=$?"\n' > "$T/adapter"; chmod +x "$T/adapter"
   git -C "$A" init -q; git -C "$A" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
   B=$(git -C "$A" rev-parse HEAD); echo x > "$A/f"; git -C "$A" add f
@@ -19,6 +19,12 @@ setup() {
   export XDG_CACHE_HOME=$T/home/.cache
 }
 conf() { printf '%s\n' "$@" >> "$BIN/stub.conf"; }
+# fcred FILE EXPIRES_EPOCH_S: a FAKE credentials file (no real secret) with a refresh token and an mcpOAuth block.
+fcred() {
+  python3 -I -c 'import json,sys; json.dump({"claudeAiOauth": {"accessToken": "fake-access", "refreshToken": "fake-refresh-RT9",
+"expiresAt": int(sys.argv[2]) * 1000, "scopes": ["user:inference"], "subscriptionType": "max", "refreshTokenExpiresAt": 1},
+"mcpOAuth": {"srv": {"accessToken": "fake-mcp-MC7"}}}, open(sys.argv[1], "w"))' "$1" "$2"
+}
 go() { run --separate-stderr /usr/bin/env PATH="${GO_PATH:-$PATH}" bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "${O:-$OUT}" "$@"; }
 # final TEXT: exactly one INTERROGATE line, it is the last line and contains TEXT; clone and cargo-target are gone.
 final() {
@@ -57,9 +63,9 @@ only_path() {
 }
 
 @test 'R6 host secrets, the author tree and the rest of the out dir do not exist inside' {
-  conf "STUB_PATHS='$HOME/.ssh $HOME/.config/gh $HOME/.task-state $A $OUT/timing.json $OUT/stream.jsonl'"
+  conf "STUB_PATHS='$HOME/.ssh $HOME/.config/gh $HOME/.task-state $A $OUT/timing.json $OUT/stream.jsonl $T/cred'"
   go --chela-model none; final 'done — verdict=valid'
-  ! grep -q '^present' "$S/.probe/paths"; [ "$(grep -c '^absent' "$S/.probe/paths")" = 6 ]
+  ! grep -q '^present' "$S/.probe/paths"; [ "$(grep -c '^absent' "$S/.probe/paths")" = 7 ]
   ! grep -qE '^(\.ssh|\.config|\.task-state|\.chela)$' "$S/.probe/home"
 }
 
@@ -79,9 +85,11 @@ only_path() {
 @test 'R9 the env inside is exactly the whitelist' {
   go --chela-model none; final 'done'
   keys=$(sed 's/=.*//' "$S/.probe/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | paste -sd' ' -)
-  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
+  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS CLAUDE_CODE_SHELL_PREFIX GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
   grep -qx 'GIT_OPTIONAL_LOCKS=0' "$S/.probe/env"; grep -qx 'GIT_CONFIG_GLOBAL=/dev/null' "$S/.probe/env"
   grep -qx 'GIT_CONFIG_NOSYSTEM=1' "$S/.probe/env"; grep -qx 'PRP_INTERROGATE_ALLOWED_MODELS=opus,sonnet' "$S/.probe/env"
+  grep -qx "CLAUDE_CODE_SHELL_PREFIX=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" "$S/.probe/env"
+  ! grep -qE 'fake-(access|refresh|mcp)' "$S/.probe/env"
 }
 
 @test 'R10 claude gets the fixed argv, with an empty setting-sources and never safe-mode' {
@@ -142,6 +150,67 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 
 @test 'R20 a missing credential file voids before anything starts' {
   PRP_INTERROGATE_CREDENTIALS=$T/nope go --chela-model none; final 'void — credentials file missing'; [ ! -e "$S" ]
+}
+
+# agent-devops#1463 (r6) and #1467 (r7) rows (plan interrogate-cred-pidns-20261202-1900, B1-B7).
+@test 'R21 inside, the credential holds only the access token, the host file is absent, and it is gone after the run' {
+  conf "STUB_PATHS='$T/cred'"; go --chela-model none; final 'done — verdict=valid'
+  [ "$(cat "$S/.probe/cred-keys")" = 'claudeAiOauth|accessToken expiresAt scopes subscriptionType' ]
+  grep -qx "absent $T/cred" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
+  ! grep -rqsE 'fake-(refresh|mcp)' "$OUT" "$S"
+}
+
+@test 'R22 a credential that is not JSON, has no claudeAiOauth, or has an empty access token voids before scratch' {
+  printf 'not json' > "$T/c1"; printf '{"other": {}}' > "$T/c2"; printf '{"claudeAiOauth": {"accessToken": "", "expiresAt": 9999999999999}}' > "$T/c3"
+  printf '{"claudeAiOauth": {"accessToken": "x"}}' > "$T/c4"; printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": true}}' > "$T/c5"
+  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": NaN}}' > "$T/c6"
+  for i in 1 2 3 4 5 6; do
+    O=$T/o$i PRP_INTERROGATE_CREDENTIALS=$T/c$i go --chela-model none; O=$T/o$i final 'void — credentials not usable'
+    [ ! -e "$T/o$i/scratch" ]; [ ! -e "$T/o$i/guard/cred" ]; [ -s "$T/o$i/cred-derive.log" ]; ! grep -q 'fake\|"x"' "$T/o$i/cred-derive.log"
+  done
+}
+
+@test 'R23 a credential that expires before the run can end voids; one that outlives it by the margin is used' {
+  fcred "$T/c1" $(( $(date +%s) + 60 )); O=$T/o1 PRP_INTERROGATE_CREDENTIALS=$T/c1 go --chela-model none
+  O=$T/o1 final 'void — credentials expire before the run ends'; [ ! -e "$T/o1/scratch" ]
+  fcred "$T/c2" $(( $(date +%s) + 600 )); O=$T/o2 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 2m
+  O=$T/o2 final 'done — verdict=valid'
+  O=$T/o3 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 1h; O=$T/o3 final 'void — credentials expire before the run ends'
+  O=$T/o4 PRP_INTERROGATE_CREDENTIALS=$T/c2 go --chela-model none --timeout 08m; O=$T/o4 final 'void — credentials expire before the run ends'
+  for z in 0 0s 00m; do O=$T/o5 go --chela-model none --timeout "$z"; [ "$status" -eq 2 ]; [ ! -e "$T/o5" ]; done
+}
+
+@test 'R24 a tool command runs in its own PID namespace: pid 1 is bwrap, claude is invisible, the credential is hidden' {
+  conf STUB_TOOLNS=1; go --chela-model none; final 'done — verdict=valid'
+  [ "$(cat "$S/.probe/toolns")" = 'pid1=bwrap cv=0 home=0 gd=0' ]; [ "$(cat "$S/.probe/toolns-outer")" -ge 1 ]
+  grep -qx 'argc-rc=2' "$S/.probe/toolns-argc"
+}
+
+@test 'R25 a tool namespace that cannot start voids before claude starts' {
+  PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1 go --chela-model none; final 'void — tool namespace probe failed'
+  [ ! -e "$S/.probe" ]; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R26 chela sees neither the credential bind target nor the per-run credential dir; claude still has the copy' {
+  conf "STUB_PATHS='$HOME/.claude/.credentials.json $OUT/guard/cred/.credentials.json'"; go; final 'done — verdict=valid'
+  grep -qx "absent $HOME/.claude/.credentials.json" "$OUT/chela/findings.md"
+  grep -qx "absent $OUT/guard/cred/.credentials.json" "$OUT/chela/findings.md"
+  grep -qx "present $HOME/.claude/.credentials.json" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R27 a credential dir locked from inside (chmod 500) is still removed and the run is done' {
+  conf STUB_LOCKCRED=1; go --chela-model none; final 'done — verdict=valid'; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R28 a credential copy cleanup cannot remove voids the run and names it on stderr' {
+  printf '#!/bin/sh\nfor a; do case $a in */guard/cred) exit 1;; esac; done\nexec /usr/bin/rm "$@"\n' > "$BIN/rm"; chmod +x "$BIN/rm"
+  go --chela-model none; final 'void — credential copy not removed'; [[ $stderr == *"credential copy not removed: "*guard/cred* ]]
+}
+
+@test 'R29 a git clean filter planted by a tool finds no credential and no network when P7 runs it' {
+  conf STUB_WT=p7cred; go --chela-model none; final 'done — verdict=valid'
+  [ -s "$S/.probe/p7" ]; [ "$(grep -c '^absent ' "$S/.probe/p7")" -eq 2 ]; ! grep -q '^readable ' "$S/.probe/p7"
+  grep -qx 'netdev=1' "$S/.probe/p7"; [ "$(cat "$S/.probe/cred-keys")" != unreadable ]; [ ! -e "$OUT/guard/cred" ]
 }
 
 @test 'C2b-M2 a symlinked out parent: the guard log path is the canonical one' {

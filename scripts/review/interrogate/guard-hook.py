@@ -10,7 +10,13 @@ and must be a regular file (fstat) before the allow block; after a complete allo
 fsync/close error only warns, so a logged allow is never denied.
 Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
 every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
-Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
+Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox), except B8 (agent-devops#1467): a
+file_path/path/notebook_path, or the literal dir prefix of each brace alternative of a Glob pattern (cut at the
+first of *?[{ and back to its last /; over 64 alternatives denies), that realpaths to /proc, under /proc/, under
+$HOME/.claude, or under the per-run credential dir beside the guard log denies (logged); for Grep and Glob,
+which recurse, so does a path that is an ancestor of one of those trees (/, $HOME, the out dir). A file-tool
+payload whose tool_input is not an object denies. B8 checks the path when the hook runs, not when the tool
+opens it (a racing Bash command can swap a symlink in between): it narrows, it does not close, r7'.
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -276,6 +282,80 @@ def check(words, cwd):
     if rule == "date" and (len(operands) > 1 or any(not o.startswith("+") for o in operands)):
         raise Deny(operands[0], "date takes only a +FORMAT operand")
 
+FILE_KEYS = ("file_path", "path", "notebook_path")
+
+def denied_roots():
+    """B8: the trees an in-process file tool must never touch (realpaths)."""
+    roots = ["/proc", os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude"))]
+    log = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
+    if log.startswith("/"):
+        roots.append(os.path.realpath(os.path.join(os.path.dirname(log), "cred")))
+    return roots
+
+GLOB_MAX_ALTS = 64
+
+def brace_alts(s):
+    """Expand {a,b} groups (nested too) into their alternatives; more than GLOB_MAX_ALTS raises ValueError.
+    An unbalanced '{' is left in place (the prefix cut stops at it)."""
+    out, todo = [], [s]
+    while todo:
+        cur = todo.pop()
+        start = cur.find("{")
+        depth, end, commas = 0, -1, []
+        for i in range(start, len(cur)) if start >= 0 else ():
+            if cur[i] == "{":
+                depth += 1
+            elif cur[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+            elif cur[i] == "," and depth == 1:
+                commas.append(i)
+        if start < 0 or end < 0:
+            out.append(cur)
+        else:
+            cuts = [start] + commas + [end]
+            for a, b in zip(cuts, cuts[1:]):
+                todo.append(cur[:start] + cur[a + 1:b] + cur[end + 1:])
+        if len(out) + len(todo) > GLOB_MAX_ALTS:
+            raise ValueError("too many brace alternatives")
+    return out
+
+def glob_prefix(alt):
+    """The literal directory part of one Glob alternative: cut at the first wildcard, then back to its last '/'."""
+    cut = min([i for i in (alt.find(c) for c in "*?[{") if i >= 0], default=-1)
+    if cut < 0:
+        return alt
+    pre = alt[:cut]
+    return pre[:pre.rfind("/") + 1]
+
+def file_tool(tool, inp, cwd):
+    """B8: deny a Read/Grep/Glob/Write/Edit path that realpaths into a denied root; else not guarded."""
+    if not isinstance(inp, dict):
+        return tool, True, "tool_input", "malformed payload: tool_input", {}
+    paths = [inp[k] for k in FILE_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    base = cwd if isinstance(cwd, str) and cwd.startswith("/") else "/"
+    pat = inp.get("pattern")
+    if tool == "Glob" and isinstance(pat, str):
+        # each brace alternative's literal dir prefix, anchored at the Glob path (or cwd) when relative ("../x/*")
+        anchor = inp["path"] if isinstance(inp.get("path"), str) and inp["path"] else base
+        try:
+            alts = brace_alts(pat)
+        except ValueError:
+            return tool, True, pat[:80], "Glob pattern has too many brace alternatives", {"match_context": pat[:200]}
+        for alt in alts:
+            paths.append(os.path.join(base, os.path.expanduser(anchor), os.path.expanduser(glob_prefix(alt))))
+    roots = denied_roots()
+    for p in paths:
+        real = os.path.realpath(os.path.join(base, os.path.expanduser(p)))
+        for root in roots:
+            if real == root or real.startswith(root.rstrip("/") + "/"):
+                return tool, True, p[:80], "file path into a protected tree (%s)" % root, {"match_context": p[:200]}
+            if tool in ("Grep", "Glob") and root.startswith(real.rstrip("/") + "/"):
+                return tool, True, p[:80], "search path holds a protected tree (%s)" % root, {"match_context": p[:200]}
+    return tool, None, None, "", {}
+
 def decide(payload):
     """Return (tool, denied: None=not guarded / False / True, matched, reason, record extra)."""
     if os.environ.get("PRP_INTERROGATE_GUARD_TEST_CRASH") == "1":
@@ -286,7 +366,7 @@ def decide(payload):
     if tool not in TOOLS:
         return tool, True, tool[:80] or "tool_name", "tool not allowed", {}
     if tool not in ("Agent", "Task", "Bash"):
-        return tool, None, None, "", {}
+        return file_tool(tool, inp, payload.get("cwd"))
     if not isinstance(inp, dict):
         return tool, True, "tool_input", "malformed payload: tool_input", {}
     if tool in ("Agent", "Task"):
