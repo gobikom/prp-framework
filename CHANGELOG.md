@@ -33,6 +33,14 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [2.15.2] — 2026-12-02
+
+**Review fixes** — the run-id.sh check on macOS bash 3.2, and the five R2 Mediums in the 2.0c advisory interrogate pass shipped in 2.15.0. No artifact or flag change.
+
+### Fixed
+- `scripts/review/run-id.sh` check works on macOS bash 3.2 (#303).
+- prp-review-agents 2.0c, the five R2 Mediums from #299 (agent-devops#1471, #304): the `Interrogate:` line stays terminal-only in aggregated mode, so it never reaches a posted or committed summary; the timing note is kept on the LAUNCH path of 2.0c-pre; the `r1_agents_start` / `r1_end` stamps are written in round 1 only; `gh pr view` and `git fetch` in 2.0c-pre run under a timeout; `select.sh` stderr is surfaced instead of discarded.
+
 ## [2.15.1] — 2026-12-01
 
 **Docs and manifest sync** — the README now documents the advisory interrogate pass that shipped in 2.15.0 (Key Features, the Review workflow row, and an `--interrogate` example) and names the latest release; the Codex plugin manifest (`.codex-plugin/plugin.json`) version moves from 2.14.1 (unchanged since #259) to 2.15.1. No behaviour change.
