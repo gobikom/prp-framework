@@ -49,8 +49,9 @@ while IFS= read -r -d '' row; do
   [[ "$path" =~ $exclude ]] && continue
   kept+=("$path")
   if [[ -z "$path_hit" ]]; then
+    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')  # tr, not the bash-4 case expansion: macOS bash 3.2 (#310)
     for re in "${path_re[@]}"; do
-      if [[ "${path,,}" =~ $re ]]; then path_hit=$re; break; fi
+      if [[ "$lower" =~ $re ]]; then path_hit=$re; break; fi
     done
   fi
 done <"$tmp/diff"

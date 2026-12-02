@@ -37,6 +37,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 - CI checks that the CHANGELOG, README, and Codex plugin manifest release versions agree (#306).
 
+### Fixed
+
+- The review scripts work on macOS (BSD userland, bash 3.2) (#310). `review-clone.sh` no longer needs GNU `stat -c`, `realpath -e` or `mv -T`. `interrogate/select.sh` no longer uses the bash-4 `${path,,}` lowercase expansion, so path hits match again on bash 3.2. The Step C final-byte check in prp-review-agents strips `od` padding, so it no longer refuses a valid listing on macOS. `tests/scripts/macos-portability.bats` proves the BSD branches on Linux CI by putting shims on PATH. `tests/commands/l2-comments.bats` now parses under bash 3.2.
+
 ## [2.15.2] — 2026-12-02
 
 **Review fixes** — the run-id.sh check on macOS bash 3.2, and the five R2 Mediums in the 2.0c advisory interrogate pass shipped in 2.15.0. No artifact or flag change.
