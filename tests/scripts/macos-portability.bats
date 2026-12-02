@@ -49,14 +49,16 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   [ "$status" -eq 0 ]
   clone=$(printf '%s\n' "$output" | sed -n 's/^REVIEW_CLONE=//p')
   id=$(printf '%s\n' "$output" | sed -n 's/^REVIEW_CLONE_ID=//p')
-  [ -n "$id" ] && [ -d "$clone" ]
+  [ -n "$id" ]
+  [ -d "$clone" ]
   [ "$(git -C "$clone" rev-parse HEAD)" = "$head" ]
   base=$(CDPATH='' cd -P -- "$XDG_CACHE_HOME" && pwd -P)/prp-review-$(id -u)
   [ "$clone" = "$base/run.$id/clone" ]           # canonical path, as realpath -e gave
   [ "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$base")" = 700 ]
   [ "$(bsd verify 7 "$id" "$head")" = "REVIEW_CLONE=$clone" ]
   [ "$(bsd remove 7 "$id")" = 'review clone: removed' ]
-  [ ! -e "$base/run.$id" ] && [ ! -e "$base/dead.$id" ]
+  [ ! -e "$base/run.$id" ]
+  [ ! -e "$base/dead.$id" ]
 }
 
 @test "P4: BSD mv path refuses to rename over an existing tombstone (no mv -T)" {
@@ -93,11 +95,13 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   for dst in dir file dangling; do
     run env PATH="$SHIMS:$PATH" bash -c "$helper"'; mv_t src "$1"' _ "$dst"
     [ "$status" -ne 0 ]
-    [ -d src ] && [ ! -e dir/src ]
+    [ -d src ]
+    [ ! -e dir/src ]
   done
   run env PATH="$SHIMS:$PATH" bash -c "$helper"'; mv_t src free'
   [ "$status" -eq 0 ]
-  [ ! -e src ] && [ -d free ]
+  [ ! -e src ]
+  [ -d free ]
 }
 
 @test "P3b: a symlinked XDG_CACHE_HOME resolves to the canonical base, and verify/remove still work" {
