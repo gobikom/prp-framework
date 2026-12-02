@@ -7,20 +7,36 @@ umask 077
 uid=$(id -u)
 marker=.prp-review-root
 fatal() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
+# Portability (prp-framework#310): GNU and BSD/macOS userlands, bash 3.2+.
+# mode_of: octal permission bits including setuid/setgid/sticky, as GNU `%a`
+# prints them (BSD `%Lp` drops those three, so `%Op` is masked to 07777).
+# real_dir: canonical path of an existing
+# directory (every caller below resolves a directory), like `realpath -e`.
+# mv_t: rename src to a dst that must not exist; GNU uses `mv -T`; BSD mv has
+# no -T, so dst is checked first (the race needs a same-user writer inside the
+# 0700 private base).
+if stat -c %a / >/dev/null 2>&1; then mode_of() { stat -c %a -- "$1"; }
+else mode_of() {
+  local m; m=$(stat -f %Op -- "$1") && [[ $m =~ ^[0-7]+$ ]] || return 1
+  printf '%o\n' "$(( 0$m & 07777 ))"
+}; fi
+real_dir() { [[ -d $1 ]] && (CDPATH='' cd -P -- "$1" && pwd -P); }
+if mv --version >/dev/null 2>&1; then mv_t() { mv -T -- "$1" "$2"; }
+else mv_t() { [[ ! -e $2 && ! -L $2 ]] && mv -- "$1" "$2"; }; fi
 private_base() {
-  [[ -d $1 && ! -L $1 && -O $1 && $(stat -c %a -- "$1") == 700 ]]
+  [[ -d $1 && ! -L $1 && -O $1 && $(mode_of "$1") == 700 ]]
 }
 base_path() {
   local parent cache=${XDG_CACHE_HOME:-}
   if [[ -z $cache ]]; then [[ -n ${HOME:-} ]] || return 1; cache=$HOME/.cache; fi
   [[ $cache == /* ]] || return 1
-  mkdir -p -- "$cache" 2>/dev/null && parent=$(realpath -e -- "$cache") \
+  mkdir -p -- "$cache" 2>/dev/null && parent=$(real_dir "$cache") \
     && [[ -d $parent && -w $parent && -x $parent ]] || return 1
   printf '%s/prp-review-%s\n' "${parent%/}" "$uid"
 }
 owned_file() { [[ -f $1 && ! -L $1 && -O $1 ]]; }
 valid_root() {
-  [[ $2 == "${1%/*}" && $(realpath -e -- "$1") == "$1" ]] || return 1
+  [[ $2 == "${1%/*}" && $(real_dir "$1") == "$1" ]] || return 1
   [[ ${1##*/} =~ ^run\.[A-Za-z0-9]{10}$ && -d $1 && ! -L $1 && -O $1 ]]
 }
 # The marker is exactly "pr=<N>\nhead=<40hex>\n"; sets marker_pr and marker_head.
@@ -38,7 +54,7 @@ marker_ok() {
 # A tombstone is authorized by where it is, not by what it holds: a canonical,
 # owned, non-symlink directory named dead.<10 alnum> directly in the private base.
 valid_dead() {
-  [[ $2 == "${1%/*}" && $(realpath -e -- "$1") == "$1" ]] || return 1
+  [[ $2 == "${1%/*}" && $(real_dir "$1") == "$1" ]] || return 1
   [[ ${1##*/} =~ ^dead\.[A-Za-z0-9]{10}$ && -d $1 && ! -L $1 && -O $1 ]]
 }
 remove_dead() { rm -rf -- "$1" && [[ ! -e $1 && ! -L $1 ]]; }
@@ -48,7 +64,7 @@ remove_dead() { rm -rf -- "$1" && [[ ! -e $1 && ! -L $1 ]]; }
 # 2 if it was renamed but not fully deleted.
 remove_root() {
   local dead=${1%/*}/dead.${1##*.}
-  [[ ! -e $dead && ! -L $dead ]] && mv -T -- "$1" "$dead" || return 1
+  [[ ! -e $dead && ! -L $dead ]] && mv_t "$1" "$dead" || return 1
   remove_dead "$dead" || return 2
 }
 sweep() {
@@ -83,7 +99,7 @@ create() {
   sweep "$base" >&2 || printf 'review clone: warning: stale-root sweep failed\n' >&2
   if [[ ! -e $base && ! -L $base ]]; then mkdir -m 700 -- "$base" || private_base "$base" || fatal 'cannot use the private scratch base — no agents started'; fi
   private_base "$base" || fatal 'scratch base must be an owned non-symlink directory with mode 0700 — no agents started'
-  common=$(git rev-parse --git-common-dir) && common=$(realpath -e -- "$common") \
+  common=$(git rev-parse --git-common-dir) && common=$(real_dir "$common") \
     || fatal 'cannot resolve Git common directory — no agents started'
   ROOT=$(mktemp -d "$base/run.XXXXXXXXXX") || fatal 'cannot create scratch root — no agents started'
   # On failure take the root out of run.* by the same tombstone path as remove;

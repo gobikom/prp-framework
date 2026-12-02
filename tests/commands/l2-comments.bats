@@ -1427,10 +1427,10 @@ SH
 jq_command_hits() {
   # A dash is not a left boundary: allow gh's --jq option.
   local pattern
-  pattern=$(cat <<'REGEX'
+  # read, not $(cat <<...): bash 3.2 (macOS) misparses quotes in a heredoc inside $() (#310)
+  IFS= read -r pattern <<'REGEX'
 (^|[[:space:]`"'\\;|&(/])jq([[:space:]`"'\\;|&()<>]|$)
 REGEX
-  )
   grep -nE "$pattern" "$1"
 }
 
@@ -1452,4 +1452,35 @@ REGEX
     rc=0; jq_command_hits "$WORK/fence.sh" || rc=$?
     [ "$rc" -eq 1 ] || return 1
   done
+}
+
+# --- prp-framework#310: BSD/macOS od pads its output; the final-byte check must not depend on spacing ---
+padded_od() { # bin/od: the real od, then BSD-style trailing padding on every line
+  cat > bin/od <<'OD'
+#!/usr/bin/env bash
+set -o pipefail
+PATH=/usr/bin:/bin od "$@" | sed 's/$/        /'
+OD
+  chmod +x bin/od
+}
+
+@test "Step C accepts a terminated listing when od pads its output (BSD/macOS, #310)" {
+  start; [ "$status" -eq 0 ]
+  padded_od
+  export FAKE_COMMENTS_JSON="$WORK/prior-comments.json"
+  jq -n '[{user:{login:"bot"}, body:"Review summary\nGenerated-by: prp-review-agents v9.9.9 run=20261021T000001Z-00000001 pass=code-reviewer\n"}]' > "$FAKE_COMMENTS_JSON"
+  write_all; post
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$WORK_LOG")" -eq 3 ]
+}
+
+@test "Step C still refuses an unterminated listing when od pads its output (#310)" {
+  start; [ "$status" -eq 0 ]
+  padded_od
+  printf 'QUJD' > "$WORK/listing.unterminated"
+  export FAKE_LISTING="$WORK/listing.unterminated"
+  write_all; post
+  [ "$status" -ne 0 ]
+  [ "$(wc -l < "$WORK_LOG")" -eq 0 ]
+  [[ "$output" == *"unterminated final record"* ]]
 }
