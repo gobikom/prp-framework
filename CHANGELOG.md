@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Added
+
+- CI checks that the CHANGELOG, README, and Codex plugin manifest release versions agree (#306).
+
 ## [2.15.2] — 2026-12-02
 
 **Review fixes** — the run-id.sh check on macOS bash 3.2, and the five R2 Mediums in the 2.0c advisory interrogate pass shipped in 2.15.0. No artifact or flag change.
