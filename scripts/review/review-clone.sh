@@ -8,13 +8,18 @@ uid=$(id -u)
 marker=.prp-review-root
 fatal() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
 # Portability (prp-framework#310): GNU and BSD/macOS userlands, bash 3.2+.
-# mode_of: octal permission bits. real_dir: canonical path of an existing
+# mode_of: octal permission bits including setuid/setgid/sticky, as GNU `%a`
+# prints them (BSD `%Lp` drops those three, so `%Op` is masked to 07777).
+# real_dir: canonical path of an existing
 # directory (every caller below resolves a directory), like `realpath -e`.
 # mv_t: rename src to a dst that must not exist; GNU uses `mv -T`; BSD mv has
 # no -T, so dst is checked first (the race needs a same-user writer inside the
 # 0700 private base).
 if stat -c %a / >/dev/null 2>&1; then mode_of() { stat -c %a -- "$1"; }
-else mode_of() { stat -f %Lp -- "$1"; }; fi
+else mode_of() {
+  local m; m=$(stat -f %Op -- "$1") && [[ $m =~ ^[0-7]+$ ]] || return 1
+  printf '%o\n' "$(( 0$m & 07777 ))"
+}; fi
 real_dir() { [[ -d $1 ]] && (CDPATH='' cd -P -- "$1" && pwd -P); }
 if mv --version >/dev/null 2>&1; then mv_t() { mv -T -- "$1" "$2"; }
 else mv_t() { [[ ! -e $2 && ! -L $2 ]] && mv -- "$1" "$2"; }; fi

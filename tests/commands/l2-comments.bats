@@ -1428,7 +1428,7 @@ jq_command_hits() {
   # A dash is not a left boundary: allow gh's --jq option.
   local pattern
   # read, not $(cat <<...): bash 3.2 (macOS) misparses quotes in a heredoc inside $() (#310)
-  IFS= read -r pattern <<'REGEX' || true
+  IFS= read -r pattern <<'REGEX'
 (^|[[:space:]`"'\\;|&(/])jq([[:space:]`"'\\;|&()<>]|$)
 REGEX
   grep -nE "$pattern" "$1"

@@ -10,11 +10,12 @@ SELECT="$R/interrogate/select.sh"
 setup() {
   SHIMS="$BATS_TEST_TMPDIR/bsd-bin"; mkdir "$SHIMS"
   real_mv=$(command -v mv)
-  # BSD stat: no -c; `stat -f %Lp -- <path>` prints the permission bits in octal.
+  command -v python3 >/dev/null || { echo "python3 is required by the BSD stat shim" >&2; return 1; }
+  # BSD stat: no -c; `stat -f %Op -- <path>` prints the whole st_mode in octal (file type included).
   cat > "$SHIMS/stat" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = -f ] && [ "$2" = %Lp ] && [ "$3" = -- ] || { echo "stat: illegal option -- c" >&2; exit 1; }
-exec python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$4"
+[ "$1" = -f ] && [ "$2" = %Op ] && [ "$3" = -- ] || { echo "stat: illegal option -- c" >&2; exit 1; }
+exec python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode, "o"))' "$4"
 EOF
   # BSD mv: no --version, no -T.
   printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in --version|-T) echo "mv: illegal option" >&2; exit 64;; --) break;; esac; done\nexec %q "$@"\n' "$real_mv" > "$SHIMS/mv"
@@ -75,6 +76,44 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   run bsd create 7 "$head"
   [ "$status" -ne 0 ]
   [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+}
+
+@test "P5b: BSD stat path refuses a 0700 base that carries the sticky bit (1700), as GNU %a does" {
+  mkdir -m 700 "$XDG_CACHE_HOME/prp-review-$(id -u)"
+  chmod 1700 "$XDG_CACHE_HOME/prp-review-$(id -u)"
+  run bsd create 7 "$head"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+}
+
+@test "P4b: BSD mv_t itself refuses an existing dst (dir, file, dangling symlink) and renames to a free one" {
+  helper=$(awk '/^if mv --version/{f=1} f{print} f&&/fi$/{exit}' "$CLONE")
+  [ -n "$helper" ]
+  mkdir src dir; : > file; ln -s "$BATS_TEST_TMPDIR/nowhere" dangling
+  for dst in dir file dangling; do
+    run env PATH="$SHIMS:$PATH" bash -c "$helper"'; mv_t src "$1"' _ "$dst"
+    [ "$status" -ne 0 ]
+    [ -d src ] && [ ! -e dir/src ]
+  done
+  run env PATH="$SHIMS:$PATH" bash -c "$helper"'; mv_t src free'
+  [ "$status" -eq 0 ]
+  [ ! -e src ] && [ -d free ]
+}
+
+@test "P3b: a symlinked XDG_CACHE_HOME resolves to the canonical base, and verify/remove still work" {
+  ln -s "$XDG_CACHE_HOME" "$BATS_TEST_TMPDIR/cache-link"
+  run env XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache-link" PATH="$SHIMS:$PATH" bash "$CLONE" create 7 "$head"
+  [ "$status" -eq 0 ]
+  clone=$(printf '%s\n' "$output" | sed -n 's/^REVIEW_CLONE=//p')
+  id=$(printf '%s\n' "$output" | sed -n 's/^REVIEW_CLONE_ID=//p')
+  real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$XDG_CACHE_HOME")
+  [ "$clone" = "$real/prp-review-$(id -u)/run.$id/clone" ]
+  [[ "$clone" != *cache-link* ]]
+  run env XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache-link" PATH="$SHIMS:$PATH" bash "$CLONE" verify 7 "$id" "$head"
+  [ "$status" -eq 0 ]
+  run env XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache-link" PATH="$SHIMS:$PATH" bash "$CLONE" remove 7 "$id"
+  [ "$status" -eq 0 ]
+  [ ! -e "$real/prp-review-$(id -u)/run.$id" ]
 }
 
 @test "P6: select.sh path hits are case-insensitive under the host /bin/bash (3.2 on macOS)" {
