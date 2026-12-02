@@ -33,7 +33,7 @@ Probe script: `~/.task-state/psak/tmp/credprobe/probe.sh`, outer profile ≈ `ru
 
 ## Invariant
 
-Invariant (r6): no file or env value inside either sandbox holds a refresh token or any other host credential with a lifetime beyond the run. The only credential inside is the access-token-only per-run file, and it is bound at one path, `$HOME/.claude/.credentials.json`. If the host credential is missing, unparseable, has no access token, or expires before `TMO + 300 s` from now, the run voids before anything starts.
+Invariant (r6): no file or env value inside either sandbox holds a refresh token or any other host credential with a lifetime beyond the run. The only credential inside is the access-token-only per-run file, readable in claude's profile only: at `$HOME/.claude/.credentials.json` and under claude's read-write `$GD` bind (`$GD/cred`); Bash tools see neither path and B8 denies both to file tools (corrected in the R1-fix amendment below). If the host credential is missing, unparseable, has no access token, or expires before `TMO + 300 s` from now, the run voids before anything starts.
 
 Invariant (r7): no process started by a claude tool (Bash, and every subagent's Bash) shares a PID namespace with claude. Such a process cannot open `/proc/<claude>/*` or read `$HOME/.claude/*`. If the inner namespace cannot be created, the run voids; it never falls back to the shared namespace.
 
@@ -251,3 +251,38 @@ Glob, Write, Edit) cannot open /proc, $HOME/.claude or the per-run credential di
   out of /proc; a path realpath cannot resolve denies (G-B8g; C1-2 now gives Grep an explicit path).
 - Negative control: R23, R30, R27b, R28b and G-B8g all fail against the e583b21 scripts with the new tests
   (checked by hand, 2026-12-03).
+
+## Amendment R1-fix (2026-12-03, after R1 of prp-framework#314, run 20261202T185113Z-39aa3046)
+
+R1 at c71d6dc: the three core passes reported 0 Critical / 0 Important. comment-analyzer (non-core) reported one
+High: the text said the credential is "bound at one path", but SB inherits `--bind $GD $GD`, so claude also sees
+`$GD/cred/.credentials.json`. Re-planned before the one R1 fix commit (round-cap rule: security + filesystem).
+
+Invariant (unchanged): the claude credential exists only while claude's own sandbox runs, and is readable only
+from claude's own process (Bash tools: tool-ns.sh hides both paths; file tools: B8 denies both); a file tool
+cannot open /proc, $HOME/.claude or the credential dir by any spelling; every guard layer fails closed.
+
+Design choice for the High: correct the text, not the mounts. Alternative considered: add `--tmpfs $GD/cred`
+to SB so the only in-sandbox path is the bind target. Rejected for this PR: claude's process can already read
+the token through `$HOME/.claude/.credentials.json` (residual r6'), so a second path inside the same process
+adds no reachability; tool-ns.sh and B8 already cover both paths; and the change would remove R27's
+locked-dir coverage. Recorded in follow-up #315.
+
+- Text: run.sh header r6', the drop_cred comment (also no longer reuses the B9 label), CHANGELOG ("removed once
+  claude and chela have both exited", not "as soon as claude exits"), and the r6 invariant above.
+- silent-failure-hunter M1 — guard-hook.py: when `PRP_INTERROGATE_GUARD_LOG` is unset, relative, or directly
+  under `/`, the credential dir cannot be named, so every file tool denies (`B8 guard log path unavailable`),
+  matching tool-ns.sh. Boundary: unset, `guard.log`, `/log` → 2; the normal absolute path → allowed (G-B8h).
+- silent-failure-hunter M3 — void reasons: `credentials not usable (<reason word>)` from cred-derive.log
+  (reason words or exception type names only, filtered to `[A-Za-z0-9 _.-]`, 80 chars); `tool namespace probe
+  failed (<first 200 printable bytes of probe.log>)`; `scratch commit failed (see p7.log)` with P7's stderr
+  in `$OUT/p7.log` (R13, R22, R25).
+- silent-failure-hunter L — tool-ns.sh exits 2 when HOME is unset (R30, with log unset/relative and argc 0).
+- pr-test-analyzer M — the fake credential carries unknown keys at both levels and R21 asserts they are
+  dropped (allowlist, not denylist); R22 gains `claudeAiOauth: []`, a numeric accessToken, a string expiresAt
+  and Infinity.
+- Deferred to follow-up gobikom/prp-framework#315 (not in this PR's invariant or scope): silent-failure-hunter M2 (runtime
+  proof that claude honours the prefix — a design change to validate.py), security-reviewer Low (P7 DNS via
+  the resolve socket), the SB tmpfs hardening above, and the could-not-verify items (git filter run by
+  claude's own `git status`, Glob escapes/extglob, NPROC hook spawn).
+

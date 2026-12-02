@@ -19,11 +19,12 @@ setup() {
   export XDG_CACHE_HOME=$T/home/.cache
 }
 conf() { printf '%s\n' "$@" >> "$BIN/stub.conf"; }
-# fcred FILE EXPIRES_EPOCH_S: a FAKE credentials file (no real secret) with a refresh token and an mcpOAuth block.
+# fcred FILE EXPIRES_EPOCH_S: a FAKE credentials file (no real secret) with a refresh token, an mcpOAuth block and
+# unknown keys at both levels (the copy is an allowlist: every one of them must be dropped).
 fcred() {
   python3 -I -c 'import json,sys; json.dump({"claudeAiOauth": {"accessToken": "fake-access", "refreshToken": "fake-refresh-RT9",
-"expiresAt": int(sys.argv[2]) * 1000, "scopes": ["user:inference"], "subscriptionType": "max", "refreshTokenExpiresAt": 1},
-"mcpOAuth": {"srv": {"accessToken": "fake-mcp-MC7"}}}, open(sys.argv[1], "w"))' "$1" "$2"
+"expiresAt": int(sys.argv[2]) * 1000, "scopes": ["user:inference"], "subscriptionType": "max", "refreshTokenExpiresAt": 1, "futureKey": "fake-future-FU3"},
+"mcpOAuth": {"srv": {"accessToken": "fake-mcp-MC7"}}, "otherTop": {"x": "fake-top-TP4"}}, open(sys.argv[1], "w"))' "$1" "$2"
 }
 go() { run --separate-stderr /usr/bin/env PATH="${GO_PATH:-$PATH}" bash "$RUN" --pr 7 --repo "$A" --base "$B" --head "$H" --out "${O:-$OUT}" "$@"; }
 # final TEXT: exactly one INTERROGATE line, it is the last line and contains TEXT; clone and cargo-target are gone.
@@ -114,7 +115,7 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 }
 
 @test 'R13 a scratch commit that fails voids' {
-  conf STUB_WT=nogit; go --chela-model none; final 'void — scratch commit failed'
+  conf STUB_WT=nogit; go --chela-model none; final 'void — scratch commit failed (see p7.log)'; [ -f "$OUT/p7.log" ]
 }
 
 @test 'R14 an author tree that changes during the run voids' {
@@ -157,15 +158,19 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
   conf "STUB_PATHS='$T/cred'"; go --chela-model none; final 'done — verdict=valid'
   [ "$(cat "$S/.probe/cred-keys")" = 'claudeAiOauth|accessToken expiresAt scopes subscriptionType' ]
   grep -qx "absent $T/cred" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
-  ! grep -rqsE 'fake-(refresh|mcp)' "$OUT" "$S"
+  ! grep -rqsE 'fake-(refresh|mcp|future|top)' "$OUT" "$S"
 }
 
 @test 'R22 a credential that is not JSON, has no claudeAiOauth, or has an empty access token voids before scratch' {
   printf 'not json' > "$T/c1"; printf '{"other": {}}' > "$T/c2"; printf '{"claudeAiOauth": {"accessToken": "", "expiresAt": 9999999999999}}' > "$T/c3"
   printf '{"claudeAiOauth": {"accessToken": "x"}}' > "$T/c4"; printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": true}}' > "$T/c5"
-  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": NaN}}' > "$T/c6"
-  for i in 1 2 3 4 5 6; do
+  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": NaN}}' > "$T/c6"; printf '{"claudeAiOauth": []}' > "$T/c7"
+  printf '{"claudeAiOauth": {"accessToken": 5, "expiresAt": 9999999999999}}' > "$T/c8"
+  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": "9999999999999"}}' > "$T/c9"
+  printf '{"claudeAiOauth": {"accessToken": "x", "expiresAt": Infinity}}' > "$T/c10"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
     O=$T/o$i PRP_INTERROGATE_CREDENTIALS=$T/c$i go --chela-model none; O=$T/o$i final 'void — credentials not usable'
+    [[ ${lines[-1]} =~ 'credentials not usable ('[A-Za-z][A-Za-z0-9\ _.-]*')'$ ]]
     [ ! -e "$T/o$i/scratch" ]; [ ! -e "$T/o$i/guard/cred" ]; [ -s "$T/o$i/cred-derive.log" ]; ! grep -q 'fake\|"x"' "$T/o$i/cred-derive.log"
   done
 }
@@ -193,6 +198,11 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
   run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash -c 'echo in | /usr/bin/bash "$1" cat' _ "$P"; [ "$output" = in ]
   # bwrap cannot create the tmpfs mount point under an uncreatable HOME: setup fails before the command runs
   tn /nonexistent-tool-ns/h 'touch "$1"'; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: namespace setup failed'* ]]
+  # HOME unset, the guard log unset or relative, or a wrong argument count: refused with 2 before any command runs
+  run env -u HOME PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "touch $T/ran1"; [ "$status" -eq 2 ]; [ ! -e "$T/ran1" ]
+  run env -u PRP_INTERROGATE_GUARD_LOG HOME="$T/h" /usr/bin/bash "$P" "touch $T/ran2"; [ "$status" -eq 2 ]; [ ! -e "$T/ran2" ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG=guard.log /usr/bin/bash "$P" "touch $T/ran3"; [ "$status" -eq 2 ]; [ ! -e "$T/ran3" ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P"; [ "$status" -eq 2 ]
 }
 
 @test 'R24 a tool command runs in its own PID namespace: pid 1 is bwrap, claude is invisible, the credential is hidden' {
@@ -203,6 +213,7 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
 
 @test 'R25 a tool namespace that cannot start voids before claude starts' {
   PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1 go --chela-model none; final 'void — tool namespace probe failed'
+  [[ ${lines[-1]} == *'(tool-ns: expected 1 arg, got 2'* ]]
   [ ! -e "$S/.probe" ]; [ ! -e "$OUT/guard/cred" ]
 }
 

@@ -286,12 +286,14 @@ def check(words, cwd):
 FILE_KEYS = ("file_path", "path", "notebook_path")
 
 def denied_roots():
-    """B8: the trees an in-process file tool must never touch (realpaths)."""
-    roots = ["/proc", os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude"))]
+    """B8: the trees an in-process file tool must never touch (realpaths).
+    The credential dir is found from the guard log path; when that path is unset or not absolute the
+    dir cannot be named, so this returns None and the caller denies (same rule as tool-ns.sh)."""
     log = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
-    if log.startswith("/"):
-        roots.append(os.path.realpath(os.path.join(os.path.dirname(log), "cred")))
-    return roots
+    if not log.startswith("/") or os.path.dirname(log) in ("", "/"):
+        return None
+    return ["/proc", os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude")),
+            os.path.realpath(os.path.join(os.path.dirname(log), "cred"))]
 
 GLOB_MAX_ALTS = 64
 
@@ -350,6 +352,8 @@ def file_tool(tool, inp, cwd):
     if tool == "Grep" and not (isinstance(inp.get("path"), str) and inp["path"]):
         paths.append(base)  # Grep with no path searches the cwd (interrogate F5)
     roots = denied_roots()
+    if roots is None:
+        return tool, True, "guard-log", "B8 guard log path unavailable", {}
     for p in paths:
         full = os.path.join(base, os.path.expanduser(p))
         # the lexical form first: realpath follows /proc magic links (/proc/<pid>/cwd, fd/N) out of /proc,

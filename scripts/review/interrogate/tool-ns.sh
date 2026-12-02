@@ -9,6 +9,7 @@ set -u
 [ "$#" = 1 ] || { echo "tool-ns: expected 1 arg, got $#" >&2; exit 2; }
 L=${PRP_INTERROGATE_GUARD_LOG:-}
 [[ $L == /*/* ]] || { echo "tool-ns: PRP_INTERROGATE_GUARD_LOG not absolute" >&2; exit 2; }
+[ -n "${HOME:-}" ] || { echo "tool-ns: HOME unset" >&2; exit 2; }
 # claude runs its hooks (the B8 guard included) through this prefix too, and a hook's exit 1 does not block,
 # so a namespace that cannot be set up must exit 2, never bwrap's own 1 (interrogate F1). The inner shell
 # writes S to fd 3, closes it, then runs the command: no S means the command never started, and the exit is 2.

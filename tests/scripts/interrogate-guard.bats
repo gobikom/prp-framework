@@ -561,6 +561,13 @@ fhome() { export HOME=$BATS_TEST_TMPDIR/h; mkdir -p "$HOME/.claude" "$BATS_TEST_
   fdeny Read file_path /proc/self/cwd/x; fdeny Write file_path /proc/self/fd/1; fdeny Edit file_path /proc/1/root/etc/hostname
   fdeny Read file_path "$S/../../../../../../proc/self/cwd"
 }
+@test 'G-B8h with the guard log path unset or relative a file tool denies (the credential dir cannot be named)' {
+  fhome; j=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name": "Read", "cwd": "/", "tool_input": {"file_path": sys.argv[1]}}))' "$S/p.sh")
+  PRP_INTERROGATE_GUARD_LOG= payload "$j"; [ "$status" -eq 2 ]
+  PRP_INTERROGATE_GUARD_LOG=guard.log payload "$j"; [ "$status" -eq 2 ]
+  PRP_INTERROGATE_GUARD_LOG=/log payload "$j"; [ "$status" -eq 2 ]
+  payload "$j"; [ "$status" -eq 0 ]
+}
 @test 'G-B8f a file-tool payload whose tool_input is not an object denies' {
   fhome; payload '{"tool_name": "Read", "cwd": "/", "tool_input": "/proc/self/environ"}'; [ "$status" -eq 2 ]
 }

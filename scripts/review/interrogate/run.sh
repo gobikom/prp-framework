@@ -29,8 +29,10 @@
 # repo-config execution is neutralised by the env and local config, and host git never runs on a
 # sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
 # inside can send what it reads. r6' (agent-devops#1463): the only claude credential inside is a per-run,
-# access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), bound at
-# $HOME/.claude/.credentials.json in claude's profile only and removed by cleanup (a leftover voids the
+# access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), readable
+# in claude's profile only: at $HOME/.claude/.credentials.json and under claude's read-write $GD bind
+# ($GD/cred). Bash tools see neither path (tool-ns.sh) and B8 denies both to file tools; chela's and P7's
+# profiles hide $GD/cred. It is removed once claude and chela have both exited (a leftover voids the
 # run); claude itself, and so its in-process tools, can
 # still read that access token for the run (at most its remaining lifetime, about 8 h). r6b: chela still
 # gets the codex-auth dir (agent-devops#1477). A torn
@@ -65,7 +67,7 @@ MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -s
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
    && $TMO =~ ^0*[1-9][0-9]{0,5}[smh]?$&& $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
-for f in timing.json stream.jsonl guard scratch settings.json chela chela-work probe.log cred-derive.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
+for f in timing.json stream.jsonl guard scratch settings.json chela chela-work probe.log cred-derive.log p7.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
@@ -186,7 +188,8 @@ except SystemExit:
 except BaseException as e:
     bad(type(e).__name__)
 PY
-case $? in 0) ;; 4) final "void — credentials expire before the run ends";; *) final "void — credentials not usable";; esac
+case $? in 0) ;; 4) final "void — credentials expire before the run ends";;
+  *) final "void — credentials not usable ($(head -n 1 -- "$OUT/cred-derive.log" 2>/dev/null | tr -cd 'A-Za-z0-9 _.-' | cut -c1-80))";; esac
 # Size and hash of the copy, for drop_cred's scan (internal only, never printed).
 CRED_SZ=$(stat -c %s -- "$GD/cred/.credentials.json" 2>/dev/null) && [[ $CRED_SZ =~ ^[1-9][0-9]*$ ]] \
   && CRED_SUM=$(sha256sum < "$GD/cred/.credentials.json" 2>/dev/null) && CRED_SUM=${CRED_SUM%% *} \
@@ -243,7 +246,7 @@ h=$(ls -A "$HOME/.claude") && test -z "$h" || { echo "probe: $HOME/.claude not e
 c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }')
 [ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS:-}" = 1 ] && TNP+=(extra)  # tool-ns.sh refuses argc != 1
 timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >"$OUT/probe.log" 2>&1 \
-  || final "void — tool namespace probe failed"
+  || final "void — tool namespace probe failed ($(head -c 200 -- "$OUT/probe.log" 2>/dev/null | tr -c '[:print:]' ' '))"
 
 GPT="none"; CH_ARGS=()
 # the wait script lives in S (the guard runs bash only for scratch files); written before claude starts
@@ -295,8 +298,8 @@ wait "$KPID"; rc=$?; KPID=""
 echo "exit=$rc" > "$OUT/exit.txt"
 [ -n "$CPID" ] && { wait "$CPID"; CPID=""; GPT="exit=$(sed -n 's/^exit=//p' "$OUT/chela/exit.txt" 2>/dev/null)"; }
 
-# B9 (agent-devops#1463 R2): the credential lives only as long as claude's own sandbox. It is removed (and
-# checked gone) here, before P7 runs anything a tool may have planted in S/wt (a git clean filter, V2-5).
+# drop_cred (plan amendment R2, agent-devops#1463): the credential lives only as long as claude's own sandbox. It is
+# removed (and checked gone) here, once claude and chela have both been reaped, before P7 runs anything a tool may have planted in S/wt (a git clean filter, V2-5).
 drop_cred || final "void — credential copy not removed"
 [ "${PRP_INTERROGATE_RUN_TEST_TOUCH_AUTHOR:-}" = 1 ] && touch "$REPO/.interrogate-touch"
 [ "$(listing)" = "$BEFORE" ] || final "void — author worktree changed"
@@ -309,8 +312,8 @@ P7B=("${PROF[@]}" --tmpfs "$GD/cred" --bind "$S" "$S" --unshare-net
 SHA=$(timeout -k 10 "$P7T" bwrap "${P7B[@]}" -- "${ULIM[@]}" /usr/bin/bash -c 'test -d .git && ! test -L .git && git -c core.hooksPath=/dev/null \
   -c core.fsmonitor=false -c commit.gpgsign=false -c user.name=interrogate -c user.email=interrogate@localhost \
   add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=interrogate \
-  -c user.email=interrogate@localhost commit -q --allow-empty -m "interrogate: scratch work" && git rev-parse HEAD' 2>/dev/null)
-[[ $SHA =~ ^[0-9a-f]{40}$ ]] || final "void — scratch commit failed"
+  -c user.email=interrogate@localhost commit -q --allow-empty -m "interrogate: scratch work" && git rev-parse HEAD' 2>"$OUT/p7.log")
+[[ $SHA =~ ^[0-9a-f]{40}$ ]] || final "void — scratch commit failed (see p7.log)"
 for f in "$LOG:guard.log" "$S/interrogate-report.md:interrogate-report.md"; do  # regular files only
   if [ -f "${f%:*}" ] && [ ! -L "${f%:*}" ]; then cp -- "${f%:*}" "$OUT/${f##*:}"; fi
 done
