@@ -50,9 +50,9 @@ section() { prompt_text "$ROOT/$1" | awk -v s="$2" -v e="$3" 'index($0, s) == 1 
     t=$(prompt_text "$ROOT/$f")
     ! grep -E 'git add (-|"|\$|\.)' <<<"$t" | grep -qi interrogate || { echo "$f: git add" >&2; return 1; }
     c=$(section "$f" '**Step C' '### Post to GitHub' | grep -i interrogate)
-    [ "$(grep -c . <<<"$c")" = 1 ] && grep -qE 'timing\.sh" stamp .* r1_end >/dev/null 2>&1 \|\| true$' <<<"$c" \
+    [ "$(grep -c . <<<"$c")" = 1 ] && grep -qE '^\[ "\$\(cat \.prp-output/reviews/pr-\{NUMBER\}-round 2>/dev/null\)" = 1 \] && T=.*timing\.sh" stamp .* r1_end >/dev/null 2>&1 \|\| true$' <<<"$c" \
       || { echo "$f: Step C: $c" >&2; return 1; }
-    grep -qE '^T=.*timing\.sh" stamp .* r1_agents_start >/dev/null 2>&1 \|\| true$' <<<"$(fence "$ROOT/$f" '### 2.2.0 Pass Budget')"
+    grep -qE '^\[ "\$\(cat \.prp-output/reviews/pr-7-round 2>/dev/null\)" = 1 \] && T=.*timing\.sh" stamp .* r1_agents_start >/dev/null 2>&1 \|\| true$' <<<"$(fence "$ROOT/$f" '### 2.2.0 Pass Budget')"
   done
 }
 
@@ -64,9 +64,9 @@ setup_repo() {
   BASE=$(git -C "$W" rev-parse HEAD); git -C "$W" -c user.name=t -c user.email=t@t commit -q --allow-empty -m head
   HEAD=$(git -C "$W" rev-parse HEAD); ln -s "$FW" "$W/.prp"
   mkdir -p "$W/.prp-output/reviews"; echo "$HEAD" > "$W/.prp-output/reviews/pr-7-reviewed-head"; echo 1 > "$W/.prp-output/reviews/pr-7-round"
-  printf '#!/bin/sh\necho "select $*" >> %s\necho "${SEL_OUT:-FIRE changed code}"; exit "${SEL_RC:-0}"\n' "$LOG" > "$FW/scripts/review/interrogate/select.sh"
-  printf '#!/bin/sh\necho "timing $*" >> %s\n' "$LOG" > "$FW/scripts/review/interrogate/timing.sh"
-  printf '#!/bin/sh\n[ -n "$GH_FAIL" ] && exit 1\necho %s\n' "$BASE" > "$BIN/gh"; chmod +x "$BIN/gh"
+  printf '#!/bin/sh\necho "select $*" >> %s\n[ -n "$SEL_ERR" ] && printf "%%s\\n" "$SEL_ERR" >&2\necho "${SEL_OUT:-FIRE changed code}"; exit "${SEL_RC:-0}"\n' "$LOG" > "$FW/scripts/review/interrogate/select.sh"
+  printf '#!/bin/sh\necho "timing $*" >> %s\n[ -n "$TIMING_FAIL" ] && exit 2\nexit 0\n' "$LOG" > "$FW/scripts/review/interrogate/timing.sh"
+  printf '#!/bin/sh\necho "gh $*" >> %s\n[ -n "$GH_FAIL" ] && exit 1\n[ -n "$GH_SLEEP" ] && sleep "$GH_SLEEP"\necho %s\n' "$LOG" "$BASE" > "$BIN/gh"; chmod +x "$BIN/gh"
 }
 pre() { fence "$ROOT/prompts/review-agents.md" '#### 2.0c-pre' | sed "s/{INTERROGATE_FLAG}/${FLAG:-}/g" > "$BATS_TEST_TMPDIR/pre.sh"
   run --separate-stderr env PATH="$BIN:$PATH" bash -c 'cd "$1" && bash "$2"' _ "$W" "$BATS_TEST_TMPDIR/pre.sh"; }
@@ -106,4 +106,77 @@ pre_value() { sed -n 's/^INTERROGATE_PRE=//p' <<<"$output"; }
   SEL_RC=2 pre; [ "${lines[-1]}" = 'INTERROGATE: skipped — selector error' ]
   SEL_RC=3 pre; [ "${lines[-1]}" = 'INTERROGATE: skipped — diff over the selector cap' ]
   SEL_RC=9 pre; [ "${lines[-1]}" = 'INTERROGATE: skipped — selector rc 9' ]; [ "$status" -eq 0 ]
+}
+
+# --- agent-devops#1471: terminal-only Interrogate line, timing note, round-1 stamps, bounded network, selector reason ---
+
+@test 'T1 the Interrogate line is terminal-only in every file' {
+  for f in $EXPECTED_FILES; do
+    rc=$(section "$f" '### Round Check' '```bash')
+    grep -qF 'terminal only' <<<"$rc" || { echo "$f: Round Check lacks terminal only" >&2; return 1; }
+    ! grep -i 'interrogate' <<<"$rc" | grep -i 'artifact' | grep -vqi 'never\|terminal only' || { echo "$f: artifact sentence" >&2; return 1; }
+    grep -qF 'never a file under `.prp-output/`' <<<"$(section "$f" '### 2.0c Advisory Interrogate' '### 2.0a')" || { echo "$f: invariant" >&2; return 1; }
+  done
+}
+
+@test 'T2 a failed timing stamp on the LAUNCH path prints INTERROGATE_TIMING; a good one does not' {
+  setup_repo; TIMING_FAIL=1 pre; [ "$status" -eq 0 ]
+  grep -q '^INTERROGATE_LAUNCH=' <<<"$output"; [ "${lines[-1]}" = 'INTERROGATE_TIMING=not recorded' ]
+  pre; ! grep -q 'INTERROGATE_TIMING' <<<"$output"
+  for f in $EXPECTED_FILES; do
+    grep -qF 'append ` (timing not recorded)`' <<<"$(section "$f" '#### 2.0c-run' '#### 2.0c-post')" || { echo "$f: run prose" >&2; return 1; }
+  done
+}
+
+# run an extracted stamp line: $1 = round file content ('' removes it), $2 = the line, $3 = the key it must contain
+run_stamp() {
+  rm -rf "$BATS_TEST_TMPDIR/w" "$BATS_TEST_TMPDIR/fw" "$BATS_TEST_TMPDIR/bin"; setup_repo; local line; line=$(sed "s#{PRP_DIR}#$FW#g; s#\$PRP_DIR#$FW#g" <<<"$2")
+  grep -q "$3" <<<"$line" || return 1
+  if [ -z "$1" ]; then rm "$W/.prp-output/reviews/pr-7-round"; else echo "$1" > "$W/.prp-output/reviews/pr-7-round"; fi
+  : > "$LOG"; run bash -c 'cd "$1" && eval "$2"' _ "$W" "$line"
+}
+
+@test 'T3 r1_agents_start and r1_end are stamped only in round 1' {
+  f="$ROOT/prompts/review-agents.md"
+  L1=$(fence "$f" '### 2.2.0 Pass Budget' | head -1)
+  L2=$(prompt_text "$f" | awk 'index($0,"**Step C")==1{f=1} f&&/^```bash$/{b=1;next} b&&/^```$/{exit} b' | sed 's/{NUMBER}/7/g' | tail -1)
+  for pair in "L1:r1_agents_start" "L2:r1_end"; do
+    v=${pair%%:*}; key=${pair##*:}; line=${!v}
+    run_stamp 1 "$line" "$key"; [ "$status" -eq 0 ]; grep -q "timing stamp .* $key$" "$LOG"
+    run_stamp 2 "$line" "$key"; [ "$status" -eq 0 ]; ! grep -q '^timing' "$LOG"
+    run_stamp '' "$line" "$key"; [ "$status" -eq 0 ]; ! grep -q '^timing' "$LOG"
+  done
+}
+
+@test 'T4 a hanging gh is cut at the bound; a bad bound falls back to 60 and still launches' {
+  setup_repo; SECONDS=0; PRP_INTERROGATE_NET_SECS=1 GH_SLEEP=5 pre
+  [ "$status" -eq 0 ]; [ "${lines[-1]}" = 'INTERROGATE: skipped — cannot compute base' ]; [ "$SECONDS" -lt 4 ]
+  PRP_INTERROGATE_NET_SECS=abc pre; [ "$status" -eq 0 ]; grep -q '^INTERROGATE_LAUNCH=' <<<"$output"
+  PRP_INTERROGATE_NET_SECS=0 pre; grep -q '^INTERROGATE_LAUNCH=' <<<"$output"
+}
+
+@test 'T5 no timeout binary skips with one line and never calls gh; the fetch is wrapped' {
+  setup_repo; NB=$BATS_TEST_TMPDIR/nobin; mkdir -p "$NB"
+  for c in bash git cat sha256sum awk paste readlink mkdir date head tr cut rm mktemp printf sed dirname env; do
+    p=$(command -v $c) && ln -s "$p" "$NB/$c"; done
+  ln -s "$BIN/gh" "$NB/gh"
+  fence "$ROOT/prompts/review-agents.md" '#### 2.0c-pre' | sed 's/{INTERROGATE_FLAG}//g' > "$BATS_TEST_TMPDIR/pre.sh"
+  run --separate-stderr env PATH="$NB" "$NB/bash" -c 'cd "$1" && bash "$2"' _ "$W" "$BATS_TEST_TMPDIR/pre.sh"
+  [ "$status" -eq 0 ]; [ "${lines[-1]}" = 'INTERROGATE: skipped — no timeout command' ]; ! grep -q '^gh ' "$LOG"
+  grep -qF '"$TO" "$NS" git fetch' "$BATS_TEST_TMPDIR/pre.sh"
+}
+
+@test 'T6 a selector error carries its stderr reason; empty stderr and rc 0/1 stay unchanged' {
+  setup_repo
+  SEL_RC=2 SEL_ERR='error: bad base' pre; [ "${lines[-1]}" = 'INTERROGATE: skipped — selector error: error: bad base' ]
+  SEL_RC=2 pre; [ "${lines[-1]}" = 'INTERROGATE: skipped — selector error' ]
+  SEL_RC=1 SEL_OUT='SKIP x' SEL_ERR=noise pre; [ "${lines[-1]}" = 'INTERROGATE: not run — SKIP x' ]
+  SEL_RC=0 SEL_ERR=noise pre; ! grep -q noise <<<"$output"
+}
+
+@test 'T7 the selector reason is printable, one line and at most 200 chars' {
+  setup_repo
+  SEL_RC=3 SEL_ERR=$'\e[31mred\e[0m'"$(printf 'x%.0s' {1..300})" pre
+  last=${lines[-1]}; pfx='INTERROGATE: skipped — diff over the selector cap: '
+  [[ $last == "$pfx"* ]]; ! grep -q $'\e' <<<"$output"; r=${last#"$pfx"}; [ "${#r}" -le 200 ]; [ "${#r}" -gt 0 ]
 }
