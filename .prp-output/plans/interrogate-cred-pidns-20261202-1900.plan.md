@@ -1,0 +1,172 @@
+---
+status: pending
+runner: bats
+issues: gobikom/agent-devops#1463, gobikom/agent-devops#1467
+---
+
+# Plan: interrogate runner — access-only per-run credential (r6) and tool PID namespace (r7)
+
+> Plans are written by the orchestrator (psak). Implementers run `/prp-core:prp-implement <plan>`, not `prp-run-all`.
+> Fast-ship (นุด 2026-12-02): one review round; cap 2; never R3.
+
+## Summary
+
+There are two residuals in `scripts/review/interrogate/run.sh` (origin/main @ee003a1), and both get fixed in one PR because both change the same sandbox profile.
+
+- **r6, agent-devops#1463.** `run.sh:142` read-only binds the host's `~/.claude/.credentials.json` (`--ro-bind "$CRED" "$CRED"`). That file holds a long-lived **refresh token**, and both claude and the tools claude runs can read it while the network is open.
+  - Fix: the sandbox receives a per-run file derived from it. The derived file holds only `claudeAiOauth` minus `refreshToken`/`refreshTokenExpiresAt`, and has no `mcpOAuth`.
+  - It is bound only at `$HOME/.claude/.credentials.json` inside the sandbox, and removed by cleanup.
+- **r7, agent-devops#1467.** The tools run in claude's PID namespace, so a Bash child can open `/proc/<claude>/fd/1` and rewrite `$OUT/stream.jsonl`.
+  - Fix: every Bash tool command runs through `CLAUDE_CODE_SHELL_PREFIX`. That prefix is a small wrapper that starts an inner `bwrap --unshare-pid` with a fresh `/proc` and a tmpfs over `$HOME/.claude`. Claude's PID, and therefore its fds, cannot be addressed from a tool, and the credential is hidden from tools as well.
+  - The guard also denies in-process Read/Grep/Glob/Write/Edit on `/proc/**` and `$HOME/.claude/**`, so claude cannot be talked into doing either for a tool.
+
+## Real-data samples (psak, 2026-12-02 ~18:50, goko, claude 2.1.334)
+
+The shape was read with python, and no values were printed:
+- `~/.claude/.credentials.json` = `{mcpOAuth: {…60 plugin entries…}, claudeAiOauth: {accessToken(108), refreshToken(108), expiresAt:int(ms), refreshTokenExpiresAt:int, scopes[7], subscriptionType, subscriptionTypeSource, rateLimitTier, accountUuid, organizationUuid}}`.
+- The access token had 5.49 h left, and the file had been rewritten 0.15 h earlier, so the host refreshes it continually.
+
+Probe script: `~/.task-state/psak/tmp/credprobe/probe.sh`, outer profile ≈ `run.sh` PROF. Results:
+- **P1:** a nested `bwrap --unshare-pid --dev-bind / / --proc /proc --tmpfs $HOME/.claude` inside the outer profile works. Inside it, `pid1=bwrap` and `$HOME/.claude` is empty. In the outer sandbox the cred is readable.
+- **P2:** `claude -p --model haiku` authenticated, rc=0, with the derived credential (no refresh token) ro-bound at `$HOME/.claude/.credentials.json`.
+- **P3:** with `CLAUDE_CODE_SHELL_PREFIX=<wrapper>`, the Bash tool printed `pid1=bwrap claude_visible=0 cred=HIDDEN`. Claude calls the prefix with **exactly one argument**, the full command string (`argc=1`, which begins `source …/shell-snapshots/… && eval '<cmd>' … && pwd -P >| /tmp/claude-XXXX-cwd`). So the wrapper must run `bash -c "$1"`, and `/tmp` must be shared between the inner and outer sandbox, which `--dev-bind / /` gives.
+
+## Invariant
+
+Invariant (r6): no file or env value inside either sandbox holds a refresh token or any other host credential with a lifetime beyond the run. The only credential inside is the access-token-only per-run file, and it is bound at one path, `$HOME/.claude/.credentials.json`. If the host credential is missing, unparseable, has no access token, or expires before `TMO + 300 s` from now, the run voids before anything starts.
+
+Invariant (r7): no process started by a claude tool (Bash, and every subagent's Bash) shares a PID namespace with claude. Such a process cannot open `/proc/<claude>/*` or read `$HOME/.claude/*`. If the inner namespace cannot be created, the run voids; it never falls back to the shared namespace.
+
+Verified by: the boundary rows B1–B9 below, each a bats row in `tests/scripts/interrogate-run.bats` or `interrogate-guard.bats`, plus one live smoke run whose output goes in the PR body: the real claude, haiku, and one Bash probe printing `claude_visible=0 cred=HIDDEN`.
+
+## Design Alternatives
+
+Boundary cases (coverage is judged against this table):
+
+| # | Boundary case | Expected |
+|---|---|---|
+| B1 | host cred valid | inside, `$HOME/.claude/.credentials.json` has only `claudeAiOauth` without `refreshToken`/`refreshTokenExpiresAt` and has no `mcpOAuth`; the host path `$CRED` is absent inside; the run is valid |
+| B2 | host cred is not JSON, has no `claudeAiOauth`, or has an empty or missing `accessToken` | `void — credentials not usable`; no scratch is created |
+| B3 | `expiresAt` ≤ now + TMO + 300 s | `void — credentials expire before the run ends` |
+| B4 | host cred file missing | the existing R20, `void — credentials file missing` (unchanged) |
+| B5 | after the run, any exit path | the derived file is gone: cleanup removes it on valid, void and interrupt |
+| B6 | a Bash tool command | runs with `pid1=bwrap`, sees no claude process in `/proc`, and `$HOME/.claude` is empty |
+| B7 | the inner bwrap cannot start (probe fails) | `void — tool namespace probe failed`, before claude starts |
+| B8 | Read/Grep/Glob/Write/Edit on a path that realpaths under `/proc/` or `$HOME/.claude/` | guard denies with exit 2; other paths are still allowed |
+| B9 | env inside | R9's whitelist plus exactly `CLAUDE_CODE_SHELL_PREFIX`; no credential value in env |
+
+### D1: derived access-only file + inner PID-ns shell prefix + guard path deny (SELECTED)
+
+Invariant: as above.
+
+| Boundary case | Handled how | Test |
+|---|---|---|
+| B1 | `python3 -I` derives `$GD/cred/.credentials.json` (umask 077, dir 0700, regular file, not a symlink); `PROF` binds it at `$HOME/.claude/.credentials.json`; the `--ro-bind "$CRED" "$CRED"` is removed | R21 (stub records the key set of the inside file) + R6 (adds `$CRED` to STUB_PATHS as absent) |
+| B2 | the derivation exits non-zero, then `final "void — credentials not usable"` | R22 (three sub-cases in one row: non-JSON, no oauth, empty token) |
+| B3 | the derivation compares `expiresAt/1000` with `time.time() + TMO + 300` | R23 |
+| B4 | unchanged | R20 |
+| B5 | `$GD/cred` is removed in `cleanup()`, before the existing rm lines | R21 checks `[ ! -e "$OUT/guard/cred" ]` after `final` |
+| B6 | new `scripts/review/interrogate/tool-ns.sh`: `exec /usr/bin/bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc --tmpfs "$HOME/.claude" -- /usr/bin/bash -c "$1"`, which refuses argc ≠ 1; `SB` sets `--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh"`; `$HERE` is already ro-bound | R24 (the stub runs `"$CLAUDE_CODE_SHELL_PREFIX" '<probe>'` the way claude does and records pid1, claude-visible count and `.claude` listing) |
+| B7 | after the outer probe (`run.sh:107`), a second probe runs `bwrap … -- tool-ns.sh true` inside the outer profile; a failure means `final "void — tool namespace probe failed"` | R25 (a PATH bwrap shim that fails only when it sees `--unshare-pid` nested; or `PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1` making tool-ns.sh exit 1) |
+| B8 | guard-hook.py: for Read/Grep/Glob/Write/Edit, take `file_path`/`path`/`notebook_path`; `os.path.realpath`; deny if under `/proc/` or `$HOME/.claude/`, or equal to `/proc`; a missing path key means allow, as today | G-rows in interrogate-guard.bats: one deny each for /proc/self/fd/1, /proc/1/environ, $HOME/.claude/.credentials.json, and a symlink into /proc; one allow for a scratch file |
+| B9 | one new `--setenv`; R9's whitelist gets the one name | R9 (updated list) |
+
+Est. changed lines: ~230 (run.sh ~35, tool-ns.sh ~15, guard-hook.py ~25, bats ~120, stub ~15, CHANGELOG/header ~20) · Files: run.sh, tool-ns.sh (new), guard-hook.py, interrogate-run.bats, interrogate-guard.bats, fixtures/interrogate/claude, CHANGELOG.md
+Covers all boundary cases: yes
+Channels trusted: the host credential file (already trusted today) and claude's prefix contract (one argv = the command; P3 measured it on 2.1.334; argc ≠ 1 fails closed).
+
+### D2: egress proxy (`--unshare-net` + a host-side forwarder that allows only api.anthropic.com), with the full credential kept inside
+
+- r6: the token cannot leave except to Anthropic. r7 is untouched, so D1's prefix part would still be needed.
+- Est. ~500+ lines: a host proxy, socket forwarding, TLS SNI allow-listing, and DNS inside.
+- Covers all boundary cases: no. B1 fails, because a refresh token stays readable, which the issue's AC forbids. B6 also fails without D1's prefix.
+- Channels trusted: the host credential, the proxy's SNI parsing, and DNS.
+
+### D3: `CLAUDE_CODE_OAUTH_TOKEN` (a `claude setup-token` value) via `--setenv` instead of a file
+
+- A setup-token is valid for about a year, so it is a long-lived credential and fails B1. Env is also inherited by every tool child unless every child scrubs it, so it fails B9 too.
+- Covers all boundary cases: no.
+- Channels trusted: env, plus a new human-minted secret to store and rotate.
+
+SELECTED: D1. Rule step 1: it is the only design that covers every boundary case.
+REJECTED: D2. Rule step 1: B1 and B6 are not covered, and it is about twice the size.
+REJECTED: D3. Rule step 1: B1 and B9 are not covered, because it adds a long-lived token.
+
+### Residuals after D1 (state these honestly in the run.sh header r6/r7 lines)
+
+- r6′: the **access** token is readable by claude in-process. A prompt-injected claude could send it out with a tool other than Read, e.g. by pasting it into a Bash command line, because the token is in its context only if it reads it, and the guard denies that read. The token's remaining life is ≤ about 8 h and it cannot be refreshed. This is accepted and narrower than today.
+- chela's `codex-auth` dir bind (`run.sh:163-183`) is a separate secret in chela's sandbox. It is out of scope here; file a follow-up issue at agent-devops, "interrogate: chela codex-auth exposure (r6b)", and link it in the PR.
+- r7′: claude's in-process tools are not namespaced. B8's guard deny covers `/proc` and `.claude` paths; any other in-process route is out of contract.
+
+## Metadata
+
+- Type: SECURITY HARDENING · Complexity: MEDIUM · Tasks: 7
+- Runner: bats 1.13.0 (CI) + python3 · Lint: `bash -n scripts/review/interrogate/run.sh scripts/review/interrogate/tool-ns.sh; python3 -I -m py_compile scripts/review/interrogate/guard-hook.py`
+- Test: `nice -n 19 bats tests/scripts/interrogate-run.bats tests/scripts/interrogate-guard.bats` · Full: `nice -n 19 bats -r tests`
+- Tier: gate. It touches the `scripts/**` sandbox and guard (security and parser). R1 is full-diff, with conditional agents.
+
+## Patterns to Mirror
+
+| What | Source |
+|---|---|
+| Fail-closed void before start | `run.sh:109-110` (`[ -f "$CRED" ] \|\| final "void — credentials file missing"`) |
+| Probe-before-use | `run.sh:107-108` (bwrap probe with `timeout -k 5 30`) |
+| Guard dir hardening | `run.sh:113-116` (mkdir -m 700, not a symlink, link count 1) |
+| python3 -I one-off writers | `run.sh:154-156` (settings.json) |
+| Cleanup ordering | `run.sh:76-84`: add `rm -rf -- "$GD/cred"` first, still after reap |
+| Stub probes from inside | `fixtures/interrogate/claude:9-11` (paths/writes recorded to `$S/.probe`) |
+| Guard deny JSON + exit 2 | guard-hook.py C3 |
+
+## Step-by-Step Tasks
+
+1. **run.sh: derive the credential.** Keep `CRED=` and the R20 check. After the guard dir is prepared (`run.sh:116`), add:
+   - `mkdir -m 700 "$GD/cred"`;
+   - a `python3 -I` block that reads `$CRED` and writes `$GD/cred/.credentials.json` with only `claudeAiOauth` minus the two refresh keys. It exits 3 on parse, shape or empty-token failure, and exits 4 when `expiresAt/1000 <= time.time() + TMO + 300`;
+   - map 3 to `void — credentials not usable`, 4 to `void — credentials expire before the run ends`, and anything else non-zero to "not usable".
+   - The check order must still hold `[ ! -e "$S" ]` for B2/B3 (scratch is made later, at :123). **Never print the token**: no `set -x`, and python prints nothing on success.
+2. **run.sh: profile.** Replace `--ro-bind "$CRED" "$CRED"` at :142 with `--ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json"`. `$HOME` is tmpfs, so bwrap creates `.claude/`. Add `--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh"` to **SB only**, not CSB, because chela does not read it. `$GD` is already rw-bound, so the cred dir must be hidden from tools; tool-ns.sh's `--tmpfs "$GD/cred"` does that, so add it.
+3. **tool-ns.sh (new, 0755).** `#!/usr/bin/bash`, `set -u`, `[ "$#" = 1 ] || { echo "tool-ns: expected 1 arg" >&2; exit 2; }`, then `exec /usr/bin/bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc --tmpfs "$HOME/.claude" --tmpfs "${PRP_INTERROGATE_GUARD_LOG%/*}/cred" -- /usr/bin/bash -c "$1"`. The cred dir is derived from the already-whitelisted `PRP_INTERROGATE_GUARD_LOG` (`$GD/guard.log` → `$GD/cred`); if that env var is unset or not absolute, exit 2 (fail closed, never the cwd). Its header comments name agent-devops#1467 and the P3 measured contract.
+4. **run.sh: tool-ns probe.** Right after SB is built, run `timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" 'test "$(cat /proc/1/comm)" = bwrap' >/dev/null 2>&1 || final "void — tool namespace probe failed"` (B7).
+5. **guard-hook.py: path deny (B8).** In the Read/Grep/Glob/Write/Edit branch, which today allows unlogged: for each of `file_path`, `path`, `notebook_path` present as a str, take `rp = os.path.realpath(v)`, and deny if `rp == "/proc"`, or `rp.startswith("/proc/")`, or `rp == H or rp.startswith(H + "/")`, where `H = os.path.realpath(os.path.join(os.environ["HOME"], ".claude"))`. Use the existing deny function. Update the docstring C1 line ("Read/Grep/Glob/Write/Edit are allowed unlogged unless a path is under /proc or $HOME/.claude").
+6. **Tests.**
+   - setup writes `$T/cred` as JSON with fake values: `claudeAiOauth{accessToken:"fake-a", refreshToken:"fake-r", refreshTokenExpiresAt:…, expiresAt:(now+24h)*1000, scopes:[]}` and `mcpOAuth{}`.
+   - The stub records `python3 -I -c 'import json;print(sorted(json.load(open(HOME+"/.claude/.credentials.json"))))'` and the claudeAiOauth key set to `$S/.probe/cred-keys`. On request (`STUB_TOOLNS=1`) it runs `"$CLAUDE_CODE_SHELL_PREFIX" 'echo pid1=$(cat /proc/1/comm) cv=$(grep -l claude /proc/[0-9]*/comm 2>/dev/null | wc -l) cl=$(ls -A $HOME/.claude | wc -l)' > $S/.probe/toolns`. **Careful:** the stub *is* named `claude`, so `cv=0` proves invisibility.
+   - Add R21–R25 and the R6/R9 edits, plus the G rows. Test names are literal, because the ci.yml JUnit by-name check requires it.
+7. **Docs.**
+   - In the run.sh header, rewrite r6 and r7 to the residuals above and cite #1463 and #1467.
+   - Add a CHANGELOG `[Unreleased]` `### Security` line.
+   - File the r6b follow-up issue and link it.
+   - Live smoke: a real run of `run.sh` on a small PR, or psak's probe.sh adapted to call tool-ns.sh. Paste its `pid1=bwrap claude_visible=0 cred=HIDDEN` line in the PR body.
+
+## NOT Building
+
+- No egress proxy (D2).
+- No change to chela's codex-auth bind (follow-up r6b).
+- No namespacing of claude's in-process tools beyond the B8 guard deny.
+- No host-side token refresh: the host claude keeps refreshing its own file, and the run voids if too little life is left.
+
+## Validation Commands
+
+1. Static: `bash -n scripts/review/interrogate/run.sh scripts/review/interrogate/tool-ns.sh && python3 -I -m py_compile scripts/review/interrogate/guard-hook.py`
+2. Unit: `nice -n 19 bats tests/scripts/interrogate-run.bats tests/scripts/interrogate-guard.bats`
+3. Full: `nice -n 19 bats -r tests` matches the baseline (record the before count)
+4. Live smoke: described in Task 7; its output goes in the PR body. Never print credential values.
+5. DB/Browser: N/A
+
+## Acceptance Criteria (from #1463 / #1467)
+
+- [ ] No long-lived credential is readable inside the sandbox: B1 and B9 (R21, R6, R9). Issue #1463.
+- [ ] The run still authenticates: live smoke rc=0 with a real response. Issue #1463.
+- [ ] A bats row proves the credential is absent inside: R6 has `$CRED` absent, and R21 has no refreshToken. Issue #1463.
+- [ ] Tool processes cannot address claude's /proc: B6 and B7 (R24, R25) plus the live smoke `claude_visible=0`. Issue #1467.
+- [ ] Guard denies /proc and .claude paths for in-process file tools: B8 (G rows). Issue #1467.
+
+## Threat model
+
+The adversary is code or prompt content from the PR under review, running as claude's tools inside the sandbox, with the network open. The goals it is denied are: (a) taking a credential that outlives the run, and (b) forging the verdict through claude's stdout. The verdict remains advisory under ops#144 either way.
+
+## Confidence Score
+
+8/10. The probes P1–P3 settled the claude contract on 2.1.334. The two open risks:
+- A future claude could change how it calls the prefix. argc ≠ 1 fails closed, and the probe would void.
+- Guard hooks may also run via the prefix. That is harmless, because the inner ns still sees `$GD` through `--dev-bind`, but verify it in the smoke: guard.log must still get its allow lines.
