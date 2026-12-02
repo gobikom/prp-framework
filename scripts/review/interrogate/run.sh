@@ -26,14 +26,20 @@
 # are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
 # repo-config execution is neutralised by the env and local config, and host git never runs on a
 # sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
-# inside can send what it reads; the secrets inside are the read-only claude credential file and, for
-# chela, the codex-auth dir. A torn guard.log line voids the run (fail closed). The guard log is
-# forgeable from inside: a consistency check. r7: stream.jsonl is claude's stdout; sandboxed tools can
-# rewrite it in place through /proc/<claude>/fd/1, so the verdict is advisory only (agent-devops#1467).
+# inside can send what it reads. r6' (agent-devops#1463): the only claude credential inside is a per-run,
+# access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), bound at
+# $HOME/.claude/.credentials.json and removed by cleanup; claude itself, and so its in-process tools, can
+# still read that access token for the run (at most its remaining lifetime, about 8 h). r6b: chela still
+# gets the codex-auth dir (agent-devops#1477). A torn
+# guard.log line voids the run (fail closed). The guard log is forgeable from inside: a consistency check.
+# r7' (agent-devops#1467): Bash tool commands run under tool-ns.sh in their own PID namespace with
+# $HOME/.claude and the credential dir hidden, so they cannot open /proc/<claude>/*; the guard denies
+# Read/Grep/Glob/Write/Edit into /proc, $HOME/.claude and that dir (B8). In-process tools are not namespaced,
+# and stream.jsonl stays claude's stdout, so the verdict is still advisory only.
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
-# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6)}; PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
+# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_TOOLNS (R25)}; PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
 set -uo pipefail
 umask 077
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -76,6 +82,7 @@ window_close() { trap 'exit_once "void — interrupted"' INT TERM HUP; [ -z "$PE
 cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "$ARMED" = 1 ] || return 0
   [ "${PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP:-}" = 1 ] && { : > "$OUT/cleanup.started"; sleep 3; }
+  rm -rf -- "$OUT/guard/cred"  # B5: the per-run credential never outlives the run (agent-devops#1463)
   rm -rf -- "$OUT/cargo-target" "$OUT/chela-work"
   [ -d "$S" ] && find "$S" -name CACHEDIR.TAG -printf '%h\0' 2>/dev/null | xargs -0 -r rm -rf --
   [ -z "$CLONE_ID" ] || (cd "$REPO" && bash "$HERE/../review-clone.sh" remove "$PR" "$CLONE_ID") >/dev/null 2>&1 \
@@ -116,6 +123,33 @@ GD=$OUT/guard; LOG=$GD/guard.log; S=$OUT/scratch
   || final "void — guard log not prepared"
 
 ARMED=1
+# B1-B3 (agent-devops#1463, r6): a per-run copy of the credential with only the access token. The refresh token,
+# its expiry and any mcpOAuth block never enter a sandbox. It prints nothing (values never reach output).
+case $TMO in *h) TMO_S=$(( 10#${TMO%h} * 3600 ));; *m) TMO_S=$(( 10#${TMO%m} * 60 ));; *s) TMO_S=$(( 10#${TMO%s} ));;
+  *) TMO_S=$(( 10#$TMO ));; esac
+mkdir -m 700 -- "$GD/cred" 2>/dev/null || final "void — credentials not usable"
+python3 -I - "$CRED" "$GD/cred/.credentials.json" "$TMO_S" >/dev/null 2>&1 <<'PY'
+import json, os, sys, time
+try:
+    with open(sys.argv[1], "rb") as f:
+        o = json.loads(f.read(1 << 20))["claudeAiOauth"]
+    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
+        sys.exit(3)
+    exp = o.get("expiresAt")
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+        sys.exit(3)
+except SystemExit:
+    raise
+except BaseException:
+    sys.exit(3)
+if exp / 1000 <= time.time() + int(sys.argv[3]) + 300:
+    sys.exit(4)
+d = {"claudeAiOauth": {k: v for k, v in o.items() if k not in ("refreshToken", "refreshTokenExpiresAt")}}
+fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(d, f)
+PY
+case $? in 0) ;; 4) final "void — credentials expire before the run ends";; *) final "void — credentials not usable";; esac
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
 CO=$(cd "$REPO" && bash "$HERE/../review-clone.sh" create "$PR" "$HEAD" 2>"$OUT/clone.log") || final "void — clone failed"
 R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_ID=//p' <<<"$CO")
@@ -139,7 +173,7 @@ mount_tool() {  # mount_tool CMD ARRAY: bind CMD's package root (and its bin dir
   TOOL_BIN=${bin%/*}; into+=(--ro-bind "$root" "$root")
   [[ $TOOL_BIN == "$root"* ]] || into+=(--ro-bind "$TOOL_BIN" "$TOOL_BIN")
 }
-PROF+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
+PROF+=(--ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
      --bind "$GD" "$GD" --bind "$OUT/cargo-target" "$OUT/cargo-target"
      --setenv HOME "$HOME" --setenv LANG C.UTF-8 --setenv TMPDIR "$S/tmp" --setenv USER "${USER:-$(id -un)}"
      --setenv CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS 0 --setenv GIT_OPTIONAL_LOCKS 0 --setenv GIT_TERMINAL_PROMPT 0
@@ -155,6 +189,13 @@ python3 -I -c 'import json, sys; json.dump({"hooks": {"PreToolUse": [{"matcher":
   "command", "command": "python3 -I " + sys.argv[1], "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
   "$HERE/guard-hook.py" "$OUT/settings.json" || final "void — settings not written"
 SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
+# B6/B7 (agent-devops#1467, r7): every Bash tool command runs in its own PID namespace (tool-ns.sh); a sandbox
+# where that namespace cannot be made voids here, before chela or claude starts.
+SB+=(--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh")
+TNP=('test "$(cat /proc/1/comm)" = bwrap && test -z "$(ls -A "$HOME/.claude")"')
+[ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS:-}" = 1 ] && TNP+=(extra)  # tool-ns.sh refuses argc != 1
+timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >/dev/null 2>&1 \
+  || final "void — tool namespace probe failed"
 
 GPT="none"; CH_ARGS=()
 # the wait script lives in S (the guard runs bash only for scratch files); written before claude starts

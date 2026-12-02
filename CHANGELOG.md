@@ -37,6 +37,11 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 - CI checks that the CHANGELOG, README, and Codex plugin manifest release versions agree (#306).
 
+### Security
+
+- interrogate: claude now gets a per-run credential that holds only the access token. The refresh token and any `mcpOAuth` block never enter the sandbox. The run voids if the credential is unusable or expires before the run can end, and the copy is removed on every exit path (agent-devops#1463).
+- interrogate: Bash tool commands run in their own PID namespace (`tool-ns.sh`, via `CLAUDE_CODE_SHELL_PREFIX`), so they cannot read claude's `/proc` entries or its credential. A sandbox where that namespace cannot be made voids before claude starts. The guard also denies Read/Grep/Glob/Write/Edit into `/proc`, `$HOME/.claude` and the credential dir (agent-devops#1467).
+
 ## [2.15.2] — 2026-12-02
 
 **Review fixes** — the run-id.sh check on macOS bash 3.2, and the five R2 Mediums in the 2.0c advisory interrogate pass shipped in 2.15.0. No artifact or flag change.

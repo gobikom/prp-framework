@@ -1,5 +1,5 @@
 ---
-status: pending
+status: complete
 runner: bats
 issues: gobikom/agent-devops#1463, gobikom/agent-devops#1467
 ---

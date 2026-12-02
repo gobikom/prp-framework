@@ -10,7 +10,10 @@ and must be a regular file (fstat) before the allow block; after a complete allo
 fsync/close error only warns, so a logged allow is never denied.
 Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
 every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
-Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
+Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox), except B8 (agent-devops#1467): a
+file_path/path/notebook_path, or the literal prefix of a Glob pattern, that realpaths to /proc, under /proc/, under
+$HOME/.claude, or under the per-run credential dir beside the guard log denies (logged); for Grep and Glob,
+which recurse, so does a path that is an ancestor of one of those trees (/, $HOME, the out dir).
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -276,6 +279,38 @@ def check(words, cwd):
     if rule == "date" and (len(operands) > 1 or any(not o.startswith("+") for o in operands)):
         raise Deny(operands[0], "date takes only a +FORMAT operand")
 
+FILE_KEYS = ("file_path", "path", "notebook_path")
+
+def denied_roots():
+    """B8: the trees an in-process file tool must never touch (realpaths)."""
+    roots = ["/proc", os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude"))]
+    log = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
+    if log.startswith("/"):
+        roots.append(os.path.realpath(os.path.join(os.path.dirname(log), "cred")))
+    return roots
+
+def file_tool(tool, inp, cwd):
+    """B8: deny a Read/Grep/Glob/Write/Edit path that realpaths into a denied root; else not guarded."""
+    if not isinstance(inp, dict):
+        return tool, None, None, "", {}
+    paths = [inp[k] for k in FILE_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    base = cwd if isinstance(cwd, str) and cwd.startswith("/") else "/"
+    pat = inp.get("pattern")
+    if tool == "Glob" and isinstance(pat, str):
+        # the literal prefix of the pattern, anchored at the Glob path (or cwd) when relative ("../x/*")
+        pre = pat.split("*", 1)[0].split("?", 1)[0].split("[", 1)[0]
+        anchor = inp["path"] if isinstance(inp.get("path"), str) and inp["path"] else base
+        paths.append(os.path.join(base, anchor, pre))
+    roots = denied_roots()
+    for p in paths:
+        real = os.path.realpath(os.path.join(base, os.path.expanduser(p)))
+        for root in roots:
+            if real == root or real.startswith(root.rstrip("/") + "/"):
+                return tool, True, p[:80], "file path into a protected tree (%s)" % root, {"match_context": p[:200]}
+            if tool in ("Grep", "Glob") and root.startswith(real.rstrip("/") + "/"):
+                return tool, True, p[:80], "search path holds a protected tree (%s)" % root, {"match_context": p[:200]}
+    return tool, None, None, "", {}
+
 def decide(payload):
     """Return (tool, denied: None=not guarded / False / True, matched, reason, record extra)."""
     if os.environ.get("PRP_INTERROGATE_GUARD_TEST_CRASH") == "1":
@@ -286,7 +321,7 @@ def decide(payload):
     if tool not in TOOLS:
         return tool, True, tool[:80] or "tool_name", "tool not allowed", {}
     if tool not in ("Agent", "Task", "Bash"):
-        return tool, None, None, "", {}
+        return file_tool(tool, inp, payload.get("cwd"))
     if not isinstance(inp, dict):
         return tool, True, "tool_input", "malformed payload: tool_input", {}
     if tool in ("Agent", "Task"):
