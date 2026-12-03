@@ -123,7 +123,8 @@ jobs:
           # reported tests (bats_test_function, loops) are fine. Docs (*.md) under tests/ are not
           # scanned for stray declarations. Known red-not-green limits, none present today: an
           # `@test ... {` line inside a heredoc counts as a declaration, and an unescaped `"`
-          # inside a double-quoted name ends it, so that declaration fails to match.
+          # inside a double-quoted declaration ends it, so that declaration fails to match. An
+          # unescaped `"` in a single-quoted or bare name is dropped, as bats does (split_name).
           DECL = re.compile(r"""[ \t]*@test\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S.*?))\s*\{""")
           ESCAPABLE = set('\\$"`')
 
@@ -151,7 +152,7 @@ jobs:
 
               bats evaluates every name as a double-quoted bash string, whatever quoting the
               declaration used, so the same rules apply to all of them: a backslash escapes
-              \\ $ " ` and stays literal before anything else; $name, $<special>, ${..}, $(..)
+              \\ $ " ` and stays literal before anything else; an unescaped " is dropped; $name, $<special>, ${..}, $(..)
               and `..` are expansions, nested delimiters included.
               """
               lits, cur, i = [], [], 0
@@ -186,6 +187,9 @@ jobs:
                       end = len(raw) if end == -1 else end + 1
                       lits.append("".join(cur))
                       cur, i = [], end
+                      continue
+                  if c == '"':
+                      i += 1
                       continue
                   cur.append(c)
                   i += 1
