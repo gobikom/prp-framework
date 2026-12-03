@@ -535,6 +535,17 @@ PY
   [ ! -s "$S/.probe/login-err" ]; [ "$(cat "$S/.probe/login-size")" = 0 ]
 }
 
+@test 'R45 a tool sees a non-empty host HOME/.claude as an empty dir (the tmpfs sits above the read-only HOME bind)' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; echo state > "$T/h/.claude/session"
+  tn "$T/h" 'ls -A "$HOME/.claude" | wc -l'; [ "$status" -eq 0 ]; [ "$output" = 0 ]
+}
+
+@test 'R46 with PRP_INTERROGATE_TOOL_RW rebinding the guard dir, the cred dir and HOME/.claude still read empty' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; echo c > "$T/g/cred/x"; echo state > "$T/h/.claude/session"
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" PRP_INTERROGATE_TOOL_RW="$T/g" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" 'echo "$(ls -A "$HOME/.claude" | wc -l) $(ls -A '"$T"'/g/cred | wc -l)"'
+  [ "$status" -eq 0 ]; [ "$output" = "0 0" ]
+}
+
 @test 'R42 a tool-ns.sh that leaves HOME writable voids before claude starts' {
   mutant tool-ns.sh 's| --ro-bind "$HOME" "$HOME"||'; probe_void 'probe: HOME writable'
 }

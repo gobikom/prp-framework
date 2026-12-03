@@ -270,6 +270,9 @@ SB=("${PROF[@]}" --tmpfs "$GD/cred" --setenv CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRI
     --setenv PRP_INTERROGATE_TOOL_RW "$S:$GD:$OUT/cargo-target")
 : > "$OUT/empty" || final "void — profile stand-in not prepared"
 for f in .bash_profile .bash_login .profile .bashrc .bash_logout; do SB+=(--ro-bind "$OUT/empty" "$HOME/$f"); done
+# $HOME/.claude must exist and hold a file in this sandbox: tool-ns.sh mounts its hiding tmpfs there after the read-only
+# HOME bind (a mountpoint cannot be made under a read-only bind), and the probe needs something to prove hidden.
+SB+=(--ro-bind "$OUT/empty" "$HOME/.claude/.tn-probe")
 CSB=("${PROF[@]}" --tmpfs "$GD/cred")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
