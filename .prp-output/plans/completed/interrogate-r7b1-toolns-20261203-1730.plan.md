@@ -305,3 +305,71 @@ CI (`ci.yml`, which runs bats) must be green at the head. The change touches `sc
 
 - The claude 2.1.334 prefix contract measured for #319 (one argv, hooks included) still holds; claude has not changed since then.
 - No R-row in the port depends on B2 guard behaviour. R24, R25 and R30 use the stub claude and tool-ns directly, and the R2 settings row checks only the command string.
+
+## R1 re-plan (PR #320, run 20261203T090457Z-37e35293)
+
+R1 result: 0 Critical, 2 Important (silent-failure-hunter). Both Importants are in one defect family: **a fail-closed path is claimed, but it is never exercised or is not really closed.** The other passes' Lows and Mediums in that family are folded in. The rule says to re-plan before the one R1 fix commit, and this section is that re-plan. The Invariant is unchanged; what changes is that each arm of it now gets a boundary row that is RED before the fix.
+
+**Invariant (unchanged):** every claude Bash tool command, and the guard hook, runs in a fresh PID namespace whose `/proc` shows neither claude nor the per-run credential. If that namespace cannot be set up, nothing runs: exit 2, or the run voids before claude starts. A guard hook that cannot start, or that dies, returns 2.
+**Verified by:** rows R24, R25a-d, R30, R34 and R35 below, each of which goes RED when the property it covers is removed.
+
+### Findings → boundary rows (RED first)
+
+| # | Finding | Boundary row (fails at 85d2be1) | Expected after fix |
+|---|---|---|---|
+| F1 | The probe's `pid 1 is bwrap` check is true in the outer sandbox too, so dropping `--unshare-pid` still passes it | R25a: a copied tree whose tool-ns.sh has no `--unshare-pid` | `void — tool namespace probe failed (probe: pid namespace not fresh` |
+| F2 | No row makes any probe check fail | R25b: copy drops `--tmpfs "$HOME/.claude"`. R25c: copy drops the cred tmpfs | `(probe: … not empty or unreadable` for each. Claude never starts (`[ ! -e "$S/.probe" ]`) |
+| F2′ | R25 used a test-only env var (`FAIL_TOOLNS`) in production code | R25d: a copied tree whose tool-ns.sh exits 1 before bwrap | void with `tool-ns`. The `FAIL_TOOLNS` line and its header entry are deleted |
+| F3 | Statuses 126-255 (signal, guard killed) pass through, and claude treats them as non-blocking | R30 adds two cases: `kill -9 $$` and `exit 200`, each giving 2. R34: settings hook command run through tool-ns.sh with a guard that `sys.exit(1)`s or SIGKILLs itself gives 2, and one that `sys.exit(0)`s gives 0 | 0-125 pass through; 126-255 become 2 with the stderr line `tool-ns: status N mapped to 2` |
+| F4 | `--die-with-parent` binds to the comsub subshell, so killing tool-ns.sh orphans the command | R35: start tool-ns.sh running `sleep 30` with a unique token, SIGKILL tool-ns.sh's pid, then check the token is gone from `/proc/*/cmdline` within 3 s | no orphan |
+| F5 | R30's setup-failure case depends on uid and host (`/nonexistent-…`), and its sentinel is dead | R30: `HOME=$T/file/h`, where `$T/file` is a regular file; the command is `touch $T/ran0` | rc 2, `namespace setup failed`, `[ ! -e $T/ran0 ]` for any uid |
+| F6 | R11 never runs the hook command, so a hook that does not block goes unnoticed | R34 (above) runs the real `settings.json` command | as in F3 |
+| F7 | Docs overclaim or cite things not in the repo | text review | run.sh r6′ residual and the CHANGELOG #1463 line narrowed to: Bash tools and the hook cannot read the token; claude and its in-process tools can. tool-ns.sh:4 cites claude's measured contract, not a plan that is not in the repo. R30 header BC range fixed |
+| F8 | claude's prefix composer splits at `" -"`, so a `$HERE` with spaces or ` -` breaks every hook (status 127, non-blocking) | R36: copy the tree to `$T/a -b/` and run | `void — unsafe install path` before anything starts |
+
+### Design alternatives
+
+**F1: how the probe proves the PID namespace is fresh**
+- **D1 (SELECTED):** the outer namespace id is recorded and the probe asserts the inner one differs. The probe runs as `bwrap SB -- /usr/bin/bash -c 'PRP_INTERROGATE_OUTER_PIDNS=$(readlink /proc/self/ns/pid) exec "$1" "$2"' _ tool-ns.sh "$TNP"`. tool-ns.sh does not clear the env, so the variable reaches the probe body. The body checks that it is non-empty and differs from `readlink /proc/self/ns/pid`.
+  - Why: this is the exact property the Invariant claims.
+  - Boundary: an empty outer id fails the probe (fail closed).
+  - Claude never sees the variable: it is set only on the probe's own command line, never through `SB --setenv`.
+- **D2 (REJECTED):** require that `/proc` lists only a few pids. Pid counts depend on the host and on timing, so this would be flaky, and it proves the property only indirectly.
+- **D3 (REJECTED):** match `/proc/1/cmdline` against tool-ns's bwrap argv. Fragile, and an argv pattern is not a namespace identity.
+- The pid1=bwrap check stays as a second, cheap check.
+
+**F3 + F4: tool-ns.sh shape**
+- **D1 (SELECTED):** an exec'd bwrap plus an inner wrapper that reports the status itself.
+  - Code: `R=$(exec /usr/bin/bwrap … -- /usr/bin/bash -c 'printf S >&3; /usr/bin/bash -c "$1" 3>&-; printf ":%s" "$?" >&3' tool-ns "$1" 3>&1 1>&4 4>&-)`.
+  - Because the comsub execs bwrap, bwrap's parent is tool-ns.sh, so `--die-with-parent` binds to tool-ns.sh (F4).
+  - The result is parsed strictly: `[[ $R =~ ^S:([0-9]{1,3})$ ]]`. Anything else (no S, a wrapper killed before `:rc`, forged extra bytes) exits 2.
+  - rc 0-125 passes through; rc 126-255 becomes 2 (F3).
+  - The command still runs with fd 3 closed, and stdin still reaches it.
+- **D2 (REJECTED):** keep `printf ':%s' "$?"` in the comsub and add `trap` handlers. It cannot catch SIGKILL of tool-ns.sh, so the orphan stays.
+- **D3 (REJECTED):** map statuses only on the hook path, by detecting the hook text. tool-ns.sh cannot reliably tell a hook from a Bash tool call. For a Bash tool, 2 instead of 137 is only cosmetic, and the stderr line names the real status.
+- **Residual:** if tool-ns.sh itself is SIGKILLed, claude sees a signal status. That happens on claude's side, before tool-ns can act, and it is named in the run.sh header.
+
+**F2, F6, F8: how failing-side rows reach production code without test-only env**
+- **D1 (SELECTED):** a bats helper `mutant DIR SED` copies `scripts/review` to `$T/DIR/review` (`cp -a`). It applies one `sed` to the copy's tool-ns.sh or guard-hook.py, asserts that the sed changed the file (`! cmp`), then runs the copy's `run.sh` through `go`. Production files carry no test switch.
+- **D2 (REJECTED):** keep test-only env switches. That is what the finding objects to (F2′).
+
+### Tasks (one fix commit)
+1. **Tests first (RED):** add the `mutant` helper; rows R25a-d (replacing R25), R30 (F3 and F5 cases), R34, R35 and R36. Run `nice -n 19 bats -f 'R2[45]|R3[0-6]|R11' tests/scripts/interrogate-run.bats` and record which rows are RED at 85d2be1.
+2. **tool-ns.sh:** the D1 shape; fix the header cite (F7).
+3. **run.sh:**
+   - the `$HERE` guard (`^/[A-Za-z0-9._/-]+$`, else `final "void — unsafe install path"`), placed before any sandbox starts;
+   - the probe's outer pidns id and its check;
+   - delete `FAIL_TOOLNS` and its header entry;
+   - narrow the r6′ residual and add the tool-ns.sh SIGKILL residual (F7).
+4. **CHANGELOG:** narrow the #1463 line; extend the tool-ns bullet with the status mapping and the install-path void.
+5. **GREEN:** the targeted rows, then the full `interrogate-*.bats` suite under `nice -n 19`, logged to `~/.task-state/psak/tmp/r7b-r1fix-full.log`, with 0 `not ok`.
+
+**Not fixed in this PR, left in the review comments:**
+- claude version pinning (Medium, a separate change);
+- R24 `ls | wc -l` status (Low);
+- bash rc and git-filter routes (security Low 3, PR-B2 scope);
+- a comment on background processes (code-reviewer Low).
+
+**Size:** about 140 changed lines on top of +392/-10, still under 800.
+
+Deviation (implement): rows R31-R33 renamed R34-R36 (R31/R32 already name copy-out rows).

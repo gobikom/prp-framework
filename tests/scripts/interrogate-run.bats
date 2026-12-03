@@ -261,16 +261,34 @@ no_p7() { [ ! -e "${1:-$OUT}/p7.log" ] && [ ! -e "${1:-$OUT}/evidence.json" ]; }
   grep -qx 'netdev=1' "$S/.probe/p7"; [ "$(cat "$S/.probe/cred-keys")" != unreadable ]; [ ! -e "$OUT/guard/cred" ]
 }
 
-# agent-devops#1467 (r7b PR-B1) tool namespace rows (plan interrogate-r7b1-toolns-20261203-1730, BC1-BC9).
-@test 'R30 tool-ns: a namespace that cannot be set up exits 2, so a wrapped hook blocks; a started command keeps its status' {
-  T=$BATS_TEST_TMPDIR; mkdir -p "$T/g/cred" "$T/h/.claude"; P=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh
-  tn() { run env HOME="$1" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "$2"; }
+# agent-devops#1467 (r7b PR-B1) tool namespace rows (plan interrogate-r7b1-toolns-20261203-1730, BC1-BC9 and
+# its "R1 re-plan" rows F1-F8). Failing-side rows run a mutated COPY of scripts/review: production code has no
+# test switch for them.
+# mutant [FILE SED]: copy scripts/review to ${MDIR:-$T/m}/review, apply SED to interrogate/FILE (it must change
+# the file), and point RUN at the copy.
+mutant() {
+  local M=${MDIR:-$T/m}; mkdir -p "$M"; cp -a "$REPO_ROOT/scripts/review" "$M/"; RUN=$M/review/interrogate/run.sh
+  [ "$#" = 0 ] && return 0
+  sed -i "$2" "$M/review/interrogate/$1"
+  cmp -s "$REPO_ROOT/scripts/review/interrogate/$1" "$M/review/interrogate/$1" && { echo "mutant: sed did not change $1" >&2; return 1; }
+  return 0
+}
+# tn HOME CMD: run tool-ns.sh directly with a temp guard dir.
+tn() { run env HOME="$1" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" "$2"; }
+
+@test 'R30 tool-ns: setup failure and a dead command exit 2, so a wrapped hook blocks; statuses 0-125 pass through' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; P=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh
   tn "$T/h" 'exit 7'; [ "$status" -eq 7 ]; tn "$T/h" 'exit 1'; [ "$status" -eq 1 ]; tn "$T/h" 'exit 2'; [ "$status" -eq 2 ]
+  tn "$T/h" 'exit 125'; [ "$status" -eq 125 ]
   tn "$T/h" 'echo out'; [ "$status" -eq 0 ]; [ "$output" = out ]
   tn "$T/h" 'test -e /proc/self/fd/3 && echo open || echo closed'; [ "$output" = closed ]
   run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash -c 'echo in | /usr/bin/bash "$1" cat' _ "$P"; [ "$output" = in ]
-  # bwrap cannot create the tmpfs mount point under an uncreatable HOME: setup fails before the command runs
-  tn /nonexistent-tool-ns/h 'touch "$1"'; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: namespace setup failed'* ]]
+  # F3: a command killed by a signal, or any status 126-255, becomes 2 (claude blocks a hook only on 2)
+  tn "$T/h" 'kill -9 $$'; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: status 137 mapped to 2'* ]]
+  tn "$T/h" 'exit 200'; [ "$status" -eq 2 ]
+  # F5: HOME under a regular file: bwrap cannot create the tmpfs mount point for any uid, the command never runs
+  : > "$T/file"; tn "$T/file/h" "touch $T/ran0"; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: namespace setup failed'* ]]
+  [ ! -e "$T/ran0" ]
   # HOME unset, the guard log unset or relative, or a wrong argument count: refused with 2 before any command runs
   run env -u HOME PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "touch $T/ran1"; [ "$status" -eq 2 ]; [ ! -e "$T/ran1" ]
   run env -u PRP_INTERROGATE_GUARD_LOG HOME="$T/h" /usr/bin/bash "$P" "touch $T/ran2"; [ "$status" -eq 2 ]; [ ! -e "$T/ran2" ]
@@ -284,10 +302,55 @@ no_p7() { [ ! -e "${1:-$OUT}/p7.log" ] && [ ! -e "${1:-$OUT}/evidence.json" ]; }
   grep -qx 'argc-rc=2' "$S/.probe/toolns-argc"
 }
 
-@test 'R25 a tool namespace that cannot start voids before claude starts' {
-  PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1 go --chela-model none; final 'void — tool namespace probe failed'
-  [[ ${lines[-1]} == *'(tool-ns: expected 1 arg, got 2'* ]]
+# R25a-d: each probe check fails on its own (F1, F2); claude never starts and no credential is left behind.
+probe_void() {
+  go --chela-model none; final 'void — tool namespace probe failed'
+  [[ ${lines[-1]} == *"$1"* ]] || { echo "got: ${lines[-1]}" >&2; return 1; }
   [ ! -e "$S/.probe" ]; [ ! -e "$OUT/guard/cred" ]
+}
+
+@test 'R25a a tool-ns.sh that makes no PID namespace voids before claude starts' {
+  mutant tool-ns.sh 's/ --unshare-pid//; s| --proc /proc||'; probe_void 'probe: pid namespace not fresh'
+}
+
+@test 'R25b a tool-ns.sh that does not hide the .claude dir voids before claude starts' {
+  mutant tool-ns.sh 's| --tmpfs "$HOME/.claude"||'; probe_void '/.claude not empty or unreadable'
+}
+
+@test 'R25c a tool-ns.sh that does not hide the credential dir voids before claude starts' {
+  mutant tool-ns.sh 's| --tmpfs "${L%/\*}/cred"||'; probe_void 'probe: credential dir not empty or unreadable'
+}
+
+@test 'R25d a tool-ns.sh that fails before bwrap voids before claude starts' {
+  mutant tool-ns.sh 's/^set -u$/set -u; echo "tool-ns: mutant refuses" >\&2; exit 1/'; probe_void '(tool-ns: mutant refuses'
+}
+
+@test 'R34 the settings hook command, run through tool-ns.sh, blocks unless the guard itself allows' {
+  mutant; go --chela-model none; final 'done'
+  G=$T/m/review/interrogate/guard-hook.py; P=$T/m/review/interrogate/tool-ns.sh; mkdir -p "$T/g/cred" "$T/h/.claude"
+  cmd=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$OUT/settings.json")
+  [[ $cmd == *"$G"* ]]
+  hk() { [ -z "$1" ] || printf '%s\n' "$1" > "$G"; run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "$cmd"; }
+  hk 'import sys; sys.exit(0)'; [ "$status" -eq 0 ]
+  hk 'import sys; sys.exit(1)'; [ "$status" -eq 2 ]
+  hk 'import os, signal; os.kill(os.getpid(), signal.SIGKILL)'; [ "$status" -eq 2 ]
+  rm -- "$G"; hk ''; [ "$status" -eq 2 ]
+}
+
+@test 'R35 killing tool-ns.sh leaves no orphan command behind' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; tok=tnorphan$$x$BATS_TEST_NUMBER; pat="${tok:0:1}[${tok:1:1}]${tok:2}"
+  HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" \
+    "exec -a $tok sleep 30" > /dev/null 2>&1 3>&- &
+  pid=$!
+  for _ in $(seq 50); do grep -qas "$pat" /proc/[0-9]*/cmdline && break; sleep 0.1; done
+  grep -qas "$pat" /proc/[0-9]*/cmdline
+  kill -KILL "$pid"
+  for _ in $(seq 30); do grep -qas "$pat" /proc/[0-9]*/cmdline || break; sleep 0.1; done
+  ! grep -qas "$pat" /proc/[0-9]*/cmdline
+}
+
+@test 'R36 an install path claude would split (a space or " -") voids before anything starts' {
+  MDIR="$T/a -b" mutant; go --chela-model none; final 'void — unsafe install path'; [ ! -e "$S" ]
 }
 
 @test 'C2b-M2 a symlinked out parent: the guard log path is the canonical one' {

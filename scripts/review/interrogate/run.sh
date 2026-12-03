@@ -34,9 +34,9 @@
 # in claude's profile only, at $HOME/.claude/.credentials.json and under claude's read-write $GD bind
 # ($GD/cred); chela's and P7's profiles have no path to $GD/cred. It is removed, and checked gone, once
 # claude and chela have both exited (a leftover voids the run); a whole copy found elsewhere under $OUT is
-# deleted and voids the run. Still open: claude and every tool it starts can read that access token while
-# claude runs (at most its remaining lifetime, about 8 h), so a copy a claude tool republishes into the
-# shared $GD while claude runs is reachable by chela; a partial or re-encoded copy is not detected; and a
+# deleted and voids the run. Still open: claude and its in-process tools (Read, Grep, Glob, Write, Edit) can
+# read that access token while claude runs, for at most its remaining lifetime (about 8 h); Bash tools and the
+# guard hook cannot (r7b). So a copy an in-process tool republishes into the shared $GD while claude runs is reachable by chela; a partial or re-encoded copy is not detected; and a
 # SIGKILL of this script skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
 # voids the run (fail closed). The guard log is
 # forgeable from inside: a consistency check.
@@ -44,11 +44,12 @@
 # with $HOME/.claude and the credential dir hidden, so they cannot open /proc/<claude>/*. In-process tools
 # (Read, Grep, Glob, Write, Edit) are not namespaced and stream.jsonl stays claude's stdout, so the verdict is
 # still advisory only. Nothing at run time proves claude honours CLAUDE_CODE_SHELL_PREFIX beyond the probe of
-# tool-ns.sh itself and the R24/R25 contract rows.
+# tool-ns.sh itself and the R24/R25 contract rows. A SIGKILL of tool-ns.sh itself still ends the command with
+# 137 to claude (non-blocking for a hook); a kill of anything inside maps to 2.
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
-# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_CREDDIR, FAIL_CREDSUM (R22), FAIL_TOOLNS (R25)};
+# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_CREDDIR, FAIL_CREDSUM (R22)};
 # PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
 set -uo pipefail
 umask 077
@@ -153,6 +154,9 @@ exit_once() {  # a forked child that has not exec'd yet inherits the traps: it m
 final() { exit_once "$1"; }
 trap 'exit_once "void — unexpected exit"' EXIT
 trap 'exit_once "void — interrupted"' INT TERM HUP
+# claude splits CLAUDE_CODE_SHELL_PREFIX at " -", so a tool-ns.sh path holding a space would make every hook exit
+# 127 (non-blocking). Only plain path characters are allowed; checked before anything starts.
+[[ $HERE =~ ^/[A-Za-z0-9._/-]+$ ]] || final "void — unsafe install path"
 { [ -f "$BRIEF_FILE" ] && [ -r "$BRIEF_FILE" ] && [ -s "$BRIEF_FILE" ]; } || final "skipped — brief missing"
 BRIEF_BYTES=$(LC_ALL=C wc -c < "$BRIEF_FILE") || final "skipped — brief missing"
 [ "$BRIEF_BYTES" -le 65536 ] || final "skipped — brief too large"
@@ -265,13 +269,16 @@ python3 -I -c 'import json, shlex, sys; json.dump({"hooks": {"PreToolUse": [{"ma
   "$HERE/guard-hook.py" "$OUT/settings.json" || final "void — settings not written"
 SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
 # r7b: every tool command, the guard hook included, runs through tool-ns.sh (one argv, claude 2.1.334). The
-# probe runs it once inside this sandbox before claude starts: pid 1 must be bwrap and both hidden dirs empty.
+# probe runs it once inside this sandbox before claude starts: its PID namespace must differ from this
+# sandbox's (which already has its own, so pid 1 = bwrap alone proves nothing), and both hidden dirs be empty.
 SB+=(--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh")
-TNP=('test "$(cat /proc/1/comm)" = bwrap || { echo "probe: pid 1 is not bwrap"; exit 1; }
+TNP='o=${PRP_INTERROGATE_OUTER_PIDNS:-}; i=$(readlink /proc/self/ns/pid)
+test -n "$o" && test -n "$i" && test "$o" != "$i" || { echo "probe: pid namespace not fresh"; exit 1; }
+test "$(cat /proc/1/comm)" = bwrap || { echo "probe: pid 1 is not bwrap"; exit 1; }
 h=$(ls -A "$HOME/.claude") && test -z "$h" || { echo "probe: $HOME/.claude not empty or unreadable"; exit 1; }
-c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }')
-[ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS:-}" = 1 ] && TNP+=(extra)  # tool-ns.sh refuses argc != 1
-timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >"$OUT/probe.log" 2>&1 \
+c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }'
+timeout -k 5 30 bwrap "${SB[@]}" -- /usr/bin/bash -c 'PRP_INTERROGATE_OUTER_PIDNS=$(readlink /proc/self/ns/pid) exec "$1" "$2"' \
+  _ "$HERE/tool-ns.sh" "$TNP" >"$OUT/probe.log" 2>&1 \
   || final "void — tool namespace probe failed ($(head -c 200 -- "$OUT/probe.log" 2>/dev/null | tr -c '[:print:]' ' '))"
 
 GPT="none"; CH_ARGS=()
