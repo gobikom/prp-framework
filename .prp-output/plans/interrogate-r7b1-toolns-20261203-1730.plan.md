@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 runner: bats
 mode: full
 ---
