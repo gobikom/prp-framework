@@ -40,6 +40,11 @@
 # SIGKILL of this script skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
 # voids the run (fail closed). The guard log is
 # forgeable from inside: a consistency check.
+# r8 (agent-devops#1467, PR-B2a): claude gets no credential file at all: the access token is handed over once, on a
+# pipe (fd 9, CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR), drained by claude at start, so no path, fd or env value
+# inside yields it later; $GD/cred is an empty tmpfs in claude's profile too. $HOME is read-only for Bash tools
+# (tool-ns.sh; PRP_INTERROGATE_TOOL_RW lists the writable dirs) and the login-shell start-up files are an empty file
+# in claude's profile, so a tool cannot plant code claude's shell reads. Accepted residual: /tmp is not private.
 # r7b (agent-devops#1467): Bash tool commands and the guard hook run under tool-ns.sh in their own PID namespace
 # with $HOME/.claude and the credential dir hidden, so they cannot open /proc/<claude>/*. In-process tools
 # (Read, Grep, Glob, Write, Edit) are not namespaced and stream.jsonl stays claude's stdout, so the verdict is
@@ -224,6 +229,10 @@ CRED_SZ=$(stat -c %s -- "$GD/cred/.credentials.json" 2>/dev/null) && [[ $CRED_SZ
   && CRED_SUM=$(sha256sum < "$GD/cred/.credentials.json" 2>/dev/null) && CRED_SUM=${CRED_SUM%% *} \
   && [[ $CRED_SUM =~ ^[0-9a-f]{64}$ ]] && [ "${PRP_INTERROGATE_RUN_TEST_FAIL_CREDSUM:-}" != 1 ] \
   || { CRED_SUM=""; final "void — credentials not usable (credential copy not fingerprinted)"; }
+# r8: the access token for claude's one-shot pipe, held in a shell variable (never exported, never in argv).
+TOK=$(python3 -I -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["claudeAiOauth"]["accessToken"])' \
+  "$GD/cred/.credentials.json" 2>/dev/null); [ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOKENPIPE:-}" = 1 ] && TOK=""
+[ -n "$TOK" ] || final "void — credentials not usable (token pipe not prepared)"
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
 CO=$(cd "$REPO" && bash "$HERE/../review-clone.sh" create "$PR" "$HEAD" 2>"$OUT/clone.log") || final "void — clone failed"
 R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_ID=//p' <<<"$CO")
@@ -257,7 +266,10 @@ PROF+=(--ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
      --setenv PRP_INTERROGATE_SCRATCH "$S" --setenv PRP_INTERROGATE_ROOT "$R")
 # B1/F1 (agent-devops#1463): only claude's profile gets the per-run credential; chela's profile hides the
 # credential dir under its read-write $GD bind, so neither chela nor its commands can read the copy.
-SB=("${PROF[@]}" --ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json")
+SB=("${PROF[@]}" --tmpfs "$GD/cred" --setenv CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR 9
+    --setenv PRP_INTERROGATE_TOOL_RW "$S:$GD:$OUT/cargo-target")
+: > "$OUT/empty" || final "void — profile stand-in not prepared"
+for f in .bash_profile .bash_login .profile .bashrc .bash_logout; do SB+=(--ro-bind "$OUT/empty" "$HOME/$f"); done
 CSB=("${PROF[@]}" --tmpfs "$GD/cred")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
@@ -275,9 +287,12 @@ SB+=(--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh")
 TNP='o=${PRP_INTERROGATE_OUTER_PIDNS:-}; i=$(readlink /proc/self/ns/pid)
 test -n "$o" && test -n "$i" && test "$o" != "$i" || { echo "probe: pid namespace not fresh"; exit 1; }
 test "$(cat /proc/1/comm)" = bwrap || { echo "probe: pid 1 is not bwrap"; exit 1; }
-h=$(ls -A "$HOME/.claude") && test -z "$h" || { echo "probe: $HOME/.claude not empty or unreadable"; exit 1; }
-c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }'
-timeout -k 5 30 bwrap "${SB[@]}" -- /usr/bin/bash -c 'PRP_INTERROGATE_OUTER_PIDNS=$(readlink /proc/self/ns/pid) exec "$1" "$2"' \
+h=$(ls -A "$HOME/.claude" 2>/dev/null) && test -z "$h" || { echo "probe: $HOME/.claude not empty or unreadable"; exit 1; }
+c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred" 2>/dev/null) && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }
+( : > "$HOME/.tns-w" ) 2>/dev/null && { echo "probe: HOME writable in tool namespace"; exit 1; }
+exit 0'
+timeout -k 5 30 bwrap "${SB[@]}" -- /usr/bin/bash -c 'PRP_INTERROGATE_OUTER_PIDNS=$(readlink /proc/self/ns/pid) "$1" "$2"; r=$?
+test ! -e "$HOME/.tns-w" || { echo "probe: HOME write leaked"; exit 1; }; exit $r' \
   _ "$HERE/tool-ns.sh" "$TNP" >"$OUT/probe.log" 2>&1 \
   || final "void — tool namespace probe failed ($(head -c 200 -- "$OUT/probe.log" 2>/dev/null | tr -c '[:print:]' ' '))"
 
@@ -324,9 +339,9 @@ window_open
 setsid nice -n 19 timeout "$TMO" bwrap "${SB[@]}" -- "${ULIM[@]}" claude -p "$PROMPT" --model "$SESSION_MODEL" \
   --tools Agent,Task,Bash,Read,Grep,Glob,Write,Edit --setting-sources "" --strict-mcp-config \
   --settings "$OUT/settings.json" --add-dir "$S" --permission-mode bypassPermissions \
-  --output-format stream-json --verbose > "$OUT/stream.jsonl" 2> "$OUT/stderr.log" < /dev/null &
+  --output-format stream-json --verbose > "$OUT/stream.jsonl" 2> "$OUT/stderr.log" < /dev/null 9< <(printf %s "$TOK") &
 [ "${PRP_INTERROGATE_RUN_TEST_LAUNCH_GAP:-}" = 1 ] && { : > "$OUT/launch.gap"; sleep 2; }
-KPID=$!; window_close
+KPID=$!; window_close; TOK=""
 wait "$KPID"; rc=$?; KPID=""
 echo "exit=$rc" > "$OUT/exit.txt"
 if [ -n "$CPID" ]; then
