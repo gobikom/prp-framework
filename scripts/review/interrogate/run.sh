@@ -261,8 +261,10 @@ CSB=("${PROF[@]}" --tmpfs "$GD/cred")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
 
+# "|| exit 2": a guard that cannot start or dies (python3 missing 127, start failure 1, killed 137) still
+# blocks; claude treats any hook status but 2 as non-blocking (R1 #319)
 python3 -I -c 'import json, sys; json.dump({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type":
-  "command", "command": "python3 -I " + sys.argv[1], "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
+  "command", "command": "python3 -I " + sys.argv[1] + " || exit 2", "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
   "$HERE/guard-hook.py" "$OUT/settings.json" || final "void — settings not written"
 SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
 # r7': every tool command, the guard hook included, runs through tool-ns.sh (one argv, claude 2.1.334). The

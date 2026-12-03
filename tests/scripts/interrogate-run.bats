@@ -104,7 +104,7 @@ only_path() {
   go --chela-model none; final 'done'
   python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); assert list(s)==["hooks"] and list(s["hooks"])==["PreToolUse"], s
 h=s["hooks"]["PreToolUse"]; assert len(h)==1 and h[0]["matcher"]=="*", h
-c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2],"timeout":30}], c' \
+c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2]+" || exit 2","timeout":30}], c' \
     "$OUT/settings.json" "$REPO_ROOT/scripts/review/interrogate/guard-hook.py"
 }
 

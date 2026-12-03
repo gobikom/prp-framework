@@ -157,7 +157,7 @@ matched() {
   g 'rm x'; [ "$status" -eq 2 ]; python3 -I -c 'import json,sys; json.loads(sys.argv[1])' "$output"
 }
 @test 'G37 tools other than Bash, Agent, Task and the read/write set deny' {
-  payload '{"tool_name": "Read", "tool_input": {}}'; [ "$status" -eq 0 ]; [ -z "$output" ]
+  payload '{"tool_name": "Read", "tool_input": {"file_path": "/etc/x"}}'; [ "$status" -eq 0 ]; [ -z "$output" ]
   payload '{"tool_name": "Monitor", "tool_input": {}}'; [ "$status" -eq 2 ]
 }
 
@@ -316,7 +316,8 @@ sig_guard() {
 }
 
 @test 'C1-2 Read, Grep, Glob, Write and Edit are allowed and not logged' {
-  for t in Read Grep Glob Write Edit; do agent "$t" '{"file_path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]; done
+  for t in Read Grep Write Edit; do agent "$t" '{"file_path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]; done
+  agent Glob '{"pattern": "x*", "path": "/etc/x"}'; [ "$status" -eq 0 ]; [ -z "$output" ]  # Glob needs a pattern (R1 #319)
   [ ! -e "$LOG" ]
 }
 
@@ -609,4 +610,51 @@ ups() { printf '../%.0s' $(seq "$1"); }
 @test 'G-B8-14 a 5000-entry search tree is scanned in under 5 s and allowed' {
   b8; for d in $(seq 50); do mkdir -p "$R/t/$d"; (cd "$R/t/$d" && touch $(seq 99)); done
   s=${EPOCHREALTIME/./}; fallow Grep "$R" pattern=x "path=$R/t"; [ $(( (${EPOCHREALTIME/./} - s) / 1000 )) -lt 5000 ]
+}
+# R1 fix (plan interrogate-r7-r1fix-20261203-1600, BC16-BC26): the verdict holds for the lexical reading too,
+# and a payload shape the guard does not recognise is never allowed. fr RAW_JSON: the guard on a raw payload.
+fr() { run --separate-stderr env HOME="$H" bash -c 'printf %s "$1" | python3 -I "$2"' _ "$1" "$G8"; }
+frdeny() { fr "$1"; [ "$status" -eq 2 ] && [[ $stderr == *"$2"* ]] || { echo "not denied ($2): $1: $stderr" >&2; return 1; }; }
+
+@test 'G-B8-15 a .. after a link denies when the lexical reading enters a protected tree' {
+  b8; mkdir -p "$S/t/u"; ln -s "$S/t/u" "$S/m"; ln -s /proc/self/fd "$S/fd"; ln -s "$H/.claude" "$S/l2"
+  fdeny Read "$R" "file_path=$S/m/../fd/0"; fdeny Read "$R" "file_path=$S/m/../l2/.credentials.json"
+  fdeny Write "$R" "file_path=$S/m/../l2/x.json"; fdeny Grep "$R" pattern=x "path=$S/m/../l2"
+  fdeny Glob "$R" "path=$S/m/.." 'pattern=l2/*.json'; fdeny Read "$S/m" file_path=../l2/x.json
+}
+@test 'G-B8-16 the host /dev/log/../fd/0 and /dev/ptmx/../fd/1 forms deny when those are links' {
+  b8; n=0
+  for p in /dev/log/../fd/0 /dev/ptmx/../fd/1; do
+    [ -L "${p%%/../*}" ] || continue; n=$((n + 1)); fdeny Read / "file_path=$p"
+  done
+  [ "$n" -gt 0 ] || skip 'neither /dev/log nor /dev/ptmx is a symlink here'
+}
+@test 'G-B8-17 a missing, renamed, empty or non-string path key, or a bad Glob pattern, denies' {
+  b8
+  for t in Read Write Edit; do
+    frdeny "{\"tool_name\": \"$t\", \"cwd\": \"$R\", \"tool_input\": {}}" 'no file path'
+    frdeny "{\"tool_name\": \"$t\", \"cwd\": \"$R\", \"tool_input\": {\"filePath\": \"/proc/1/environ\"}}" 'no file path'
+    for v in '""' 5 '["a"]' null; do
+      frdeny "{\"tool_name\": \"$t\", \"cwd\": \"$R\", \"tool_input\": {\"file_path\": $v}}" 'malformed payload: file_path'
+    done
+  done
+  frdeny "{\"tool_name\": \"Glob\", \"cwd\": \"$R\", \"tool_input\": {}}" 'malformed payload: pattern'
+  frdeny "{\"tool_name\": \"Glob\", \"cwd\": \"$R\", \"tool_input\": {\"pattern\": 5}}" 'malformed payload: pattern'
+  frdeny "{\"tool_name\": \"Glob\", \"cwd\": \"$R\", \"tool_input\": {\"pattern\": \"*\", \"path\": []}}" 'malformed payload: path'
+  frdeny "{\"tool_name\": \"Grep\", \"cwd\": \"$R\", \"tool_input\": {\"pattern\": \"x\", \"path\": 5}}" 'malformed payload: path'
+}
+@test 'G-B8-18 a relative path needs an absolute cwd; absolute paths and the no-path searches stay allowed' {
+  b8; echo hi > "$R/a/f.md"
+  for c in '' ', "cwd": "rel"' ', "cwd": 5'; do
+    frdeny "{\"tool_name\": \"Read\"$c, \"tool_input\": {\"file_path\": \"a/f.md\"}}" 'malformed payload: cwd'
+    frdeny "{\"tool_name\": \"Grep\"$c, \"tool_input\": {\"pattern\": \"x\"}}" 'malformed payload: cwd'
+    frdeny "{\"tool_name\": \"Glob\"$c, \"tool_input\": {\"pattern\": \"*.md\"}}" 'malformed payload: cwd'
+  done
+  fr "{\"tool_name\": \"Read\", \"tool_input\": {\"file_path\": \"$R/a/f.md\"}}"; [ "$status" -eq 0 ]
+  fallow Glob "$R" 'pattern=**/*.md'; fallow Grep "$R" pattern=hi; fallow Read "$R/a" file_path=../a/f.md
+}
+@test 'G-B8-19 the hook command maps any guard status but 0 to 2 (a crashed or missing guard blocks)' {
+  grep -q '" || exit 2"' "$REPO_ROOT/scripts/review/interrogate/run.sh"
+  run bash -c 'python3 -I /nonexistent/guard-hook.py || exit 2'; [ "$status" -eq 2 ]
+  run bash -c 'python3 -I -c "import os, signal; os.kill(os.getpid(), signal.SIGKILL)" || exit 2'; [ "$status" -eq 2 ]
 }

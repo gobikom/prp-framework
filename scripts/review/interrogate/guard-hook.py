@@ -24,8 +24,14 @@ alternative's literal dir prefix (over 64 alternatives denies; a '..' after a wi
 with no path is checked at its cwd. Grep and Glob recurse, so their search root must not be an ancestor of
 a root, and a no-follow scan of it (at most SCAN_MAX entries) denies on any symlink whose walk enters or
 holds a root. A non-object tool_input, or no usable guard log path, denies.
+Each path is checked in two readings, and either one denying denies: the raw walk above (the kernel's
+"l/.." = the parent of l's target) and its normpath (claude's file tools resolve "X/.." lexically before
+they open). A path key that is present but not a non-empty string, a Read/Write/Edit with no path key, a
+Glob without a string pattern, or a relative path without an absolute cwd denies (malformed payload).
 B8 checks the path when the hook runs, not when the tool opens it: a racing Bash command can swap a
-symlink between the two (residual r7').
+symlink between the two (residual r7'). The scan checks each link's own target, not the tree behind a
+benign directory link (repos carry links such as .prp); ripgrep does not follow links by default, and a
+Read of any name found that way is walked again here.
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -362,18 +368,28 @@ def scan(root, roots):
     r = holds_root(real, roots)
     if r:
         raise B8("search path holds a protected tree (%s)" % r)
-    if not exists or not stat.S_ISDIR(os.lstat(real).st_mode):
-        return
-    n = 0
     def fail(e):
         raise B8("search tree cannot be scanned (%s)" % type(e).__name__)
+    def is_link(p):
+        try:
+            return stat.S_ISLNK(os.lstat(p).st_mode)
+        except OSError as e:
+            fail(e)
+    if not exists:
+        return
+    try:
+        if not stat.S_ISDIR(os.lstat(real).st_mode):
+            return
+    except OSError as e:
+        fail(e)
+    n = 0
     for d, dirs, files in os.walk(real, onerror=fail, followlinks=False):
         for name in dirs + files:
             n += 1
             if n > SCAN_MAX:
                 raise B8("search tree too large to check (over %d entries)" % SCAN_MAX)
             p = os.path.join(d, name)
-            if os.path.islink(p):
+            if is_link(p):
                 try:
                     t, _ = walk(p, roots)
                 except B8 as e:
@@ -425,32 +441,47 @@ def file_tool(tool, inp, cwd):
     """B8 for Read/Grep/Glob/Write/Edit (see the module docstring); None = not denied."""
     if not isinstance(inp, dict):
         return tool, True, "tool_input", "malformed payload: tool_input", {}
-    base = cwd if isinstance(cwd, str) and cwd.startswith("/") else "/"
-    # never normpath before the walk: "l/.." is the parent of l's target, not l's parent (#314 R2 payload)
-    full = lambda p: os.path.join(base, os.path.expanduser(p))
-    paths = [inp[k] for k in FILE_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    # a shape the guard does not recognise is never allowed (R1 #319): a path key must be a non-empty str
+    bad = next((k for k in FILE_KEYS if k in inp and not (isinstance(inp[k], str) and inp[k])), None)
+    if bad:
+        return tool, True, bad, "malformed payload: %s" % bad, {}
+    paths = [inp[k] for k in FILE_KEYS if k in inp]
+    if tool in ("Read", "Write", "Edit") and not paths:
+        return tool, True, "tool_input", "malformed payload: no file path", {}
+    if tool == "Glob" and not (isinstance(inp.get("pattern"), str) and inp["pattern"]):
+        return tool, True, "pattern", "malformed payload: pattern", {}
+    base = cwd if isinstance(cwd, str) and cwd.startswith("/") else None
+    def full(p):
+        # never normpath before the walk: "l/.." is the parent of l's target, not l's parent (#314 R2 payload)
+        p = os.path.expanduser(p)
+        if not p.startswith("/") and base is None:
+            raise B8("malformed payload: cwd")
+        return os.path.join(base or "/", p)
     roots = denied_roots()
     if roots is None:
         return tool, True, "guard-log", "B8 guard log path unavailable", {}
-    cur = (paths or [base])[0]
+    cur = (paths or [str(base)])[0]
     try:
         searches = []
-        if tool == "Glob" and isinstance(inp.get("pattern"), str):
-            anchor = full(inp["path"]) if isinstance(inp.get("path"), str) and inp["path"] else base
+        if tool == "Glob":
+            anchor = full(inp["path"] if "path" in inp else ".")  # Glob with no path searches its cwd
             for alt in brace_alts(inp["pattern"]):
                 cur = alt
                 searches.append(os.path.join(anchor, os.path.expanduser(glob_prefix(alt))))
         elif tool == "Grep" and not paths:
-            searches.append(base)  # Grep with no path searches its cwd
+            searches.append(full("."))  # Grep with no path searches its cwd
         for p in paths + searches:
             cur = p
-            r = in_root(os.path.normpath(full(p)), roots)  # the lexical form ("/proc/x", "~/.claude") first
-            if r:
-                raise B8("file path into a protected tree (%s)" % r)
-            if tool in ("Grep", "Glob"):
-                scan(full(p), roots)
-            else:
-                walk(full(p), roots)
+            # D1: the kernel reading (raw walk) and the lexical reading (claude's path.resolve, then the
+            # kernel) are both checked; either one denying denies
+            for f in dict.fromkeys((full(p), os.path.normpath(full(p)))):
+                r = in_root(os.path.normpath(f), roots)  # the lexical form ("/proc/x", "~/.claude") first
+                if r:
+                    raise B8("file path into a protected tree (%s)" % r)
+                if tool in ("Grep", "Glob"):
+                    scan(f, roots)
+                else:
+                    walk(f, roots)
     except B8 as e:
         return tool, True, str(cur)[:80], str(e), {"match_context": str(cur)[:200]}
     return tool, None, None, "", {}
@@ -608,6 +639,6 @@ if __name__ == "__main__":
                          "decision": "deny", "matched": "internal-error",
                          "match_context": type(e).__name__}, True)
         except BaseException:
-            pass
+            warn("internal-error record not logged")
         deny("internal error (%s)" % type(e).__name__, "internal-error")
     os._exit(0)
