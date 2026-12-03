@@ -210,21 +210,37 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+sys.argv[2
   [[ $stderr != *'credential copy not removed'* ]]
 }
 
-@test 'R28b a whole credential copy moved into scratch voids; a same-size decoy does not' {
+# no_p7 [DIR]: the run voided before P7 started (P7 alone writes p7.log; evidence.json comes after it).
+no_p7() { [ ! -e "${1:-$OUT}/p7.log" ] && [ ! -e "${1:-$OUT}/evidence.json" ]; }
+
+@test 'R28b a whole credential copy moved into scratch is deleted and voids before P7; a same-size decoy does not' {
   conf STUB_CREDCOPY=whole; go --chela-model none; final 'void — credential copy not removed'
-  [[ $stderr == *'credential copy found outside the credential dir'* ]]
+  [[ $stderr == *'credential copy found outside the credential dir'* ]]; [[ $stderr == *"credential copy deleted: $S/stash.bin"* ]]
+  [ ! -e "$S/stash.bin" ]; no_p7
   O=$BATS_TEST_TMPDIR/o2; : > "$BIN/stub.conf"; conf STUB_CREDCOPY=decoy; O=$O go --chela-model none; O=$O final 'done — verdict=valid'
+  [ -s "$O/scratch/stash.bin" ]; [[ $stderr != *'credential copy deleted'* ]]
+}
+
+@test 'R28u a whole credential copy at mode 000 is made readable, matched, deleted and voids before P7' {
+  conf STUB_CREDCOPY=unreadable; go --chela-model none; final 'void — credential copy not removed'
+  [[ $stderr == *"credential copy deleted: $S/stash.bin"* ]]; [ ! -e "$S/stash.bin" ]; no_p7
+}
+
+@test 'R28d a scan that cannot finish (a mode-000 dir under scratch) voids before P7' {
+  conf STUB_CREDCOPY=lockeddir; go --chela-model none; chmod u+rwx "$S/locked" 2>/dev/null || true
+  final 'void — credential copy not removed'; [[ $stderr == *'(or scan incomplete)'* ]]; no_p7
 }
 
 @test 'R28 a credential copy cleanup cannot remove voids the run and names it on stderr' {
   printf '#!/bin/sh\nfor a; do case $a in */guard/cred) exit 1;; esac; done\nexec /usr/bin/rm "$@"\n' > "$BIN/rm"; chmod +x "$BIN/rm"
   go --chela-model none; final 'void — credential copy not removed'; [[ $stderr == *"credential copy not removed: "*guard/cred* ]]
-  [[ $stderr == *'interrogate: drop_cred: rm credential dir'* ]]
+  [[ $stderr == *'interrogate: drop_cred: rm credential dir'* ]]; no_p7
 }
 
-@test 'R28c a whole credential copy under a name with a backslash and a newline still voids' {
+@test 'R28c a whole credential copy under a name with a backslash and a newline is deleted and voids' {
   conf STUB_CREDCOPY=oddname; go --chela-model none; final 'void — credential copy not removed'
-  [[ $stderr == *'credential copy found outside the credential dir'* ]]
+  [[ $stderr == *'credential copy found outside the credential dir'* ]]; [[ $stderr == *'credential copy deleted: '*"\\\\b\\nc.bin"* ]]
+  [ -z "$(find "$S" -maxdepth 1 -name 'a*c.bin')" ]; no_p7
 }
 
 @test 'R31 a copy-out that fails voids with the file it could not copy' {
@@ -296,7 +312,7 @@ plant() {
   for _ in $(seq 150); do [ "$(pgrep -fc "$tok")" -ge 2 ] && break; sleep 0.2; done
   [ "$(pgrep -fc "$tok")" -ge 2 ]; t0=$SECONDS; kill -TERM "$rp"; wait "$rp" || true; (( SECONDS - t0 < 15 ))
   [ "$(grep -c '^INTERROGATE: ' "$T/o")" = 1 ]; [ "$(tail -n1 "$T/o")" = 'INTERROGATE: void — interrupted' ]
-  sleep 1; [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]
+  sleep 1; [ "$(pgrep -fc "$tok")" = 0 ]; [ ! -e "$OUT/chela-work" ]; [ ! -e "$OUT/guard/cred" ]
 }
 
 @test 'C2b-S2 settings.json is read-only inside the sandbox' {

@@ -16,8 +16,8 @@
 # precondition voids (claude missing: skipped; chela missing: gpt-sol skipped) before the child starts.
 # $OUT is canonicalised once; $OUT/guard is created here and guard.log is a fresh 0600 file, one link.
 # Host steps: inside a dir a sandbox can write, the host writes only before that sandbox starts, reads
-# only after every sandbox exited and only a path checked -f and ! -L, and deletes only with rm -rf
-# after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
+# only after every sandbox exited and only a path checked -f and ! -L, and restores permissions (chmod u+)
+# and deletes (rm -rf; rm -f for a credential copy the scan matched) only after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
 # $OUT/chela (chela's outputs arrive as capped bytes on a pipe, chela-adversary.sh). The scratch
 # commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host; it runs after the
 # credential copy is removed, in its own profile without network, so planted repo config reads nothing. The brief
@@ -32,10 +32,12 @@
 # inside can send what it reads. r6' (agent-devops#1463): the only claude credential inside is a per-run,
 # access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), readable
 # in claude's profile only, at $HOME/.claude/.credentials.json and under claude's read-write $GD bind
-# ($GD/cred); chela's and P7's profiles hide $GD/cred. It is removed, and checked gone, once claude and
-# chela have both exited (a leftover voids the run). claude and every tool it starts can still read that
-# access token while claude runs (at most its remaining lifetime, about 8 h), and a SIGKILL of this script
-# skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
+# ($GD/cred); chela's and P7's profiles have no path to $GD/cred. It is removed, and checked gone, once
+# claude and chela have both exited (a leftover voids the run); a whole copy found elsewhere under $OUT is
+# deleted and voids the run. Still open: claude and every tool it starts can read that access token while
+# claude runs (at most its remaining lifetime, about 8 h), so a copy a claude tool republishes into the
+# shared $GD while claude runs is reachable by chela; a partial or re-encoded copy is not detected; and a
+# SIGKILL of this script skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
 # voids the run (fail closed). The guard log is
 # forgeable from inside: a consistency check. r7: stream.jsonl is claude's stdout; sandboxed tools can
 # rewrite it in place through /proc/<claude>/fd/1, so the verdict is advisory only (agent-devops#1467).
@@ -102,18 +104,23 @@ drop_cred() {  # remove the per-run credential copy and check it is gone; a left
   fi
   # A whole copy moved or copied elsewhere under the out dir (scratch included) is found by size, then by a hash
   # of its CONTENT read on stdin: no file name ever reaches the comparison, so a name holding a backslash or a
-  # newline cannot hide a match. A find that fails, or a candidate that cannot be read, counts as a leftover.
-  # Partial or re-encoded copies of the token are residual r6'.
+  # newline cannot hide a match. Every match is deleted and checked gone, and the run still voids. A candidate
+  # that stays unreadable after one chmod u+r, or a find that fails, counts as a leftover. Every sandbox has
+  # exited, so nothing can swap a path between the hash and the rm; find -type f never follows a symlink.
+  # Paths are printed %q-escaped, never contents. Partial or re-encoded copies of the token are residual r6'.
   [ -n "$CRED_SUM" ] || return 0
   local f h hit=0 st=""
   # find prints absolute paths ($OUT is canonical), so the trailing status record can never be a path.
   while IFS= read -r -d '' f; do
     case $f in find-rc=*) st=$f; continue;; esac
-    if h=$(sha256sum < "$f" 2>/dev/null); then
-      [ "${h%% *}" = "$CRED_SUM" ] && hit=1
-    else
-      hit=1
+    if ! h=$(sha256sum < "$f" 2>/dev/null); then
+      chmod u+r -- "$f" 2>/dev/null
+      h=$(sha256sum < "$f" 2>/dev/null) || { hit=1; printf 'interrogate: drop_cred: unreadable candidate: %q\n' "$f" >&2; continue; }
     fi
+    [ "${h%% *}" = "$CRED_SUM" ] || continue
+    hit=1; rm -f -- "$f" 2>/dev/null
+    if [ -e "$f" ] || [ -L "$f" ]; then printf 'interrogate: credential copy not removed: %q\n' "$f" >&2
+    else printf 'interrogate: drop_cred: credential copy deleted: %q\n' "$f" >&2; fi
   done < <(find "$OUT" -xdev -type f -size "${CRED_SZ}c" -print0 2>/dev/null; printf 'find-rc=%s\0' "$?")
   # A status other than 0, or none at all, means the scan did not finish.
   [ "$st" = "find-rc=0" ] || hit=1
@@ -200,8 +207,10 @@ except SystemExit:
 except BaseException as e:
     bad(type(e).__name__)
 PY
-case $? in 0) ;; 4) final "void — credentials expire before the run ends";;
-  *) final "void — credentials not usable ($(head -n 1 -- "$OUT/cred-derive.log" 2>/dev/null | tr -cd 'A-Za-z0-9 _.-' | cut -c1-80))";; esac
+CRC=$?
+case $CRC in 0) ;; 4) final "void — credentials expire before the run ends";;
+  *) WHY=$(head -n 1 -- "$OUT/cred-derive.log" 2>/dev/null | tr -cd 'A-Za-z0-9 _.-' | cut -c1-80)
+     final "void — credentials not usable (${WHY:-exit status $CRC})";; esac
 # Size and hash of the copy, for drop_cred's scan (internal only, never printed).
 CRED_SZ=$(stat -c %s -- "$GD/cred/.credentials.json" 2>/dev/null) && [[ $CRED_SZ =~ ^[1-9][0-9]*$ ]] \
   && CRED_SUM=$(sha256sum < "$GD/cred/.credentials.json" 2>/dev/null) && CRED_SUM=${CRED_SUM%% *} \
@@ -306,7 +315,7 @@ if [ -n "$CPID" ]; then
 fi
 
 # drop_cred (agent-devops#1463): the credential lives only as long as claude's own sandbox. It is removed (and
-# checked gone) here, once claude and chela have both been reaped, before P7 runs anything a tool may have
+# checked gone) here, once claude and chela have both exited, before P7 runs anything a tool may have
 # planted in S/wt (a git clean filter, V2-5).
 drop_cred || final "void — credential copy not removed"
 [ "${PRP_INTERROGATE_RUN_TEST_TOUCH_AUTHOR:-}" = 1 ] && touch "$REPO/.interrogate-touch"
@@ -314,7 +323,8 @@ drop_cred || final "void — credential copy not removed"
 # P7: commit the scratch work inside the sandbox (repo config written from inside never runs on the host)
 P7T=${PRP_INTERROGATE_P7_TIMEOUT:-300}; [[ $P7T =~ ^[0-9]+$ ]] || P7T=300
 # P7 gets its own profile: no credential bind (it is already removed), the credential dir hidden, no network,
-# so a planted filter has nothing to read and nowhere to send it.
+# so a planted filter has nothing to read and nowhere to send it. bwrap recreates the --tmpfs mountpoint, an empty
+# $OUT/guard/cred, on the host for P7's lifetime; cleanup removes it.
 P7B=("${PROF[@]}" --tmpfs "$GD/cred" --bind "$S" "$S" --unshare-net
      --setenv PATH /usr/bin --chdir "$S/wt")
 SHA=$(timeout -k 10 "$P7T" bwrap "${P7B[@]}" -- "${ULIM[@]}" /usr/bin/bash -c 'test -d .git && ! test -L .git && git -c core.hooksPath=/dev/null \
