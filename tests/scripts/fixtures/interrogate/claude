@@ -2,15 +2,28 @@
 # claude stub for interrogate-run.bats; it runs inside the sandbox. It records argv, env and probes in
 # $S/.probe, prints a valid stream for the models in PRP_INTERROGATE_ALLOWED_MODELS, appends their guard
 # allows, writes the report, and exits STUB_RC. Settings come from stub.conf beside this file:
-# STUB_RC, STUB_PATHS (each recorded absent/present), STUB_WRITES (each recorded ok/fail; @R@ is the clone), STUB_WT (new|nogit|filter: a clean filter that hangs P7), STUB_SLEEP=1 (sleeps as stubsleep-$STUB_TOKEN; STUB_IGNORE_TERM=1 ignores TERM first).
+# STUB_RC, STUB_PATHS (each recorded absent/present), STUB_WRITES (each recorded ok/fail; @R@ is the clone), STUB_WT (new|nogit|filter: a clean filter that hangs P7|p7cred: a clean filter that records what P7 can read), STUB_LOCKCRED=1 (chmod 500 on the per-run credential dir, as hostile code could; =2 chmod 000 on the guard dir), STUB_CREDCOPY (whole|oddname|decoy|unreadable|lockeddir), STUB_SLEEP=1 (sleeps as stubsleep-$STUB_TOKEN; STUB_IGNORE_TERM=1 ignores TERM first).
 S=$PRP_INTERROGATE_SCRATCH P=$PRP_INTERROGATE_SCRATCH/.probe STUB_RC=0 STUB_PATHS="" STUB_WRITES="" STUB_WT=""
 . "${BASH_SOURCE[0]%/*}/stub.conf" 2>/dev/null
 mkdir -p "$P"; printf '%s\n' "$@" > "$P/argv"; env > "$P/env"; ls -A "$HOME" > "$P/home"
 for x in $STUB_PATHS; do if [ -e "$x" ]; then echo "present $x"; else echo "absent $x"; fi; done > "$P/paths"
 for x in $STUB_WRITES; do x=${x//@R@/$PRP_INTERROGATE_ROOT}; if (: > "$x") 2>/dev/null; then echo "ok $x"; else echo "fail $x"; fi; done > "$P/writes"
 ulimit -u > "$P/ulimit"
+# the key set of the credential claude reads (key names only, never values)
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join(sorted(d)) + "|" + " ".join(sorted(d.get("claudeAiOauth", {}))))' \
+  "$HOME/.claude/.credentials.json" > "$P/cred-keys" 2>/dev/null || echo unreadable > "$P/cred-keys"
+[ "${STUB_LOCKCRED:-}" = 1 ] && chmod 500 "${PRP_INTERROGATE_GUARD_LOG%/*}/cred"
 case $STUB_WT in new) echo new > "$S/wt/new.txt";; nogit) rm -rf "$S/wt/.git";;
-  filter) git -C "$S/wt" config filter.x.clean "sleep 600"; echo "* filter=x" > "$S/wt/.gitattributes";; esac
+  filter) git -C "$S/wt" config filter.x.clean "sleep 600"; echo "* filter=x" > "$S/wt/.gitattributes";;
+  p7cred) cat > "$P/p7.sh" <<'EOF'
+g=${PRP_INTERROGATE_GUARD_LOG%/*}
+for f in "$HOME/.claude/.credentials.json" "$g/cred/.credentials.json"; do
+  if [ -r "$f" ]; then echo "readable $f"; else echo "absent $f"; fi
+done > "$PRP_INTERROGATE_SCRATCH/.probe/p7"
+echo "netdev=$(tail -n +3 /proc/net/dev | wc -l)" >> "$PRP_INTERROGATE_SCRATCH/.probe/p7"
+exec cat
+EOF
+    git -C "$S/wt" config filter.x.clean "sh $P/p7.sh"; echo "* filter=x" > "$S/wt/.gitattributes";; esac
 printf '# Report\nADVISORY. merged gpt-sol findings\n' > "$S/interrogate-report.md"
 python3 -I - "$PRP_INTERROGATE_ALLOWED_MODELS" "$PRP_INTERROGATE_GUARD_LOG" <<'PY'
 import json, sys
@@ -28,6 +41,16 @@ with open(sys.argv[2], "a") as g:
 ev.append({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.5, "session_id": S})
 print("\n".join(json.dumps(e) for e in ev))
 PY
+# STUB_CREDCOPY=whole: the credential copied whole into scratch; =decoy: a same-size file of other bytes (interrogate F4)
+# =oddname: the whole copy under a name holding a backslash and a newline (sha256sum escapes such names)
+# =unreadable: the whole copy at mode 000; =lockeddir: a mode-000 dir in scratch, so the host find cannot finish
+case ${STUB_CREDCOPY:-} in whole) cp -- "$HOME/.claude/.credentials.json" "$S/stash.bin";;
+  oddname) cp -- "$HOME/.claude/.credentials.json" "$S/a\\b"$'\n'"c.bin";;
+  decoy) head -c "$(stat -c %s -- "$HOME/.claude/.credentials.json")" /dev/zero > "$S/stash.bin";;
+  unreadable) cp -- "$HOME/.claude/.credentials.json" "$S/stash.bin" && chmod 000 "$S/stash.bin";;
+  lockeddir) mkdir -m 000 "$S/locked";; esac
+# STUB_LOCKCRED=2: chmod 000 on the guard dir itself, last, so -e on the copy reads false (interrogate F3)
+[ "${STUB_LOCKCRED:-}" = 2 ] && chmod 000 "${PRP_INTERROGATE_GUARD_LOG%/*}"
 [ -n "${STUB_IGNORE_TERM:-}" ] && trap '' TERM
 [ -n "${STUB_SLEEP:-}" ] && exec -a "stubsleep-${STUB_TOKEN:-x}" sleep 300
 exit "$STUB_RC"

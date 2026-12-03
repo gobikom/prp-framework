@@ -6,18 +6,21 @@
 # and exits 0 (2 on bad arguments). ADVISORY output: never paste it into a PR comment (ops#144).
 #
 # Invariant: the child (claude, its adversaries, everything they start) sees only: read-only /usr, the
-# named /etc files, R (the private clone), the claude/bats package roots, this script dir, the credential
-# file, $OUT/settings.json and $OUT/chela; read-write S=$OUT/scratch, $OUT/guard and $OUT/cargo-target, a
-# private /tmp and $HOME. chela gets the same base profile without S, $OUT/chela or settings.json, plus its
+# named /etc files, R (the private clone), the claude/bats package roots, this script dir, the per-run
+# access-token-only credential copy (claude only), $OUT/settings.json and $OUT/chela; read-write
+# S=$OUT/scratch, $OUT/guard and $OUT/cargo-target, a private /tmp and $HOME. chela gets the same base
+# profile without S, $OUT/chela, settings.json or the credential copy ($OUT/guard/cred is an empty tmpfs
+# there), plus its
 # package root, the codex-auth dir and the hook adapter read-only and $OUT/chela-work read-write. The env
 # is the --setenv whitelist (chela also gets CHELA_HOME and its own TMPDIR/SCRATCH). A failing
 # precondition voids (claude missing: skipped; chela missing: gpt-sol skipped) before the child starts.
 # $OUT is canonicalised once; $OUT/guard is created here and guard.log is a fresh 0600 file, one link.
 # Host steps: inside a dir a sandbox can write, the host writes only before that sandbox starts, reads
-# only after every sandbox exited and only a path checked -f and ! -L, and deletes only with rm -rf
-# after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
+# only after every sandbox exited and only a path checked -f and ! -L, and restores permissions (chmod u+)
+# and deletes (rm -rf; rm -f for a credential copy the scan matched) only after every sandbox exited. Every other host write after a start goes to $OUT or the runner-owned
 # $OUT/chela (chela's outputs arrive as capped bytes on a pipe, chela-adversary.sh). The scratch
-# commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host. The brief
+# commit (P7) runs inside the sandbox, so repo config in S/wt never executes on the host; it runs after the
+# credential copy is removed, in its own profile without network, so planted repo config reads nothing. The brief
 # (--brief-file, default brief.md here) is read capped at 64 KiB and never executed: it becomes the head
 # of claude's prompt; missing, empty, holding a NUL or over the cap is skipped before any sandbox starts,
 # never truncated.
@@ -26,14 +29,23 @@
 # are writable; settings.json is read-only); r3 removed: every unreadable payload denies (C1); r4
 # repo-config execution is neutralised by the env and local config, and host git never runs on a
 # sandbox-written repo; r5 guard false positives; r6 the network is open (the model API needs it): code
-# inside can send what it reads; the secrets inside are the read-only claude credential file and, for
-# chela, the codex-auth dir. A torn guard.log line voids the run (fail closed). The guard log is
+# inside can send what it reads. r6' (agent-devops#1463): the only claude credential inside is a per-run,
+# access-token-only copy (no refresh token, no mcpOAuth; voids if it expires before TMO + 300 s), readable
+# in claude's profile only, at $HOME/.claude/.credentials.json and under claude's read-write $GD bind
+# ($GD/cred); chela's and P7's profiles have no path to $GD/cred. It is removed, and checked gone, once
+# claude and chela have both exited (a leftover voids the run); a whole copy found elsewhere under $OUT is
+# deleted and voids the run. Still open: claude and every tool it starts can read that access token while
+# claude runs (at most its remaining lifetime, about 8 h), so a copy a claude tool republishes into the
+# shared $GD while claude runs is reachable by chela; a partial or re-encoded copy is not detected; and a
+# SIGKILL of this script skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
+# voids the run (fail closed). The guard log is
 # forgeable from inside: a consistency check. r7: stream.jsonl is claude's stdout; sandboxed tools can
 # rewrite it in place through /proc/<claude>/fd/1, so the verdict is advisory only (agent-devops#1467).
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
-# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6)}; PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
+# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_CREDDIR, FAIL_CREDSUM (R22)};
+# PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
 set -uo pipefail
 umask 077
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -51,14 +63,14 @@ while [ $# -gt 0 ]; do
 done
 MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -sd, -)
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
-   && $TMO =~ ^[0-9]+[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
+   && $TMO =~ ^0*[1-9][0-9]{0,5}[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
-for f in timing.json stream.jsonl guard scratch settings.json chela chela-work; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
+for f in timing.json stream.jsonl guard scratch settings.json chela chela-work cred-derive.log p7.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
 # then cleans up, then prints the one INTERROGATE line. A second entry returns at once.
-FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING=""
+FINAL_DONE=0 ARMED=0 KPID="" CPID="" CLONE_ID="" S="" PENDING="" CRED_LEFT=0 CRED_SUM="" CRED_SZ=""
 alive() { local p; for p in $KPID $CPID; do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups (both start under setsid;
   # a group may not exist yet if the child has not reached setsid, so the PID is signalled too)
@@ -73,9 +85,53 @@ reap() {  # TERM, up to 10 s, then KILL, to claude's and chela's process groups 
 # real trap is re-armed and a pending signal runs the funnel, so reap always knows what to kill.
 window_open() { trap 'PENDING=1' INT TERM HUP; }
 window_close() { trap 'exit_once "void — interrupted"' INT TERM HUP; [ -z "$PENDING" ] || exit_once "void — interrupted"; }
+drop_cred() {  # remove the per-run credential copy and check it is gone; a leftover sets CRED_LEFT (returns 1)
+  # Same-uid code inside may have chmod-ed the dir or its parent, so permissions are restored first (never through
+  # a symlink): with $OUT/guard at mode 000, -e on the copy is false while the copy stays. Errors are not
+  # discarded: they go to stderr (paths only, never file contents).
+  local err
+  if [ -d "$OUT/guard" ] && [ ! -L "$OUT/guard" ]; then
+    err=$(chmod u+rwx -- "$OUT/guard" 2>&1) || echo "interrogate: drop_cred: chmod guard dir: $err" >&2
+  fi
+  if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ]; then
+    if [ ! -L "$OUT/guard/cred" ]; then
+      err=$(chmod -R u+rwx -- "$OUT/guard/cred" 2>&1) || echo "interrogate: drop_cred: chmod credential dir: $err" >&2
+    fi
+    err=$(rm -rf -- "$OUT/guard/cred" 2>&1) || echo "interrogate: drop_cred: rm credential dir: $err" >&2
+  fi
+  if [ -e "$OUT/guard/cred" ] || [ -L "$OUT/guard/cred" ] || { [ -e "$OUT/guard" ] && ! ls -A -- "$OUT/guard" >/dev/null 2>&1; }; then
+    CRED_LEFT=1; echo "interrogate: credential copy not removed: $OUT/guard/cred" >&2; return 1
+  fi
+  # A whole copy moved or copied elsewhere under the out dir (scratch included) is found by size, then by a hash
+  # of its CONTENT read on stdin: no file name ever reaches the comparison, so a name holding a backslash or a
+  # newline cannot hide a match. Every match is deleted and checked gone, and the run still voids. A candidate
+  # that stays unreadable after one chmod u+r, or a find that fails, counts as a leftover. Every sandbox has
+  # exited, so nothing can swap a path between the hash and the rm; find -type f never follows a symlink.
+  # Paths are printed %q-escaped, never contents. Partial or re-encoded copies of the token are residual r6'.
+  [ -n "$CRED_SUM" ] || return 0
+  local f h hit=0 st=""
+  # find prints absolute paths ($OUT is canonical), so the trailing status record can never be a path.
+  while IFS= read -r -d '' f; do
+    case $f in find-rc=*) st=$f; continue;; esac
+    if ! h=$(sha256sum < "$f" 2>/dev/null); then
+      chmod u+r -- "$f" 2>/dev/null
+      h=$(sha256sum < "$f" 2>/dev/null) || { hit=1; printf 'interrogate: drop_cred: unreadable candidate: %q\n' "$f" >&2; continue; }
+    fi
+    [ "${h%% *}" = "$CRED_SUM" ] || continue
+    hit=1; rm -f -- "$f" 2>/dev/null
+    if [ -e "$f" ] || [ -L "$f" ]; then printf 'interrogate: credential copy not removed: %q\n' "$f" >&2
+    else printf 'interrogate: drop_cred: credential copy deleted: %q\n' "$f" >&2; fi
+  done < <(find "$OUT" -xdev -type f -size "${CRED_SZ}c" -print0 2>/dev/null; printf 'find-rc=%s\0' "$?")
+  # A status other than 0, or none at all, means the scan did not finish.
+  [ "$st" = "find-rc=0" ] || hit=1
+  [ "$hit" = 0 ] && return 0
+  CRED_LEFT=1; echo "interrogate: credential copy found outside the credential dir (or scan incomplete)" >&2; return 1
+}
 cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "$ARMED" = 1 ] || return 0
   [ "${PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP:-}" = 1 ] && { : > "$OUT/cleanup.started"; sleep 3; }
+  # The per-run credential never outlives the run (agent-devops#1463); a leftover voids it (exit_once).
+  drop_cred
   rm -rf -- "$OUT/cargo-target" "$OUT/chela-work"
   [ -d "$S" ] && find "$S" -name CACHEDIR.TAG -printf '%h\0' 2>/dev/null | xargs -0 -r rm -rf --
   [ -z "$CLONE_ID" ] || (cd "$REPO" && bash "$HERE/../review-clone.sh" remove "$PR" "$CLONE_ID") >/dev/null 2>&1 \
@@ -87,7 +143,8 @@ exit_once() {  # a forked child that has not exec'd yet inherits the traps: it m
   [ "$FINAL_DONE" = 1 ] && return 0
   FINAL_DONE=1; trap '' INT TERM HUP
   reap; cleanup
-  printf 'INTERROGATE: %s\n' "$1"; trap - EXIT; exit 0
+  local msg=$1; [ "$CRED_LEFT" = 1 ] && msg="void — credential copy not removed"
+  printf 'INTERROGATE: %s\n' "$msg"; trap - EXIT; exit 0
 }
 final() { exit_once "$1"; }
 trap 'exit_once "void — unexpected exit"' EXIT
@@ -101,6 +158,7 @@ command -v claude >/dev/null 2>&1 || final "skipped — claude CLI not found"
 mkdir -p -- "$OUT" && OUT=$(realpath -e -- "$OUT") || final "void — out dir not usable"
 git -C "$OUT" rev-parse --is-inside-work-tree >/dev/null 2>&1 && final "void — out dir inside a git work tree"
 command -v bwrap >/dev/null 2>&1 || final "void — bwrap unavailable"
+command -v timeout >/dev/null 2>&1 || final "void — timeout missing"
 LIBS=(--symlink usr/bin /bin --symlink usr/lib /lib); [ -d /usr/lib64 ] && LIBS+=(--symlink usr/lib64 /lib64)
 NPROC=$(( $(ps -L -u "$(id -u)" --no-headers | wc -l) + 600 ))
 ULIM=(/usr/bin/bash -c 'ulimit -u "$1" || exit 1; shift; exec "$@"' -- "$NPROC")
@@ -116,6 +174,48 @@ GD=$OUT/guard; LOG=$GD/guard.log; S=$OUT/scratch
   || final "void — guard log not prepared"
 
 ARMED=1
+# B1-B3 (agent-devops#1463, r6): a per-run copy of the credential with only the access token. The refresh token,
+# its expiry and any mcpOAuth block never enter a sandbox. It prints nothing (values never reach output).
+case $TMO in *h) TMO_S=$(( 10#${TMO%h} * 3600 ));; *m) TMO_S=$(( 10#${TMO%m} * 60 ));; *s) TMO_S=$(( 10#${TMO%s} ));;
+  *) TMO_S=$(( 10#$TMO ));; esac
+[ "${PRP_INTERROGATE_RUN_TEST_FAIL_CREDDIR:-}" = 1 ] && : > "$GD/cred"  # test-only: mkdir below then fails
+mkdir -m 700 -- "$GD/cred" 2>/dev/null || final "void — credentials not usable (credential dir not created)"
+# Its stderr (cred-derive.log) carries a reason word or an exception type name only, never a value.
+python3 -I - "$CRED" "$GD/cred/.credentials.json" "$TMO_S" >/dev/null 2>"$OUT/cred-derive.log" <<'PY'
+import json, math, os, sys, time
+KEEP = ("accessToken", "expiresAt", "scopes", "subscriptionType", "subscriptionTypeSource", "rateLimitTier",
+        "accountUuid", "organizationUuid")
+def bad(why):
+    sys.stderr.write(why + "\n")
+    sys.exit(3)
+try:
+    with open(sys.argv[1], "rb") as f:
+        o = json.loads(f.read(1 << 20))["claudeAiOauth"]
+    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
+        bad("no access token")
+    exp = o.get("expiresAt")
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or not math.isfinite(exp):
+        bad("expiresAt not a finite number")
+    if not exp / 1000 > time.time() + int(sys.argv[3]) + 300:
+        sys.exit(4)
+    d = {"claudeAiOauth": {k: o[k] for k in KEEP if k in o}}
+    fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+except SystemExit:
+    raise
+except BaseException as e:
+    bad(type(e).__name__)
+PY
+CRC=$?
+case $CRC in 0) ;; 4) final "void — credentials expire before the run ends";;
+  *) WHY=$(head -n 1 -- "$OUT/cred-derive.log" 2>/dev/null | tr -cd 'A-Za-z0-9 _.-' | cut -c1-80)
+     final "void — credentials not usable (${WHY:-exit status $CRC})";; esac
+# Size and hash of the copy, for drop_cred's scan (internal only, never printed).
+CRED_SZ=$(stat -c %s -- "$GD/cred/.credentials.json" 2>/dev/null) && [[ $CRED_SZ =~ ^[1-9][0-9]*$ ]] \
+  && CRED_SUM=$(sha256sum < "$GD/cred/.credentials.json" 2>/dev/null) && CRED_SUM=${CRED_SUM%% *} \
+  && [[ $CRED_SUM =~ ^[0-9a-f]{64}$ ]] && [ "${PRP_INTERROGATE_RUN_TEST_FAIL_CREDSUM:-}" != 1 ] \
+  || { CRED_SUM=""; final "void — credentials not usable (credential copy not fingerprinted)"; }
 bash "$HERE/timing.sh" stamp "$OUT/timing.json" interrogate_start >/dev/null 2>&1
 CO=$(cd "$REPO" && bash "$HERE/../review-clone.sh" create "$PR" "$HEAD" 2>"$OUT/clone.log") || final "void — clone failed"
 R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_ID=//p' <<<"$CO")
@@ -126,7 +226,7 @@ R=$(sed -n 's/^REVIEW_CLONE=//p' <<<"$CO"); CLONE_ID=$(sed -n 's/^REVIEW_CLONE_I
   && git -C "$S/wt" config core.hooksPath /dev/null && git -C "$S/wt" config core.fsmonitor false; } >/dev/null 2>&1 \
   || final "void — scratch worktree not prepared"
 
-# PROF: the profile shared by claude and chela; SB (claude, P7) and CSB (chela) extend it separately
+# PROF: the profile shared by claude and chela; SB (claude), CSB (chela) and P7B (scratch commit) extend it separately
 source "$HERE/../resolve-pkg-root.sh"
 PROF=(--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --clearenv
     --ro-bind /usr /usr "${LIBS[@]}" --dev /dev --proc /proc --size 268435456 --tmpfs /tmp --size 268435456 --tmpfs "$HOME")
@@ -139,7 +239,7 @@ mount_tool() {  # mount_tool CMD ARRAY: bind CMD's package root (and its bin dir
   TOOL_BIN=${bin%/*}; into+=(--ro-bind "$root" "$root")
   [[ $TOOL_BIN == "$root"* ]] || into+=(--ro-bind "$TOOL_BIN" "$TOOL_BIN")
 }
-PROF+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
+PROF+=(--ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
      --bind "$GD" "$GD" --bind "$OUT/cargo-target" "$OUT/cargo-target"
      --setenv HOME "$HOME" --setenv LANG C.UTF-8 --setenv TMPDIR "$S/tmp" --setenv USER "${USER:-$(id -un)}"
      --setenv CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS 0 --setenv GIT_OPTIONAL_LOCKS 0 --setenv GIT_TERMINAL_PROMPT 0
@@ -147,7 +247,10 @@ PROF+=(--ro-bind "$CRED" "$CRED" --ro-bind "$R" "$R" --ro-bind "$HERE" "$HERE"
      --setenv CARGO_TARGET_DIR "$OUT/cargo-target" --setenv CARGO_BUILD_JOBS 2
      --setenv PRP_INTERROGATE_ALLOWED_MODELS "$MODELS" --setenv PRP_INTERROGATE_GUARD_LOG "$LOG"
      --setenv PRP_INTERROGATE_SCRATCH "$S" --setenv PRP_INTERROGATE_ROOT "$R")
-SB=("${PROF[@]}"); CSB=("${PROF[@]}")
+# B1/F1 (agent-devops#1463): only claude's profile gets the per-run credential; chela's profile hides the
+# credential dir under its read-write $GD bind, so neither chela nor its commands can read the copy.
+SB=("${PROF[@]}" --ro-bind "$GD/cred/.credentials.json" "$HOME/.claude/.credentials.json")
+CSB=("${PROF[@]}" --tmpfs "$GD/cred")
 mount_tool claude SB || final "void — claude package root not resolvable"
 PATHV=$TOOL_BIN; if mount_tool bats SB; then PATHV+=:$TOOL_BIN; fi
 
@@ -204,19 +307,33 @@ setsid nice -n 19 timeout "$TMO" bwrap "${SB[@]}" -- "${ULIM[@]}" claude -p "$PR
 KPID=$!; window_close
 wait "$KPID"; rc=$?; KPID=""
 echo "exit=$rc" > "$OUT/exit.txt"
-[ -n "$CPID" ] && { wait "$CPID"; CPID=""; GPT="exit=$(sed -n 's/^exit=//p' "$OUT/chela/exit.txt" 2>/dev/null)"; }
+if [ -n "$CPID" ]; then
+  wait "$CPID"; CPID=""
+  # exit=N only when exit.txt held a number: the billing line below reads "exit=*" as a finished chela run
+  GX=$(sed -n 's/^exit=//p' "$OUT/chela/exit.txt" 2>/dev/null | head -n 1)
+  if [[ $GX =~ ^[0-9]+$ ]]; then GPT="exit=$GX"; else GPT="exit status missing"; fi
+fi
 
+# drop_cred (agent-devops#1463): the credential lives only as long as claude's own sandbox. It is removed (and
+# checked gone) here, once claude and chela have both exited, before P7 runs anything a tool may have
+# planted in S/wt (a git clean filter, V2-5).
+drop_cred || final "void — credential copy not removed"
 [ "${PRP_INTERROGATE_RUN_TEST_TOUCH_AUTHOR:-}" = 1 ] && touch "$REPO/.interrogate-touch"
 [ "$(listing)" = "$BEFORE" ] || final "void — author worktree changed"
 # P7: commit the scratch work inside the sandbox (repo config written from inside never runs on the host)
 P7T=${PRP_INTERROGATE_P7_TIMEOUT:-300}; [[ $P7T =~ ^[0-9]+$ ]] || P7T=300
-SHA=$(timeout -k 10 "$P7T" bwrap "${SB[@]}" -- "${ULIM[@]}" /usr/bin/bash -c 'test -d .git && ! test -L .git && git -c core.hooksPath=/dev/null \
+# P7 gets its own profile: no credential bind (it is already removed), the credential dir hidden, no network,
+# so a planted filter has nothing to read and nowhere to send it. bwrap recreates the --tmpfs mountpoint, an empty
+# $OUT/guard/cred, on the host for P7's lifetime; cleanup removes it.
+P7B=("${PROF[@]}" --tmpfs "$GD/cred" --bind "$S" "$S" --unshare-net
+     --setenv PATH /usr/bin --chdir "$S/wt")
+SHA=$(timeout -k 10 "$P7T" bwrap "${P7B[@]}" -- "${ULIM[@]}" /usr/bin/bash -c 'test -d .git && ! test -L .git && git -c core.hooksPath=/dev/null \
   -c core.fsmonitor=false -c commit.gpgsign=false -c user.name=interrogate -c user.email=interrogate@localhost \
   add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=interrogate \
-  -c user.email=interrogate@localhost commit -q --allow-empty -m "interrogate: scratch work" && git rev-parse HEAD' 2>/dev/null)
-[[ $SHA =~ ^[0-9a-f]{40}$ ]] || final "void — scratch commit failed"
+  -c user.email=interrogate@localhost commit -q --allow-empty -m "interrogate: scratch work" && git rev-parse HEAD' 2>"$OUT/p7.log")
+[[ $SHA =~ ^[0-9a-f]{40}$ ]] || final "void — scratch commit failed (see p7.log)"
 for f in "$LOG:guard.log" "$S/interrogate-report.md:interrogate-report.md"; do  # regular files only
-  if [ -f "${f%:*}" ] && [ ! -L "${f%:*}" ]; then cp -- "${f%:*}" "$OUT/${f##*:}"; fi
+  if [ -f "${f%:*}" ] && [ ! -L "${f%:*}" ]; then cp -- "${f%:*}" "$OUT/${f##*:}" || final "void — copy-out failed (${f##*:})"; fi
 done
 python3 -I -c 'import json, sys; json.dump({"scratch_commit": sys.argv[1], "gpt_sol": sys.argv[2],
   "claude_exit": int(sys.argv[3])}, open(sys.argv[4], "w"))' "$SHA" "gpt-sol: $GPT" "$rc" "$OUT/evidence.json"
