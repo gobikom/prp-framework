@@ -514,3 +514,99 @@ g.os.write = w'
 @test 'C2b-B1 the guard allows the exact wait command the runner prompt gives' {
   printf 'echo x\n' > "$S/.chela-wait.sh"; gt "bash $S/.chela-wait.sh"; [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+
+# B8 (agent-devops#1467, r7): plan interrogate-r7-pidns-b8walk-20261203-1410, rows G-B8-1..14 (BC1-BC13 + perf).
+# H is a fake HOME whose .claude holds FAKE JSON only; the credential root is $BATS_TEST_TMPDIR/cred (beside LOG).
+# B8_GUARD overrides the guard under test (the negative control runs G-B8-1 against #314's realpath guard).
+b8() {
+  H=$BATS_TEST_TMPDIR/h; G8=${B8_GUARD:-$GUARD}; mkdir -p "$H/.claude" "$S/x/y" "$R/a/b/c/d/e"
+  printf '{"claudeAiOauth":{"accessToken":"FAKE"}}' > "$H/.claude/.credentials.json"
+}
+# fj TOOL CWD key=value...: the payload JSON. fp: the guard on it, with HOME=$H.
+fj() { python3 -I -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[1], "cwd": sys.argv[2], "tool_input": dict(a.split("=", 1) for a in sys.argv[3:])}))' "$@"; }
+fp() { run --separate-stderr env HOME="$H" bash -c 'printf %s "$1" | python3 -I "$2"' _ "$(fj "$@")" "$G8"; }
+fdeny() { fp "$@"; [ "$status" -eq 2 ] || { echo "not denied: $*: $stderr" >&2; return 1; }; }
+fallow() { fp "$@"; [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "not allowed: $*: $stderr" >&2; return 1; }; }
+ups() { printf '../%.0s' $(seq "$1"); }
+
+@test 'G-B8-1 the #314 R2 payload: a planted link to /proc/1/cwd, read from a deep cwd inside tool-ns.sh, denies' {
+  b8; /usr/bin/bwrap --unshare-pid --dev-bind / / --proc /proc true 2>/dev/null || skip 'bwrap --unshare-pid unavailable'
+  ln -s /proc/1/cwd "$S/x/y/l"; D=$R/a/b/c/d/e
+  # lexically $S/x/y/l/etc/hostname (in no root); walked, l enters /proc. A realpath guard resolves l in its own
+  # namespace (pid 1 = bwrap) and allows: that is the negative control.
+  for f in "$(ups 6)s/x/y/l/etc/hostname" "$(ups 6)s/x/y/l/$(ups 12)${H#/}/.claude/.credentials.json"; do
+    fj Read "$D" "file_path=$f" > "$BATS_TEST_TMPDIR/p.json"
+    run --separate-stderr env HOME="$H" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" \
+      "cd $D && python3 -I $G8 < $BATS_TEST_TMPDIR/p.json"
+    [ "$status" -eq 2 ]
+    python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert r["decision"]=="deny" and r["tool"]=="Read", r' "$LOG"
+  done
+  fj Read "$D" "file_path=$(ups 6)s/x/y/l/etc/hostname" > "$BATS_TEST_TMPDIR/p.json"
+  run --separate-stderr env HOME="$H" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" \
+    "cd $D && python3 -I $G8 < $BATS_TEST_TMPDIR/p.json"
+  [[ $stderr == *'protected tree (/proc)'* ]]
+}
+@test 'G-B8-2 Grep through the planted link denies' {
+  b8; ln -s /proc/1/cwd "$S/x/y/l"; fdeny Grep "$R" pattern=x "path=$S/x/y/l/$(ups 12)${H#/}/.claude"
+}
+@test 'G-B8-3 a Glob literal prefix through the planted link denies' {
+  b8; ln -s /proc/1/cwd "$S/x/y/l"; fdeny Glob "$R" "path=$S/x/y" "pattern=l/$(ups 12)${H#/}/.claude/*.json"
+}
+@test 'G-B8-4 a Glob wildcard segment through a planted link denies' {
+  b8; ln -s /proc/1/root "$S/x/l"; fdeny Glob "$R" "path=$S/x" "pattern=*/${H#/}/.claude/*"
+  [[ $stderr == *'search tree holds a link'* ]]
+}
+@test 'G-B8-5 Grep with no path at a cwd whose tree holds a link into HOME/.claude denies' {
+  b8; ln -s "$H/.claude" "$R/a/cl"; fdeny Grep "$R" pattern=accessToken
+  rm "$R/a/cl"; ln -s "$BATS_TEST_TMPDIR/cred" "$R/a/cr"; fdeny Grep "$R" pattern=x
+}
+@test 'G-B8-6 a link chain into /proc is followed hop by hop and denies' {
+  b8; ln -s "$S/b" "$S/a"; ln -s /proc/self/root "$S/b"; fdeny Read "$R" "file_path=$S/a/etc/hostname"
+  fdeny Grep "$R" pattern=x "path=$S/a"
+}
+@test 'G-B8-7 literal protected paths and .. forms into them deny for every file tool and key' {
+  b8; mkdir -p "$BATS_TEST_TMPDIR/cred"
+  for t in Read Write Edit; do
+    fdeny $t / file_path=/proc/self/environ; fdeny $t / "file_path=$H/.claude/.credentials.json"
+    fdeny $t / "file_path=$BATS_TEST_TMPDIR/cred/.credentials.json"; fdeny $t "$S" "file_path=../cred/x"
+    fdeny $t / "file_path=~/.claude/x"; fdeny $t / "file_path=$S/../h/.claude/x"
+  done
+  fdeny Read / "notebook_path=/proc/1/environ"; fdeny Grep / pattern=x path=/proc/1
+}
+@test 'G-B8-8 an ancestor of a protected root as a search path denies' {
+  b8; for p in / "$H" "$BATS_TEST_TMPDIR" /home "${H%/*}"; do fdeny Grep "$R" pattern=x "path=$p"; done
+  fdeny Glob "$R" path=/ 'pattern=*'; fdeny Grep "$H" pattern=x; [[ $stderr == *'holds a protected tree'* ]]
+}
+@test 'G-B8-9 a benign relative in-tree link is read and searched' {
+  b8; mkdir -p "$R/codex/x" "$R/p/q"; echo hi > "$R/codex/x/f"; ln -s ../../codex/x "$R/p/q/l"
+  fallow Read "$R" "file_path=$R/p/q/l/f"; fallow Read "$R/p/q" file_path=l/f; fallow Grep "$R" pattern=hi "path=$R"
+  fallow Grep "$R" pattern=hi; fallow Glob "$R" "path=$R" 'pattern=**/*'; fallow Edit "$R" "file_path=$R/p/q/l/f"
+}
+@test 'G-B8-10 an absolute link outside the protected roots, dangling or not, is allowed' {
+  b8; ln -s /home/b8-nonexistent/repos/y "$R/abs"; ln -s /usr/share "$R/usr"
+  fallow Read "$R" "file_path=$R/abs/f"; fallow Grep "$R" pattern=x "path=$R"; fallow Read "$R" "file_path=$R/new/f"
+  fallow Read "$R" "file_path=$R/usr/../share"; fallow Write "$R" "file_path=$R/a/new.txt"
+}
+@test 'G-B8-11 a link loop, more than 40 links, and an unreadable component deny' {
+  b8; ln -s "$S/lo2" "$S/lo1"; ln -s "$S/lo1" "$S/lo2"; fdeny Read "$R" "file_path=$S/lo1/f"
+  for i in $(seq 0 41); do ln -s "$S/h$((i + 1))" "$S/h$i"; done; : > "$S/h42"
+  fdeny Read "$R" "file_path=$S/h0"; [[ $stderr == *'too many links'* ]]
+  for i in $(seq 0 39); do ln -s "$S/k$((i + 1))" "$S/k$i"; done; : > "$S/k40"; fallow Read "$R" "file_path=$S/k0"
+  mkdir -p "$S/z/w" "$R/a/q/w"; chmod 000 "$S/z" "$R/a/q"
+  fdeny Read "$R" "file_path=$S/z/w/f"; fdeny Grep "$R" pattern=x "path=$R/a"
+  chmod 700 "$S/z" "$R/a/q"
+}
+@test 'G-B8-12 a non-object tool_input, or no usable guard log path, denies' {
+  b8; for i in '"x"' '[]' 'null' '5'; do
+    run --separate-stderr env HOME="$H" bash -c 'printf %s "$1" | python3 -I "$2"' _ "{\"tool_name\": \"Read\", \"cwd\": \"/\", \"tool_input\": $i}" "$G8"
+    [ "$status" -eq 2 ]
+  done
+  PRP_INTERROGATE_GUARD_LOG= fdeny Read "$R" "file_path=$R/x.sh"; PRP_INTERROGATE_GUARD_LOG=guard.log fdeny Read "$R" "file_path=$R/x.sh"
+}
+@test 'G-B8-13 the TOCTOU residual r7-prime is stated in the run.sh header' {
+  grep -q "r7′" "$REPO_ROOT/scripts/review/interrogate/run.sh"
+}
+@test 'G-B8-14 a 5000-entry search tree is scanned in under 5 s and allowed' {
+  b8; for d in $(seq 50); do mkdir -p "$R/t/$d"; (cd "$R/t/$d" && touch $(seq 99)); done
+  s=${EPOCHREALTIME/./}; fallow Grep "$R" pattern=x "path=$R/t"; [ $(( (${EPOCHREALTIME/./} - s) / 1000 )) -lt 5000 ]
+}

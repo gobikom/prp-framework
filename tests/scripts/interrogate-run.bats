@@ -86,9 +86,10 @@ only_path() {
 @test 'R9 the env inside is exactly the whitelist' {
   go --chela-model none; final 'done'
   keys=$(sed 's/=.*//' "$S/.probe/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | paste -sd' ' -)
-  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
+  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS CLAUDE_CODE_SHELL_PREFIX GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
   grep -qx 'GIT_OPTIONAL_LOCKS=0' "$S/.probe/env"; grep -qx 'GIT_CONFIG_GLOBAL=/dev/null' "$S/.probe/env"
   grep -qx 'GIT_CONFIG_NOSYSTEM=1' "$S/.probe/env"; grep -qx 'PRP_INTERROGATE_ALLOWED_MODELS=opus,sonnet' "$S/.probe/env"
+  grep -qx "CLAUDE_CODE_SHELL_PREFIX=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" "$S/.probe/env"
   ! grep -qE 'fake-(access|refresh|mcp)' "$S/.probe/env"
 }
 
@@ -258,6 +259,35 @@ no_p7() { [ ! -e "${1:-$OUT}/p7.log" ] && [ ! -e "${1:-$OUT}/evidence.json" ]; }
   conf STUB_WT=p7cred; go --chela-model none; final 'done — verdict=valid'
   [ -s "$S/.probe/p7" ]; [ "$(grep -c '^absent ' "$S/.probe/p7")" -eq 2 ]; ! grep -q '^readable ' "$S/.probe/p7"
   grep -qx 'netdev=1' "$S/.probe/p7"; [ "$(cat "$S/.probe/cred-keys")" != unreadable ]; [ ! -e "$OUT/guard/cred" ]
+}
+
+# agent-devops#1467 (r7') tool namespace rows (plan interrogate-r7-pidns-b8walk-20261203-1410, BC14/BC15).
+@test 'R30 tool-ns: a namespace that cannot be set up exits 2, so a wrapped hook blocks; a started command keeps its status' {
+  T=$BATS_TEST_TMPDIR; mkdir -p "$T/g/cred" "$T/h/.claude"; P=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh
+  tn() { run env HOME="$1" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "$2"; }
+  tn "$T/h" 'exit 7'; [ "$status" -eq 7 ]; tn "$T/h" 'exit 1'; [ "$status" -eq 1 ]; tn "$T/h" 'exit 2'; [ "$status" -eq 2 ]
+  tn "$T/h" 'echo out'; [ "$status" -eq 0 ]; [ "$output" = out ]
+  tn "$T/h" 'test -e /proc/self/fd/3 && echo open || echo closed'; [ "$output" = closed ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash -c 'echo in | /usr/bin/bash "$1" cat' _ "$P"; [ "$output" = in ]
+  # bwrap cannot create the tmpfs mount point under an uncreatable HOME: setup fails before the command runs
+  tn /nonexistent-tool-ns/h 'touch "$1"'; [ "$status" -eq 2 ]; [[ $output == *'tool-ns: namespace setup failed'* ]]
+  # HOME unset, the guard log unset or relative, or a wrong argument count: refused with 2 before any command runs
+  run env -u HOME PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P" "touch $T/ran1"; [ "$status" -eq 2 ]; [ ! -e "$T/ran1" ]
+  run env -u PRP_INTERROGATE_GUARD_LOG HOME="$T/h" /usr/bin/bash "$P" "touch $T/ran2"; [ "$status" -eq 2 ]; [ ! -e "$T/ran2" ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG=guard.log /usr/bin/bash "$P" "touch $T/ran3"; [ "$status" -eq 2 ]; [ ! -e "$T/ran3" ]
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" /usr/bin/bash "$P"; [ "$status" -eq 2 ]
+}
+
+@test 'R24 a tool command runs in its own PID namespace: pid 1 is bwrap, claude is invisible, the credential is hidden' {
+  conf STUB_TOOLNS=1; go --chela-model none; final 'done — verdict=valid'
+  [ "$(cat "$S/.probe/toolns")" = 'pid1=bwrap cv=0 home=0 gd=0' ]; [ "$(cat "$S/.probe/toolns-outer")" -ge 1 ]
+  grep -qx 'argc-rc=2' "$S/.probe/toolns-argc"
+}
+
+@test 'R25 a tool namespace that cannot start voids before claude starts' {
+  PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS=1 go --chela-model none; final 'void — tool namespace probe failed'
+  [[ ${lines[-1]} == *'(tool-ns: expected 1 arg, got 2'* ]]
+  [ ! -e "$S/.probe" ]; [ ! -e "$OUT/guard/cred" ]
 }
 
 @test 'C2b-M2 a symlinked out parent: the guard log path is the canonical one' {

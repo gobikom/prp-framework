@@ -1,5 +1,5 @@
 ---
-status: pending
+status: complete
 runner: bats
 mode: full
 issue: gobikom/agent-devops#1467

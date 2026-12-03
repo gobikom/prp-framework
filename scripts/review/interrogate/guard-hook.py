@@ -10,7 +10,22 @@ and must be a regular file (fstat) before the allow block; after a complete allo
 fsync/close error only warns, so a logged allow is never denied.
 Every other outcome exits 2 with the deny JSON: a deny, an internal error, the time bound, and
 every signal in CAUGHT (all valid signals but KILL/STOP and the non-terminating CHLD/WINCH/URG/CONT).
-Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox).
+Read/Grep/Glob/Write/Edit are allowed unlogged (paths: PR-C sandbox), except B8 (agent-devops#1467, r7).
+
+B8 Invariant: for a Read/Grep/Glob/Write/Edit path the verdict does not depend on which PID or mount
+namespace resolves it. The hook runs inside tool-ns.sh (its own /proc), the tool runs in claude's; the two
+differ only at /proc, $HOME/.claude and the per-run credential dir beside the guard log, and those are the
+protected roots. So the path is walked component by component with lstat/readlink, every symlink is
+followed as a string by this code (never by the kernel), and the walk denies the moment it enters a root,
+before anything inside one is looked up: /proc/<pid>/cwd and friends are never resolved here. A path
+that cannot be walked (a loop, over 40 links, an unreadable component) denies; a missing component ends
+the walk with allow (nothing to open yet). Keys: file_path, path, notebook_path; for Glob each brace
+alternative's literal dir prefix (over 64 alternatives denies; a '..' after a wildcard denies); a Grep
+with no path is checked at its cwd. Grep and Glob recurse, so their search root must not be an ancestor of
+a root, and a no-follow scan of it (at most SCAN_MAX entries) denies on any symlink whose walk enters or
+holds a root. A non-object tool_input, or no usable guard log path, denies.
+B8 checks the path when the hook runs, not when the tool opens it: a racing Bash command can swap a
+symlink between the two (residual r7').
 
 Invariant: a Bash call is allowed only if (a) the argv bash would build for every simple
 command is exactly the token list judged here; (b) every command in TABLE has a plain argv
@@ -276,6 +291,170 @@ def check(words, cwd):
     if rule == "date" and (len(operands) > 1 or any(not o.startswith("+") for o in operands)):
         raise Deny(operands[0], "date takes only a +FORMAT operand")
 
+FILE_KEYS = ("file_path", "path", "notebook_path")
+GLOB_MAX_ALTS, WALK_MAX_LINKS, SCAN_MAX = 64, 40, 200000
+
+class B8(Exception):
+    """A B8 deny: reason text."""
+
+def denied_roots():
+    """B8: the protected roots, each in its lexical and its resolved form (neither form passes /proc, and
+    $HOME/.claude and the credential dir are directories at the same path in both namespaces). None when
+    the guard log path is unset or not absolute: the credential dir cannot be named, so the caller denies."""
+    log = os.environ.get("PRP_INTERROGATE_GUARD_LOG", "")
+    if not log.startswith("/") or os.path.dirname(log) in ("", "/"):
+        return None
+    roots = {"/proc"}
+    for r in (os.path.join(os.path.expanduser("~"), ".claude"), os.path.join(os.path.dirname(log), "cred")):
+        if not r.startswith("/"):
+            return None
+        roots.update((os.path.normpath(r), os.path.realpath(r)))
+    return sorted(roots)
+
+def in_root(p, roots):
+    return next((r for r in roots if p == r or p.startswith(r.rstrip("/") + "/")), None)
+
+def holds_root(p, roots):
+    """p is a strict ancestor of a root (a recursive search from p reaches it)."""
+    return next((r for r in roots if r.startswith(p.rstrip("/") + "/")), None)
+
+def parts(p):
+    return [c for c in p.split("/") if c not in ("", ".")]
+
+def walk(path, roots):
+    """Resolve an absolute path the way the kernel would, but follow each symlink as a string here.
+    Returns (resolved path, exists); raises B8 when the walk enters a root or cannot be completed."""
+    todo, cur, links = parts(path), "/", 0
+    while todo:
+        c = todo.pop(0)
+        if c == "..":
+            cur = os.path.dirname(cur)
+            continue
+        cand = os.path.join(cur, c)
+        r = in_root(cand, roots)
+        if r:
+            raise B8("file path into a protected tree (%s)" % r)
+        try:
+            st = os.lstat(cand)
+        except (FileNotFoundError, NotADirectoryError):
+            return os.path.join(cand, *todo), False  # nothing to open yet; the rest is lexical (r7')
+        except OSError as e:
+            raise B8("file path cannot be walked (%s)" % type(e).__name__)
+        if stat.S_ISLNK(st.st_mode):
+            links += 1
+            if links > WALK_MAX_LINKS:
+                raise B8("file path has too many links")
+            try:
+                t = os.readlink(cand)
+            except OSError as e:
+                raise B8("file path cannot be walked (%s)" % type(e).__name__)
+            if t.startswith("/"):
+                cur = "/"
+            todo = parts(t) + todo
+        else:
+            cur = cand
+    return cur, True
+
+def scan(root, roots):
+    """Grep/Glob recurse: deny a search root that holds a protected root, then a no-follow scan of it that
+    finds a symlink whose walk enters or holds one."""
+    real, exists = walk(root, roots)
+    r = holds_root(real, roots)
+    if r:
+        raise B8("search path holds a protected tree (%s)" % r)
+    if not exists or not stat.S_ISDIR(os.lstat(real).st_mode):
+        return
+    n = 0
+    def fail(e):
+        raise B8("search tree cannot be scanned (%s)" % type(e).__name__)
+    for d, dirs, files in os.walk(real, onerror=fail, followlinks=False):
+        for name in dirs + files:
+            n += 1
+            if n > SCAN_MAX:
+                raise B8("search tree too large to check (over %d entries)" % SCAN_MAX)
+            p = os.path.join(d, name)
+            if os.path.islink(p):
+                try:
+                    t, _ = walk(p, roots)
+                except B8 as e:
+                    raise B8("search tree holds a link into a protected tree: %s" % e)
+                r = holds_root(t, roots)
+                if r:
+                    raise B8("search tree holds a link to an ancestor of a protected tree (%s)" % r)
+
+def brace_alts(s):
+    """Expand {a,b} groups (nested too) into their alternatives; more than GLOB_MAX_ALTS raises B8.
+    An unbalanced '{' is left in place (the prefix cut stops at it)."""
+    out, todo = [], [s]
+    while todo:
+        cur = todo.pop()
+        start = cur.find("{")
+        depth, end, commas = 0, -1, []
+        for i in range(start, len(cur)) if start >= 0 else ():
+            if cur[i] == "{":
+                depth += 1
+            elif cur[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+            elif cur[i] == "," and depth == 1:
+                commas.append(i)
+        if start < 0 or end < 0:
+            out.append(cur)
+        else:
+            cuts = [start] + commas + [end]
+            for a, b in zip(cuts, cuts[1:]):
+                todo.append(cur[:start] + cur[a + 1:b] + cur[end + 1:])
+        if len(out) + len(todo) > GLOB_MAX_ALTS:
+            raise B8("Glob pattern has too many brace alternatives")
+    return out
+
+def glob_prefix(alt):
+    """The literal directory part of one Glob alternative: cut at the first wildcard, then back to its last
+    '/'. A '..' segment after the cut denies (a matched dir could be a link, then '..' leaves it)."""
+    cut = min([i for i in (alt.find(c) for c in "*?[{") if i >= 0], default=-1)
+    if cut < 0:
+        return alt
+    if ".." in alt[cut:].split("/"):
+        raise B8("Glob pattern climbs after a wildcard")
+    pre = alt[:cut]
+    return pre[:pre.rfind("/") + 1]
+
+def file_tool(tool, inp, cwd):
+    """B8 for Read/Grep/Glob/Write/Edit (see the module docstring); None = not denied."""
+    if not isinstance(inp, dict):
+        return tool, True, "tool_input", "malformed payload: tool_input", {}
+    base = cwd if isinstance(cwd, str) and cwd.startswith("/") else "/"
+    # never normpath before the walk: "l/.." is the parent of l's target, not l's parent (#314 R2 payload)
+    full = lambda p: os.path.join(base, os.path.expanduser(p))
+    paths = [inp[k] for k in FILE_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    roots = denied_roots()
+    if roots is None:
+        return tool, True, "guard-log", "B8 guard log path unavailable", {}
+    cur = (paths or [base])[0]
+    try:
+        searches = []
+        if tool == "Glob" and isinstance(inp.get("pattern"), str):
+            anchor = full(inp["path"]) if isinstance(inp.get("path"), str) and inp["path"] else base
+            for alt in brace_alts(inp["pattern"]):
+                cur = alt
+                searches.append(os.path.join(anchor, os.path.expanduser(glob_prefix(alt))))
+        elif tool == "Grep" and not paths:
+            searches.append(base)  # Grep with no path searches its cwd
+        for p in paths + searches:
+            cur = p
+            r = in_root(os.path.normpath(full(p)), roots)  # the lexical form ("/proc/x", "~/.claude") first
+            if r:
+                raise B8("file path into a protected tree (%s)" % r)
+            if tool in ("Grep", "Glob"):
+                scan(full(p), roots)
+            else:
+                walk(full(p), roots)
+    except B8 as e:
+        return tool, True, str(cur)[:80], str(e), {"match_context": str(cur)[:200]}
+    return tool, None, None, "", {}
+
 def decide(payload):
     """Return (tool, denied: None=not guarded / False / True, matched, reason, record extra)."""
     if os.environ.get("PRP_INTERROGATE_GUARD_TEST_CRASH") == "1":
@@ -286,7 +465,7 @@ def decide(payload):
     if tool not in TOOLS:
         return tool, True, tool[:80] or "tool_name", "tool not allowed", {}
     if tool not in ("Agent", "Task", "Bash"):
-        return tool, None, None, "", {}
+        return file_tool(tool, inp, payload.get("cwd"))
     if not isinstance(inp, dict):
         return tool, True, "tool_input", "malformed payload: tool_input", {}
     if tool in ("Agent", "Task"):

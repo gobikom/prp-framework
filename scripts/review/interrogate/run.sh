@@ -39,12 +39,19 @@
 # shared $GD while claude runs is reachable by chela; a partial or re-encoded copy is not detected; and a
 # SIGKILL of this script skips cleanup. r6b: chela still gets the codex-auth dir (agent-devops#1477). A torn guard.log line
 # voids the run (fail closed). The guard log is
-# forgeable from inside: a consistency check. r7: stream.jsonl is claude's stdout; sandboxed tools can
-# rewrite it in place through /proc/<claude>/fd/1, so the verdict is advisory only (agent-devops#1467).
+# forgeable from inside: a consistency check.
+# r7' (agent-devops#1467): Bash tool commands (and the hook itself) run under tool-ns.sh in their own PID
+# namespace with $HOME/.claude and the credential dir hidden, so they cannot open /proc/<claude>/*; the guard
+# denies Read/Grep/Glob/Write/Edit into /proc, $HOME/.claude and that dir by a namespace-independent
+# lstat/readlink walk (B8). In-process tools are not namespaced, and stream.jsonl stays claude's stdout, so
+# the verdict is still advisory only. B8 checks a path when the hook runs, not when the tool opens it: a
+# racing Bash command can swap a symlink in S between the two (residual r7′).
+# Nothing at run time proves claude honours CLAUDE_CODE_SHELL_PREFIX beyond the probe of tool-ns.sh itself,
+# the R24/R25 contract rows and the live smoke on claude 2.1.334.
 # Runner-row veto: นุด may veto the runner rows; the fallback deletes them from the guard table
 # (G27-G29 deny) and keeps this sandbox.
 # Test-only env (inert unless =1): PRP_INTERROGATE_RUN_TEST_{TOUCH_AUTHOR (R14), PLANT_GUARD (C2b-M2b),
-# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_CREDDIR, FAIL_CREDSUM (R22)};
+# FAIL_AFTER_LAUNCH (V2-2), SLOW_CLEANUP (V2-1), LAUNCH_GAP (V2-6), FAIL_CREDDIR, FAIL_CREDSUM (R22), FAIL_TOOLNS (R25)};
 # PRP_INTERROGATE_P7_TIMEOUT (s, default 300; V2-5).
 set -uo pipefail
 umask 077
@@ -65,7 +72,7 @@ MODELS=$(printf '%s' "$REVIEWERS" | tr ',' '\n' | awk 'NF {print $1}' | paste -s
 [[ $PR =~ ^[1-9][0-9]*$ && $BASE =~ ^[0-9a-f]{40}$ && $HEAD =~ ^[0-9a-f]{40}$ && -d $REPO && -n $OUT
    && $TMO =~ ^0*[1-9][0-9]{0,5}[smh]?$ && $MODELS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$
    && $SESSION_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $CHELA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9./_-]*$ ]] || usage
-for f in timing.json stream.jsonl guard scratch settings.json chela chela-work cred-derive.log p7.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
+for f in timing.json stream.jsonl guard scratch settings.json chela chela-work probe.log cred-derive.log p7.log; do if [ -e "$OUT/$f" ] || [ -L "$OUT/$f" ]; then usage; fi; done
 REPO=$(cd "$REPO" && pwd) || usage
 
 # One exit funnel: every path (a signal, an unexpected exit, any final) reaps what this script started,
@@ -258,6 +265,15 @@ python3 -I -c 'import json, sys; json.dump({"hooks": {"PreToolUse": [{"matcher":
   "command", "command": "python3 -I " + sys.argv[1], "timeout": 30}]}]}}, open(sys.argv[2], "w"))' \
   "$HERE/guard-hook.py" "$OUT/settings.json" || final "void — settings not written"
 SB+=(--bind "$S" "$S" --ro-bind "$OUT/settings.json" "$OUT/settings.json")
+# r7': every tool command, the guard hook included, runs through tool-ns.sh (one argv, claude 2.1.334). The
+# probe runs it once inside this sandbox before claude starts: pid 1 must be bwrap and both hidden dirs empty.
+SB+=(--setenv CLAUDE_CODE_SHELL_PREFIX "$HERE/tool-ns.sh")
+TNP=('test "$(cat /proc/1/comm)" = bwrap || { echo "probe: pid 1 is not bwrap"; exit 1; }
+h=$(ls -A "$HOME/.claude") && test -z "$h" || { echo "probe: $HOME/.claude not empty or unreadable"; exit 1; }
+c=$(ls -A "${PRP_INTERROGATE_GUARD_LOG%/*}/cred") && test -z "$c" || { echo "probe: credential dir not empty or unreadable"; exit 1; }')
+[ "${PRP_INTERROGATE_RUN_TEST_FAIL_TOOLNS:-}" = 1 ] && TNP+=(extra)  # tool-ns.sh refuses argc != 1
+timeout -k 5 30 bwrap "${SB[@]}" -- "$HERE/tool-ns.sh" "${TNP[@]}" >"$OUT/probe.log" 2>&1 \
+  || final "void — tool namespace probe failed ($(head -c 200 -- "$OUT/probe.log" 2>/dev/null | tr -c '[:print:]' ' '))"
 
 GPT="none"; CH_ARGS=()
 # the wait script lives in S (the guard runs bash only for scratch files); written before claude starts
