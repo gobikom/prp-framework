@@ -15,6 +15,10 @@ setup() {
   B=$(git -C "$A" rev-parse HEAD); echo x > "$A/f"; git -C "$A" add f
   git -C "$A" -c user.name=t -c user.email=t@t commit -q -m 'feat: the change'; H=$(git -C "$A" rev-parse HEAD)
   cp "$FX/claude" "$FX/chela" "$BIN/"; : > "$BIN/stub.conf"
+  # credcopy.json: the exact bytes of run.sh's access-token-only credential copy of the fake credential (the R28 stub
+  # writes it into scratch, as hostile code holding the whole file would). A host dir with a file stands in for ~/.claude.
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1]))["claudeAiOauth"]; json.dump({"claudeAiOauth": {k: o[k] for k in ("accessToken", "expiresAt", "scopes", "subscriptionType") if k in o}}, open(sys.argv[2], "w"))' "$T/cred" "$BIN/credcopy.json"
+  mkdir -p "$T/home/.claude"; echo host-state > "$T/home/.claude/host-state"
   export HOME=$T/home PATH="$BIN:$PATH" PRP_INTERROGATE_CREDENTIALS=$T/cred CHELA_HOOK_ADAPTER=$T/adapter
   export XDG_CACHE_HOME=$T/home/.cache
 }
@@ -86,7 +90,7 @@ only_path() {
 @test 'R9 the env inside is exactly the whitelist' {
   go --chela-model none; final 'done'
   keys=$(sed 's/=.*//' "$S/.probe/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | paste -sd' ' -)
-  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS CLAUDE_CODE_SHELL_PREFIX GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH TMPDIR USER' ]
+  [ "$keys" = 'CARGO_BUILD_JOBS CARGO_TARGET_DIR CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS CLAUDE_CODE_SHELL_PREFIX GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_OPTIONAL_LOCKS GIT_PAGER GIT_TERMINAL_PROMPT HOME LANG PAGER PATH PRP_INTERROGATE_ALLOWED_MODELS PRP_INTERROGATE_GUARD_LOG PRP_INTERROGATE_ROOT PRP_INTERROGATE_SCRATCH PRP_INTERROGATE_TOOL_RW TMPDIR USER' ]
   grep -qx 'GIT_OPTIONAL_LOCKS=0' "$S/.probe/env"; grep -qx 'GIT_CONFIG_GLOBAL=/dev/null' "$S/.probe/env"
   grep -qx 'GIT_CONFIG_NOSYSTEM=1' "$S/.probe/env"; grep -qx 'PRP_INTERROGATE_ALLOWED_MODELS=opus,sonnet' "$S/.probe/env"
   grep -qx "CLAUDE_CODE_SHELL_PREFIX=$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" "$S/.probe/env"
@@ -156,7 +160,7 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+shlex.quot
 # agent-devops#1463 (r6) rows (plan interrogate-cred-r6-20261203-1000, B1-B13).
 @test 'R21 inside, the credential holds only the access token, the host file is absent, and it is gone after the run' {
   conf "STUB_PATHS='$T/cred'"; go --chela-model none; final 'done — verdict=valid'
-  [ "$(cat "$S/.probe/cred-keys")" = 'claudeAiOauth|accessToken expiresAt scopes subscriptionType' ]
+  [[ $(cat "$S/.probe/tokfd") =~ ^fdvar=9\ n1=[1-9][0-9]*\ n2=0\ environ=0\ credfile=absent$ ]]
   grep -qx "absent $T/cred" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
   ! grep -rqsE 'fake-(refresh|mcp|future|top)' "$OUT" "$S"
 }
@@ -194,11 +198,12 @@ c=h[0]["hooks"]; assert c==[{"type":"command","command":"python3 -I "+shlex.quot
   done
 }
 
-@test 'R26 chela sees neither the credential bind target nor the per-run credential dir; claude still has the copy' {
+@test 'R26 neither chela nor claude sees a credential file or the per-run credential dir; claude has only the token pipe' {
   conf "STUB_PATHS='$HOME/.claude/.credentials.json $OUT/guard/cred/.credentials.json'"; go; final 'done — verdict=valid'
   grep -qx "absent $HOME/.claude/.credentials.json" "$OUT/chela/findings.md"
   grep -qx "absent $OUT/guard/cred/.credentials.json" "$OUT/chela/findings.md"
-  grep -qx "present $HOME/.claude/.credentials.json" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
+  grep -qx "absent $HOME/.claude/.credentials.json" "$S/.probe/paths"; [ ! -e "$OUT/guard/cred" ]
+  [[ $(cat "$S/.probe/tokfd") == *' credfile=absent' ]]
 }
 
 @test 'R27 a credential dir locked from inside (chmod 500) is still removed and the run is done' {
@@ -317,8 +322,9 @@ probe_void() {
   mutant tool-ns.sh 's| --tmpfs "$HOME/.claude"||'; probe_void '/.claude not empty or unreadable'
 }
 
-@test 'R25c a tool-ns.sh that does not hide the credential dir voids before claude starts' {
-  mutant tool-ns.sh 's| --tmpfs "${L%/\*}/cred"||'; probe_void 'probe: credential dir not empty or unreadable'
+@test 'R25c a tool command sees the per-run credential dir empty even when the host dir holds a file' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; echo planted > "$T/g/cred/f"
+  tn "$T/h" "ls -A $T/g/cred | wc -l"; [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
 @test 'R25d a tool-ns.sh that fails before bwrap voids before claude starts' {
@@ -349,7 +355,7 @@ probe_void() {
   ! grep -qas "$pat" /proc/[0-9]*/cmdline
 }
 
-@test 'R36 an install path claude would split (a space or " -") voids before anything starts' {
+@test 'R36 an install path claude would split (a space or a space-dash) voids before anything starts' {
   MDIR="$T/a -b" mutant; go --chela-model none; final 'void — unsafe install path'; [ ! -e "$S" ]
 }
 
@@ -509,4 +515,47 @@ PY
   [ "$output" = 'rc=0 1' ]
   run bash -c 'source "$1"; head -c 3145728 /dev/zero | cap "$2/ok.log"; echo "rc=${PIPESTATUS[*]}"' _ "$T/cap.sh" "$T"
   [ "$output" = 'rc=0 0' ]; [ "$(stat -c %s "$T/ok.log")" = 1048577 ]
+}
+
+# agent-devops#1467 (r8 PR-B2a) rows (plan interrogate-r8-b2a-credfd-homero-20261203): the credential reaches claude once
+# on a pipe, no file; a Bash tool cannot write $HOME. All FAKE credentials; counts only, never the bytes.
+@test 'R40 claude gets the token once on a pipe: no credential file, the pipe is drained, the token is not in its environ' {
+  go --chela-model none; final 'done — verdict=valid'
+  [[ $(cat "$S/.probe/tokfd") =~ ^fdvar=9\ n1=[1-9][0-9]*\ n2=0\ environ=0\ credfile=absent$ ]]
+  ! ls -A "$S/.probe/home" 2>/dev/null | grep -q credentials; ! grep -qx '.credentials.json' "$S/.probe/home"
+  [ ! -e "$OUT/guard/cred" ]; ! grep -rqs 'fake-access' "$OUT"
+}
+
+@test 'R41 a Bash tool cannot write HOME, and a login-shell fallback runs no planted start-up file' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"
+  tn "$T/h" 'echo PLANTED > "$HOME/.bash_profile"'; [ "$status" -ne 0 ]; [ ! -e "$T/h/.bash_profile" ]
+  tn "$T/h" ': > "$HOME/x"'; [ "$status" -ne 0 ]; [ ! -e "$T/h/x" ]
+  printf 'echo PLANTED >&2\n' > "$T/home/.bash_profile"
+  conf STUB_LOGIN=1; go --chela-model none; final 'done — verdict=valid'
+  [ ! -s "$S/.probe/login-err" ]; [ "$(cat "$S/.probe/login-size")" = 0 ]
+}
+
+@test 'R45 a tool sees a non-empty host HOME/.claude as an empty dir (the tmpfs sits above the read-only HOME bind)' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; echo state > "$T/h/.claude/session"
+  tn "$T/h" 'ls -A "$HOME/.claude" | wc -l'; [ "$status" -eq 0 ]; [ "$output" = 0 ]
+}
+
+@test 'R46 with PRP_INTERROGATE_TOOL_RW rebinding the guard dir, the cred dir and HOME/.claude still read empty' {
+  mkdir -p "$T/g/cred" "$T/h/.claude"; echo c > "$T/g/cred/x"; echo state > "$T/h/.claude/session"
+  run env HOME="$T/h" PRP_INTERROGATE_GUARD_LOG="$T/g/guard.log" PRP_INTERROGATE_TOOL_RW="$T/g" /usr/bin/bash "$REPO_ROOT/scripts/review/interrogate/tool-ns.sh" 'echo "$(ls -A "$HOME/.claude" | wc -l) $(ls -A '"$T"'/g/cred | wc -l)"'
+  [ "$status" -eq 0 ]; [ "$output" = "0 0" ]
+}
+
+@test 'R42 a tool-ns.sh that leaves HOME writable voids before claude starts' {
+  mutant tool-ns.sh 's| --ro-bind "$HOME" "$HOME"||'; probe_void 'probe: HOME writable'
+}
+
+@test 'R43 a Bash tool still writes scratch, TMPDIR and the guard log' {
+  conf STUB_TOOLW=1; go --chela-model none; final 'done — verdict=valid'
+  [ "$(cat "$S/.probe/toolw")" = rw=ok ]
+}
+
+@test 'R44 a token pipe that cannot be prepared voids before claude starts' {
+  PRP_INTERROGATE_RUN_TEST_FAIL_TOKENPIPE=1 go --chela-model none; final 'void — credentials not usable (token pipe not prepared)'
+  [ ! -e "$S/.probe/tokfd" ]; [ ! -e "$OUT/guard/cred" ]
 }
