@@ -3,9 +3,11 @@
 # 2.0c is one constant fence that prints a fixed disabled line. It takes no placeholder, so no flag text
 # (raw or normalized) reaches shell source, and it names no scripts/review/interrogate/ path.
 # Executable checks run each file's 2.0c fence under /bin/bash in a scratch dir. PATH holds only logging
-# shims, and .prp points at a scratch framework whose interrogate scripts are harmless logging stubs. So any
-# external command or any interrogate script, reached by a bare name or an absolute path, lands in the log.
-# Nothing here runs a real interrogate script, a sandbox, a model or a tool.
+# shims, and .prp points at a scratch framework whose interrogate file names are harmless logging stubs, so a
+# shimmed command or a script reached through .prp or {PRP_DIR} lands in the log. Independently of PATH, the
+# fence runs under xtrace and the trace must hold exactly the one echo, so any other command (an absolute path,
+# a builtin, eval, a subshell) fails the run too. Nothing here runs a real interrogate script, a sandbox, a
+# model or a tool.
 bats_require_minimum_version 1.5.0
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 source "$ROOT/tests/helpers/fence.bash"
@@ -35,32 +37,40 @@ NCASES=7
 # replaced (the args placeholder of each adapter per adapters.yml, {ARGS}, {PRP_DIR}), then the 2.0c fence
 # extracted through the shared fence() (which fills {NUMBER}).
 substituted() {
-  local t="$BATS_TEST_TMPDIR/sub.md"
+  local t="$BATS_TEST_TMPDIR/sub.md" src="$1"
+  case "$src" in /*) ;; *) src="$ROOT/$src" ;; esac
   A="$2" P="$FW" python3 -I -c '
 import os, sys
 t = sys.stdin.read()
 for k in ("$ARGUMENTS", "{{args}}", "{ARGS}"):
     t = t.replace(k, os.environ["A"])
-sys.stdout.write(t.replace("{PRP_DIR}", os.environ["P"]))' < <(prompt_text "$ROOT/$1") > "$t"
+sys.stdout.write(t.replace("{PRP_DIR}", os.environ["P"]))' < <(prompt_text "$src") > "$t"
   fence "$t" "$HEADING"
 }
 
 setup() {
   S=$BATS_TEST_TMPDIR/s; FW=$BATS_TEST_TMPDIR/fw; SH=$BATS_TEST_TMPDIR/shims; LOG=$S/log
   mkdir -p "$S/w" "$FW/scripts/review/interrogate" "$SH"
-  for n in run select timing chela-adversary tool-ns; do   # harmless scratch stubs: log and exit 0
-    printf '#!/bin/sh\nprintf "%%s\\n" "stub:$0 $*" >> "%s"\n' "$LOG" > "$FW/scripts/review/interrogate/$n.sh"
-    chmod +x "$FW/scripts/review/interrogate/$n.sh"
+  for n in run.sh select.sh timing.sh chela-adversary.sh tool-ns.sh validate.py guard-hook.py; do   # scratch stubs
+    printf '#!/bin/sh\nprintf "%%s\\n" "stub:$0 $*" >> "%s"\n' "$LOG" > "$FW/scripts/review/interrogate/$n"
+    chmod +x "$FW/scripts/review/interrogate/$n"
   done
-  for n in bash sh gh git timeout gtimeout python3 curl readlink mkdir date cat env; do   # logging shims
+  for n in bash sh dash zsh ksh busybox gh git timeout gtimeout python3 perl node ruby curl readlink mkdir date \
+           cat env xargs nohup setsid sudo claude chela codex; do   # logging shims
     printf '#!/bin/sh\nprintf "%%s\\n" "shim:%s $*" >> "%s"\n' "$n" "$LOG" > "$SH/$n"; chmod +x "$SH/$n"
   done
   ln -s "$FW" "$S/w/.prp"
 }
 
-# run_fence FILE: run SRC (the fence text) under the absolute interpreter, PATH = shims only
-run_fence() { [ -x /bin/bash ]; printf '%s\n' "$SRC" > "$S/fence.sh"
-  run --separate-stderr env -i HOME="$S" PATH="$SH" /bin/bash -c 'cd "$1" && . "$2"' _ "$S/w" "$S/fence.sh"; }
+# run_fence: run SRC (the fence text) under the absolute interpreter, PATH = shims only, xtrace to $S/trace
+run_fence() { [ -x /bin/bash ]; printf '%s\n' "$SRC" > "$S/fence.sh"; rm -f "$S/trace"
+  run --separate-stderr env -i HOME="$S" PATH="$SH" /bin/bash -c \
+    'cd "$1" && { exec 9>"$3"; BASH_XTRACEFD=9; PS4="+ "; set -x; . "$2"; set +x; }' _ "$S/w" "$S/fence.sh" "$S/trace"; }
+# assert_trace_only_echo: the fence executed exactly one command, the pinned echo (PATH-independent)
+assert_trace_only_echo() { local want got
+  want=$(printf '+ . %s\n++ echo %s\n+ set +x' "$S/fence.sh" "'$NOTICE'")
+  got=$(cat "$S/trace" 2>/dev/null) || { echo "no trace" >&2; return 1; }
+  [ "$got" = "$want" ] || { echo "fence ran more than the echo: $got" >&2; return 1; }; }
 assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$LOG")" >&2; return 1; }
   [ ! -e "$S/inj" ] || { echo "argument text was executed" >&2; return 1; }; }
 
@@ -78,7 +88,7 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
 @test 'S2 the retired 2.0c heading is in exactly the 7 files, once, after the round-file write and before 2.0a' {
   got=$(cd "$ROOT" && grep -rlF "$HEADING" prompts adapters | sort)
   [ "$got" = "$EXPECTED_FILES" ] || { echo "got: $got" >&2; return 1; }
-  ! (cd "$ROOT" && grep -rqF '### 2.0c Advisory Interrogate' prompts adapters)
+  ! (cd "$ROOT" && grep -rqF '### 2.0c Advisory Interrogate' prompts adapters) || { echo "old heading is back" >&2; return 1; }
   for f in $EXPECTED_FILES; do
     t=$(prompt_text "$ROOT/$f")
     [ "$(grep -cF "$HEADING" <<<"$t")" = 1 ]
@@ -118,6 +128,7 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
       [ "$output" = "$NOTICE" ] || { echo "$f case $i: out=$output" >&2; return 1; }
       [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
       assert_not_reached || { echo "$f case $i" >&2; return 1; }
+      assert_trace_only_echo || { echo "$f case $i" >&2; return 1; }
     done
   done
 }
@@ -137,5 +148,26 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
 
 @test 'M3 a marker-only launch line fails the output pin (structural evidence only; reaches nothing)' {
   SRC="$(substituted prompts/review-agents.md "$(args_case 1)")"$'\n''echo "INTERROGATE_LAUNCH=x"'
-  run_fence; [ "$output" != "$NOTICE" ]; [ ! -e "$LOG" ]
+  run_fence; [ "$status" -eq 0 ]; [[ "$output" == *'INTERROGATE_LAUNCH=x'* ]]; [ "$output" != "$NOTICE" ]; [ ! -e "$LOG" ]
+  run ! assert_trace_only_echo
+}
+
+# Per file, a launch placed inside the real 2.0c fence (not appended to the harness) through an absolute,
+# unshimmed path escapes the log, and is caught by the trace check. /usr/bin/true stands in for the launch.
+@test 'M4 an absolute-path command inside the 2.0c fence of each file escapes the log but fails the trace check' {
+  [ -x /usr/bin/true ]
+  for f in $EXPECTED_FILES; do
+    m="$BATS_TEST_TMPDIR/mut.md"
+    prompt_text "$ROOT/$f" | N="echo \"$NOTICE\"" python3 -I -c '
+import os, sys
+t = sys.stdin.read(); n = os.environ["N"]
+assert t.count(n + "\n") == 1
+sys.stdout.write(t.replace(n + "\n", n + "\n/usr/bin/true --pr 7\n"))' > "$m"
+    SRC=$(substituted "$m" "$(args_case 1)"); [ "$(printf '%s\n' "$SRC" | wc -l)" -eq 2 ]
+    run_fence; [ "$status" -eq 0 ] && [ "$output" = "$NOTICE" ] || { echo "$f: rc=$status out=$output" >&2; return 1; }
+    assert_not_reached || { echo "$f: unexpectedly logged" >&2; return 1; }
+    run ! assert_trace_only_echo
+    [[ "$output" == *'/usr/bin/true --pr 7'* ]] || { echo "$f: trace did not catch it: $output" >&2; return 1; }
+    rm -f "$LOG"
+  done
 }

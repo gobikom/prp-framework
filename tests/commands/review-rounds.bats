@@ -346,9 +346,9 @@ all_pos() { # <ERE>
 }
 
 @test "B31: the tracked-.prp guard line appears exactly 4 times in each of the 7 files (plan v2 drift pin)" {
-  # M8 pins the drop case: deleting the guard at any ONE of the 4 PRP_DIR resolution (2.0c-pre, the old 5th,
-  # was retired by agent-devops#1467) sites in the prompt (and regenerating, or not) leaves some file at 3 and this
-  # goes red. prompt_text decodes gemini's TOML, so the count is over the text an
+  # M8 pins the drop case: deleting the guard at any ONE of the 4 PRP_DIR resolution sites in the prompt (and
+  # regenerating, or not) leaves some file at 3 and this goes red. (A fifth site, 2.0c-pre, was retired by
+  # agent-devops#1467.) prompt_text decodes gemini's TOML, so the count is over the text an
   # agent actually executes, not the escaped raw file.
   local f n
   for f in $EXPECTED_FILES; do
