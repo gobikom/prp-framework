@@ -77,7 +77,7 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   mkdir -m 755 "$XDG_CACHE_HOME/prp-review-$(id -u)"
   run bsd create 7 "$head"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+  [[ "$output" == *'mode 0700'* ]]   # create's own refusal (review-clone.sh create), not verify/remove's
 }
 
 @test "P5b: BSD stat path refuses a 0700 base that carries the sticky bit (1700), as GNU %a does" {
@@ -85,7 +85,7 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   chmod 1700 "$XDG_CACHE_HOME/prp-review-$(id -u)"
   run bsd create 7 "$head"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+  [[ "$output" == *'mode 0700'* ]]   # create's own refusal (review-clone.sh create), not verify/remove's
 }
 
 @test "P4b: BSD mv_t itself refuses an existing dst (dir, file, dangling symlink) and renames to a free one" {

@@ -46,6 +46,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ### Fixed
 
 - The review scripts work on macOS (BSD userland, bash 3.2) (#310). `review-clone.sh` no longer needs GNU `stat -c`, `realpath -e` or `mv -T`, and its BSD mode check keeps the setuid/setgid/sticky bits, so a 1700 base is refused on both userlands. `interrogate/select.sh` no longer uses the bash-4 `${path,,}` lowercase expansion, so path hits match again on bash 3.2. The Step C final-byte check in prp-review-agents strips `od` padding, so it no longer refuses a valid listing on macOS. `tests/scripts/macos-portability.bats` proves the BSD branches on Linux CI by putting shims on PATH. `tests/commands/l2-comments.bats` now parses under bash 3.2. Out of scope: the interrogate runner and sandbox (`interrogate/run.sh`, `interrogate/chela-adversary.sh`, `sandbox.sh`) need `bwrap` and stay Linux-only.
+- `tests/scripts/macos-portability.bats` P5/P5b now assert only `create`'s own `mode 0700` refusal, not either of two messages (#313).
 
 ### Security
 
