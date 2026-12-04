@@ -49,6 +49,11 @@ only_path() {
   final 'void — Linux only (needs bwrap)'; [ ! -e "$S/.probe" ]
 }
 
+@test 'R33b on FreeBSD (uname) it voids up front with the same Linux-only reason' {
+  printf '#!/bin/sh\necho FreeBSD\n' > "$BIN/uname"; chmod +x "$BIN/uname"; go --chela-model none
+  final 'void — Linux only (needs bwrap)'; [ ! -e "$S/.probe" ]
+}
+
 @test 'R2 a failing bwrap probe voids' {
   printf '#!/bin/sh\nexit 1\n' > "$BIN/bwrap"; chmod +x "$BIN/bwrap"; go --chela-model none
   final 'void — bwrap probe failed'
@@ -439,7 +444,7 @@ plant() {
 }
 
 @test 'V2-3 a leftover archive over 16 MiB is dropped and logged without voiding the run' {
-  conf STUB_BIG=1; go; final 'done'; [ "$(stat -c %s "$OUT/chela-leftover.tgz")" -le 16777216 ]
+  conf STUB_BIG=1; go; final 'done'; [ -e "$OUT/chela-leftover.tgz" ] && [ ! -s "$OUT/chela-leftover.tgz" ]
   grep -q 'over 16777216 bytes' "$OUT/chela/cleanup.log"
 }
 

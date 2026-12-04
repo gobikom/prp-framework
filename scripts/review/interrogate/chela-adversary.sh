@@ -76,6 +76,7 @@ ps=("${PIPESTATUS[@]}"); rc=${ps[0]}
 over_cap() {
   [ -e "$1" ] || return 1
   local n; n=$(wc -c 2>/dev/null < "$1") && n=${n//[[:space:]]/} && [[ $n =~ ^[0-9]+$ ]] || return 0
+  [ "${#n}" -le 18 ] || return 0  # beyond what [ -gt ] can compare: over
   [ "$n" -gt "$2" ]
 }
 for f in stdout stderr; do  # --dir is runner-owned: only the host writes there

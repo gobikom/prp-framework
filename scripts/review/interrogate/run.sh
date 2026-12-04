@@ -146,8 +146,9 @@ cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
 exit_once() {  # a forked child that has not exec'd yet inherits the traps: it must exit quietly
   # This (sub)shell's own pid. bash 3.2 (macOS /bin/bash) has no BASHPID: the command substitution execs sh, whose
   # parent is exactly the calling (sub)shell. Keep it inline — inside a helper called as $(...) it would be one off.
-  local me=${BASHPID:-$(exec sh -c 'echo "$PPID"')}  # prp-framework#313
-  [ "$me" = "$$" ] || { trap - EXIT; exit 1; }
+  # /bin/sh, not a PATH lookup; a pid that cannot be read is treated as the parent, so the INTERROGATE line still prints.
+  local me=${BASHPID:-$(exec /bin/sh -c 'echo "$PPID"' 2>/dev/null)}  # prp-framework#313
+  [ -z "$me" ] || [ "$me" = "$$" ] || { trap - EXIT; exit 1; }
   [ "$FINAL_DONE" = 1 ] && return 0
   FINAL_DONE=1; trap '' INT TERM HUP
   reap; cleanup

@@ -143,7 +143,7 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   [ "$output" = ok ]
 }
 
-@test "P8: chela-adversary over_cap: missing and small are under, big is over, an unreadable size is over" {
+@test "P8: chela-adversary over_cap: missing and small are under; big, a directory, an unreadable or huge size are over" {
   fn=$(awk '/^over_cap\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$R/interrogate/chela-adversary.sh")
   [ -n "$fn" ]
   B=/bin/bash; [ -x "$B" ] || B="$(command -v bash)"
@@ -153,6 +153,8 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
     ! over_cap small 10 || { echo small; exit 1; }
     over_cap big 1024 || { echo big; exit 1; }
     if [ "$(id -u)" != 0 ]; then over_cap locked 10 || { echo locked; exit 1; }; fi
+    mkdir adir; over_cap adir 10 || { echo dir; exit 1; }
+    wc() { echo " 99999999999999999999"; }; over_cap small 10 || { echo huge; exit 1; }
     echo ok'
   chmod 600 locked
   [ "$status" -eq 0 ]
