@@ -359,7 +359,7 @@ probe_void() {
   ! grep -qas "$pat" /proc/[0-9]*/cmdline
 }
 
-@test 'R36 an install path claude would split (a space or " -") voids before anything starts' {
+@test 'R36 an install path claude would split (a space or a space-dash) voids before anything starts' {
   MDIR="$T/a -b" mutant; go --chela-model none; final 'void — unsafe install path'; [ ! -e "$S" ]
 }
 
