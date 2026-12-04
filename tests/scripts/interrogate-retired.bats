@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-devops#1467 (operator Option B, 2026-12-04): review is static-only. The interrogate entrypoints that
-# executed PR code or launched tools are retired: each prints one fixed line, then exits 3; nothing after that line runs.
+# executed PR code or launched tools are retired: each prints one fixed line, then exits 3. Since PR 3a their old
+# bodies are deleted: each file is only its shebang, comment lines and that fixed line (R8).
 # These tests only read the files and invoke them with an empty PATH (every invocation, R5 and R7 included), so any
 # external command would fail loudly on stderr; nothing here starts a sandbox, a model, a namespace or a tool.
 bats_require_minimum_version 1.5.0
@@ -59,4 +60,13 @@ setup() { mkdir -p "$BATS_TEST_TMPDIR/empty"; }
   [ ! -e "$REPO_ROOT/tests/scripts/interrogate-run.bats" ]
   [ ! -e "$REPO_ROOT/tests/scripts/fixtures/interrogate/claude" ]
   [ ! -e "$REPO_ROOT/tests/scripts/fixtures/interrogate/chela" ]
+}
+
+@test 'R8 each retired entrypoint is only its shebang, comments and the fixed line, and the adversary brief is gone' {
+  for s in $RETIRED; do
+    body=$(awk 'NR > 1 && $0 !~ /^[[:space:]]*(#|$)/' "$D/$s.sh")
+    [ "$body" = "$(line_for "$s")" ] || { echo "$s has more than the fixed line: $body"; return 1; }
+    head -n1 "$D/$s.sh" | grep -qE '^#!/usr/bin/(env )?bash$' || { echo "$s: bad shebang"; return 1; }
+  done
+  [ ! -e "$D/brief.md" ] || { echo "brief.md is back"; return 1; }
 }
