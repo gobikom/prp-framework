@@ -760,7 +760,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 **รอบการ review ตื่นครั้งเดียวเสมอ** (prp-framework#151): หนึ่งรอบ = caller ถูกปลุกหนึ่งครั้ง (dispatch ครั้งเดียว รอแบบ blocking ไม่มี status ping ระหว่างรอ) · (pass timebox กับตัวจำกัดจำนวนรอบแยกไปที่ #154)
 
-**Advisory interrogate ก่อน R1 — เลิกใช้แล้ว** (agent-devops#1467): review เป็น static-only ไม่รันโค้ดของ PR อีกต่อไป `interrogate/run.sh` พิมพ์บรรทัด `INTERROGATE: void — … retired` แล้วจบทันที Phase 2.0c จึงรายงานเป็น void แล้ว round ดำเนินต่อตามปกติ `--interrogate` / `--no-interrogate` ยังรับได้แต่ไม่เริ่มอะไรเลย
+**Advisory interrogate ก่อน R1 — เลิกใช้แล้ว** (agent-devops#1467): review เป็น static-only ไม่รันโค้ดของ PR อีกต่อไป Phase 2.0c เหลือเพียงบรรทัดคงที่ `INTERROGATE: disabled — review is static-only (agent-devops#1467)` ทุกกรณี (รวมถึงตอนไม่ใส่ flag) ไม่ได้เลือก ไม่ได้ launch ไม่ได้จับเวลา และไม่มีรายงาน แล้ว round ดำเนินต่อตามปกติ `--interrogate` / `--no-interrogate` ยังรับได้แต่ถูกละเลย ไม่ตั้งตัวแปรและไม่เข้า shell
 
 ---
 
