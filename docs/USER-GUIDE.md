@@ -760,7 +760,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 **รอบการ review ตื่นครั้งเดียวเสมอ** (prp-framework#151): หนึ่งรอบ = caller ถูกปลุกหนึ่งครั้ง (dispatch ครั้งเดียว รอแบบ blocking ไม่มี status ping ระหว่างรอ) · (pass timebox กับตัวจำกัดจำนวนรอบแยกไปที่ #154)
 
-**Advisory interrogate ก่อน R1** (agent-devops#1456): ใน round 1 เท่านั้น Phase 2.0c จะรัน adversary ใน sandbox เมื่อ `select.sh` ตัดสินว่า FIRE หรือเมื่อส่ง `--interrogate` (ใช้ `--no-interrogate` เพื่อข้าม) ผลเป็น advisory ไม่ใช่ review pass: รายงานอยู่ใต้ `${XDG_CACHE_HOME:-~/.cache}/prp-interrogate/` (path อยู่ในบรรทัด `INTERROGATE: done — … report=<path>`) อ่านก่อนเขียน fix commit ของ R1 แต่ห้ามโพสต์ลง PR comment, review body หรือ L2 marker (ops#144)
+**Advisory interrogate ก่อน R1 — เลิกใช้แล้ว** (agent-devops#1467): review เป็น static-only ไม่รันโค้ดของ PR อีกต่อไป `interrogate/run.sh` พิมพ์บรรทัด `INTERROGATE: void — … retired` แล้วจบทันที Phase 2.0c จึงรายงานเป็น void แล้ว round ดำเนินต่อตามปกติ `--interrogate` / `--no-interrogate` ยังรับได้แต่ไม่เริ่มอะไรเลย
 
 ---
 

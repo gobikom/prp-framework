@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# RETIRED (agent-devops#1467, operator Option B 2026-12-04): review is static-only. This entrypoint never
-# executes: it prints one fixed line and exits 3 before any other command. No flag, env var or config re-enables it.
+# RETIRED (agent-devops#1467, operator Option B 2026-12-04): review is static-only. The next line prints one fixed
+# line, then exits 3; nothing below it is reached on a normal invocation, and no flag, env var or config changes that.
+# Everything after the next line is dead code kept only until the stacked deletion PR: the old header and body below
+# describe behaviour (sandbox, PID namespace, exit 0/2, reports) that no longer exists.
 echo "INTERROGATE: void — run retired, review is static-only (agent-devops#1467)"; exit 3
 # Interrogate runner (agent-devops#1456, PR-C2b): claude -p and the chela adversary in a bwrap sandbox.
 # usage: run.sh --pr <N> --repo <dir> --base <sha> --head <sha> --out <new dir> [--reviewers "opus high, sonnet high"]

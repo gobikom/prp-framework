@@ -19,7 +19,7 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Tool-Specific Naming** - Parallel artifact creation for comparison
 ✅ **Complete Workflows** - PRD → Design → Plan → Implement → Review → Commit → PR
 ✅ **Iterative Perfection** - Ralph autonomous loop, review-fix cycles, and multi-agent validation until all quality gates pass
-✅ **Advisory Interrogate Pass** - In review round 1, `review-agents` can run a selector-gated, bwrap-sandboxed adversary pass (Phase 2.0c); its report is advisory only and never posted to the PR
+✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and a 2.0c launch ends as a void line (agent-devops#1467)
 ✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
 ✅ **100% Workflow Parity** - 32 commands across all 6 adapters (22 core + 4 marketing + 5 bot + 1 meta), auto-generated from canonical prompts to guarantee zero drift
 ✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 6 adapters with `scripts/generate-adapters.py`
@@ -101,7 +101,7 @@ cp -r prp-framework/* my-project/
 | **Plan** | Implementation plan with validation | Starting a new feature |
 | **Implement** | Execute plan with validation loops | Have a plan, ready to code |
 | **Ralph** | Autonomous loop until all validations pass | Complex features where first-pass impl may fail |
-| **Review** | Multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify); R1 adds a selector-gated advisory interrogate pass (`--interrogate` / `--no-interrogate`) | PR created, need review |
+| **Review** | Multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify); the R1 advisory interrogate pass is retired (agent-devops#1467) | PR created, need review |
 | **Review Fix** | Auto-fix all review issues to PR branch | After review, fix critical/high/medium/suggestions |
 | **Commit** | Smart staging + conventional commit | Code ready to commit |
 | **PR** | Create pull request | Ready to push |
@@ -162,8 +162,8 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:done 87                                          # Close issue after all gates pass (merged, reviewed, verified, QA)
 /prp-core:done 87 --skip-vera --reason="no UI changes"     # Close issue bypassing Vera QA gate (audit-logged)
 /prp-core:review-agents 25                                 # Multi-agent PR review
-/prp-core:review-agents 25 --interrogate                   # Force the advisory pre-R1 interrogate
-/prp-core:review-agents 25 --no-interrogate                # Skip the advisory pre-R1 interrogate
+/prp-core:review-agents 25 --interrogate                   # Retired (agent-devops#1467): accepted, starts nothing
+/prp-core:review-agents 25 --no-interrogate                # Retired (agent-devops#1467): accepted, no effect
 /prp-core:review-fix 25                                    # Count the initial review in the two-round limit
 /prp-core:review-fix 25 --single-pass                      # Fix once, exit (pre-2026-04-17 behavior)
 /prp-core:review-fix 25 --severity critical,high           # Narrow severity (implicitly single-pass)
