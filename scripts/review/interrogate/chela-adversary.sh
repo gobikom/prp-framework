@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# RETIRED (agent-devops#1467, operator Option B 2026-12-04): review is static-only. This entrypoint never
+# executes: it prints one fixed line and exits 3 before any other command. No flag, env var or config re-enables it.
+echo "INTERROGATE: void — chela-adversary retired, review is static-only (agent-devops#1467)"; exit 3
 # One interrogate adversary on a non-Claude model via chela (agent-devops#1456, PR-C2b).
 # usage: chela-adversary.sh start --src <clone> --head <sha> --base <sha> --work <work dir> --dir <out dir>
 #          --leftover <tgz> --intent-file <f> --model <m> --adapter <hook adapter> --ulimit-nproc <n> [--timeout 45m] -- <bwrap args>

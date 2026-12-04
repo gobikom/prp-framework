@@ -1,4 +1,7 @@
 #!/usr/bin/bash
+# RETIRED (agent-devops#1467, operator Option B 2026-12-04): review is static-only. This entrypoint never
+# executes: it prints one fixed line and exits 3 before any other command. No flag, env var or config re-enables it.
+echo "INTERROGATE: void — tool-ns retired, review is static-only (agent-devops#1467)"; exit 3
 # Tool PID namespace for interrogate (agent-devops#1467, r7). run.sh sets CLAUDE_CODE_SHELL_PREFIX to this file
 # inside the claude sandbox, so every Bash tool command (subagents' included) runs as `tool-ns.sh '<command>'`.
 # Contract (measured on claude 2.1.334; the R24 stub row replays it): claude passes exactly ONE argument, the

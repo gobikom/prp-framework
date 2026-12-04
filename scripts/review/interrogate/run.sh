@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# RETIRED (agent-devops#1467, operator Option B 2026-12-04): review is static-only. This entrypoint never
+# executes: it prints one fixed line and exits 3 before any other command. No flag, env var or config re-enables it.
+echo "INTERROGATE: void — run retired, review is static-only (agent-devops#1467)"; exit 3
 # Interrogate runner (agent-devops#1456, PR-C2b): claude -p and the chela adversary in a bwrap sandbox.
 # usage: run.sh --pr <N> --repo <dir> --base <sha> --head <sha> --out <new dir> [--reviewers "opus high, sonnet high"]
 #               [--chela-model chatgpt-codex/gpt-6.2-sol|none] [--session-model sonnet] [--timeout 90m] [--brief-file <path>]
