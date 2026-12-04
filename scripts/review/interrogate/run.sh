@@ -144,7 +144,10 @@ cleanup() {  # armed once the guard dir exists; only rm -rf, after reap
   [ "${PRP_INTERROGATE_RUN_TEST_SLOW_CLEANUP:-}" = 1 ] && : > "$OUT/cleanup.done"; return 0
 }
 exit_once() {  # a forked child that has not exec'd yet inherits the traps: it must exit quietly
-  [ "$BASHPID" = "$$" ] || { trap - EXIT; exit 1; }
+  # This (sub)shell's own pid. bash 3.2 (macOS /bin/bash) has no BASHPID: the command substitution execs sh, whose
+  # parent is exactly the calling (sub)shell. Keep it inline — inside a helper called as $(...) it would be one off.
+  local me=${BASHPID:-$(exec sh -c 'echo "$PPID"')}  # prp-framework#313
+  [ "$me" = "$$" ] || { trap - EXIT; exit 1; }
   [ "$FINAL_DONE" = 1 ] && return 0
   FINAL_DONE=1; trap '' INT TERM HUP
   reap; cleanup
@@ -157,6 +160,8 @@ trap 'exit_once "void — interrupted"' INT TERM HUP
 # claude splits CLAUDE_CODE_SHELL_PREFIX at " -", so a tool-ns.sh path holding a space would make every hook exit
 # 127 (non-blocking). Only plain path characters are allowed; checked before anything starts.
 [[ $HERE =~ ^/[A-Za-z0-9._/-]+$ ]] || final "void — unsafe install path"
+# The sandbox is bwrap (Linux namespaces): say so on macOS/BSD instead of failing later on a GNU-only call.
+case "$(uname -s 2>/dev/null)" in Darwin|*BSD|DragonFly) final "void — Linux only (needs bwrap)" ;; esac
 { [ -f "$BRIEF_FILE" ] && [ -r "$BRIEF_FILE" ] && [ -s "$BRIEF_FILE" ]; } || final "skipped — brief missing"
 BRIEF_BYTES=$(LC_ALL=C wc -c < "$BRIEF_FILE") || final "skipped — brief missing"
 [ "$BRIEF_BYTES" -le 65536 ] || final "skipped — brief too large"

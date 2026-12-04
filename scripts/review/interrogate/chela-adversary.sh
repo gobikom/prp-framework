@@ -71,8 +71,15 @@ sys.exit(bad)' "$1" "$((LCAP + 1))"; }
   3>&1 | cap "$DIR/stdout.log"  # stderr -> its own capped pipe, stdout -> fd 3; bash waits for every element
 ps=("${PIPESTATUS[@]}"); rc=${ps[0]}
 [ "${ps[1]}" = 0 ] || echo "stdout.log cap failed (rc=${ps[1]})" >> "$DIR/cleanup.log"
+# over_cap FILE CAP: true when FILE is larger than CAP bytes. A missing file is not over; a file whose size
+# cannot be read counts as over (fail closed), never as 0 (prp-framework#313). wc -c works on GNU and BSD.
+over_cap() {
+  [ -e "$1" ] || return 1
+  local n; n=$(wc -c 2>/dev/null < "$1") && n=${n//[[:space:]]/} && [[ $n =~ ^[0-9]+$ ]] || return 0
+  [ "$n" -gt "$2" ]
+}
 for f in stdout stderr; do  # --dir is runner-owned: only the host writes there
-  if [ "$(stat -c %s -- "$DIR/$f.log" 2>/dev/null || echo 0)" -gt "$LCAP" ]; then
+  if over_cap "$DIR/$f.log" "$LCAP"; then
     if truncate -s "$LCAP" -- "$DIR/$f.log"; then echo "$f.log capped at 1 MiB"; else echo "$f.log cap truncate FAILED"; fi >> "$DIR/cleanup.log"; fi
 done
 inside() { timeout --foreground 300 bwrap "${BW[@]}" --chdir "$WORK" -- "${UL[@]}" /usr/bin/bash -c "$1"; }
@@ -81,7 +88,7 @@ inside 'timeout 30 head -c 1048576 -- wt/.interrogate/findings.md' > "$DIR/findi
 CAP=16777216  # an over-cap archive is dropped (a cut gzip is unusable), never kept truncated
 inside 'set -o pipefail; cd wt && git -c core.hooksPath=/dev/null -c core.fsmonitor=false ls-files -o --exclude-standard -z \
   | tar --null -T - -czf -' | head -c "$((CAP + 1))" > "$LEFT"; rcs=("${PIPESTATUS[@]}")
-if [ "$(stat -c %s -- "$LEFT" 2>/dev/null || echo 0)" -gt "$CAP" ]; then
+if over_cap "$LEFT" "$CAP"; then
   : > "$LEFT"; echo "leftover over $CAP bytes: dropped" | tee -a "$DIR/cleanup.log" >&2
 elif [ "${rcs[0]}" != 0 ]; then echo "leftover tar failed rc=${rcs[0]}" | tee -a "$DIR/cleanup.log" >&2; fi
 finish "$rc"

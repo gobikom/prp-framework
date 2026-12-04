@@ -44,6 +44,11 @@ only_path() {
   final 'void — bwrap unavailable'; [ ! -e "$S/.probe" ]
 }
 
+@test 'R33 on macOS/BSD (uname) it voids up front with a Linux-only reason' {
+  printf '#!/bin/sh\necho Darwin\n' > "$BIN/uname"; chmod +x "$BIN/uname"; go --chela-model none
+  final 'void — Linux only (needs bwrap)'; [ ! -e "$S/.probe" ]
+}
+
 @test 'R2 a failing bwrap probe voids' {
   printf '#!/bin/sh\nexit 1\n' > "$BIN/bwrap"; chmod +x "$BIN/bwrap"; go --chela-model none
   final 'void — bwrap probe failed'

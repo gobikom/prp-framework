@@ -77,7 +77,7 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   mkdir -m 755 "$XDG_CACHE_HOME/prp-review-$(id -u)"
   run bsd create 7 "$head"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+  [[ "$output" == *'mode 0700'* ]]   # create's own refusal (review-clone.sh create), not verify/remove's
 }
 
 @test "P5b: BSD stat path refuses a 0700 base that carries the sticky bit (1700), as GNU %a does" {
@@ -85,7 +85,7 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   chmod 1700 "$XDG_CACHE_HOME/prp-review-$(id -u)"
   run bsd create 7 "$head"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'mode 0700'* || "$output" == *'not an owned private directory'* ]]
+  [[ "$output" == *'mode 0700'* ]]   # create's own refusal (review-clone.sh create), not verify/remove's
 }
 
 @test "P4b: BSD mv_t itself refuses an existing dst (dir, file, dangling symlink) and renames to a free one" {
@@ -128,4 +128,33 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   run "$B" "$SELECT" --repo "$PWD" --base "$base" --head "$(git rev-parse HEAD)"
   [ "$status" -eq 0 ]
   [[ "$output" == *'FIRE path:valid'* ]]
+}
+
+@test "P7: run.sh exit_once's own-pid expression works without BASHPID (bash 3.2), in a subshell too" {
+  line=$(grep -E '^  local me=' "$R/interrogate/run.sh")
+  [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]
+  B=/bin/bash; [ -x "$B" ] || B="$(command -v bash)"
+  { echo 'unset BASHPID'; echo 'f() {'; echo "$line"; echo 'printf "%s\n" "$me"; }'
+    echo 'f > top.pid; [ "$(cat top.pid)" = "$$" ] || { echo "top: $(cat top.pid) != $$"; exit 1; }'
+    echo '( f > sub.pid ); s=$(cat sub.pid); [ -n "$s" ] && [ "$s" != "$$" ] || { echo "subshell got $s"; exit 1; }'
+    echo 'echo ok'; } > p7.sh
+  run "$B" p7.sh
+  [ "$status" -eq 0 ]
+  [ "$output" = ok ]
+}
+
+@test "P8: chela-adversary over_cap: missing and small are under, big is over, an unreadable size is over" {
+  fn=$(awk '/^over_cap\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$R/interrogate/chela-adversary.sh")
+  [ -n "$fn" ]
+  B=/bin/bash; [ -x "$B" ] || B="$(command -v bash)"
+  printf 'abc' > small; head -c 2048 /dev/zero > big; printf 'x' > locked; chmod 000 locked
+  run "$B" -c "$fn"'
+    ! over_cap missing 10 || { echo missing; exit 1; }
+    ! over_cap small 10 || { echo small; exit 1; }
+    over_cap big 1024 || { echo big; exit 1; }
+    if [ "$(id -u)" != 0 ]; then over_cap locked 10 || { echo locked; exit 1; }; fi
+    echo ok'
+  chmod 600 locked
+  [ "$status" -eq 0 ]
+  [ "$output" = ok ]
 }
