@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Removed
+
+- Interrogate no longer executes anything (agent-devops#1467, operator Option B: review is static-only). `interrogate/run.sh`, `interrogate/chela-adversary.sh` and `interrogate/tool-ns.sh` now print one fixed `INTERROGATE: void — <name> retired …` line and exit 3 as their first command; no flag, `PRP_INTERROGATE*` variable or config is read before it, so nothing re-enables them on a normal invocation. Their old bodies stay below that line as dead code until a stacked PR deletes them. `--interrogate` and `--no-interrogate` are still accepted for now but cannot start anything. A Phase 2.0c launch therefore ends as a void advisory line and the round goes on at the same head; the three core static review passes, their round/head guard and L2 provenance are unchanged. `tests/scripts/interrogate-run.bats` and its claude/chela stubs are removed, replaced by `tests/scripts/interrogate-retired.bats` (static checks and empty-PATH invocations only). Stacked follow-ups remove the 2.0c launch from the prompt and adapters, update README/USER-GUIDE, and delete the retired code.
+
 ### Added
 
 - CI checks that the CHANGELOG, README, and Codex plugin manifest release versions agree (#306).
