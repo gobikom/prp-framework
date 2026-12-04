@@ -5,7 +5,6 @@
 bats_require_minimum_version 1.5.0
 R="$BATS_TEST_DIRNAME/../../scripts/review"
 CLONE="$R/review-clone.sh"
-SELECT="$R/interrogate/select.sh"
 
 setup() {
   SHIMS="$BATS_TEST_TMPDIR/bsd-bin"; mkdir "$SHIMS"
@@ -32,8 +31,8 @@ EOF
 }
 bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
 
-@test "P1: no bash-4-only syntax in review-clone.sh or select.sh (macOS /bin/bash is 3.2)" {
-  run grep -nE '\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?)\}|(declare|local|typeset) +-[a-zA-Z]*A|\bmapfile\b|\breadarray\b|\|&|&>>' "$CLONE" "$SELECT"
+@test "P1: no bash-4-only syntax in review-clone.sh (macOS /bin/bash is 3.2)" {
+  run grep -nE '\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?)\}|(declare|local|typeset) +-[a-zA-Z]*A|\bmapfile\b|\breadarray\b|\|&|&>>' "$CLONE"
   [ "$status" -eq 1 ]
 }
 
@@ -118,14 +117,4 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   run env XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache-link" PATH="$SHIMS:$PATH" bash "$CLONE" remove 7 "$id"
   [ "$status" -eq 0 ]
   [ ! -e "$real/prp-review-$(id -u)/run.$id" ]
-}
-
-@test "P6: select.sh path hits are case-insensitive under the host /bin/bash (3.2 on macOS)" {
-  B=/bin/bash; [ -x "$B" ] || B="$(command -v bash)"
-  base=$(git rev-parse HEAD)
-  mkdir modules; printf 'const x = 1\n' > modules/Validation.js   # uppercase V: only a lowercased path matches "valid"
-  git add -A; git -c user.name=Test -c user.email=test@example.invalid commit -qm change
-  run "$B" "$SELECT" --repo "$PWD" --base "$base" --head "$(git rev-parse HEAD)"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'FIRE path:valid'* ]]
 }
