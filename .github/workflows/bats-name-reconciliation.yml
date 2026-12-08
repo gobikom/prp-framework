@@ -1,0 +1,39 @@
+name: Bats name reconciliation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    name: declared-name reconciliation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install pinned Bats and PyYAML
+        timeout-minutes: 3
+        run: |
+          tools="$RUNNER_TEMP/name-tools"
+          mkdir -p "$tools"
+          bats_commit=3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87 # Bats v1.13.0
+          git init -q "$tools/bats-src"
+          git -C "$tools/bats-src" fetch -q --depth 1 https://github.com/bats-core/bats-core.git "$bats_commit"
+          git -C "$tools/bats-src" checkout -q --detach FETCH_HEAD
+          [[ "$(git -C "$tools/bats-src" rev-parse HEAD)" == "$bats_commit" ]]
+          "$tools/bats-src/install.sh" "$tools/bats" >/dev/null
+          [[ "$("$tools/bats/bin/bats" --version)" == "Bats 1.13.0" ]]
+          python3 -m venv "$tools/venv"
+          "$tools/venv/bin/pip" install --quiet --disable-pip-version-check \
+            --only-binary :all: --require-hashes -r .github/ci-requirements.txt
+          printf '%s\n' "$tools/bats/bin" "$tools/venv/bin" >> "$GITHUB_PATH"
+      - name: Check real declared-name coverage
+        timeout-minutes: 2
+        run: python3 scripts/ci/verify-bats-name-reconciliation.py
