@@ -154,13 +154,23 @@ jobs:
               \\ $ " ` and stays literal before anything else; $name, $<special>, ${..}, $(..)
               and `..` are expansions, nested delimiters included.
               """
-              lits, cur, i = [], [], 0
+              # Bats wraps the raw description in double quotes inside printf.
+              # An unescaped internal double quote closes/reopens that context;
+              # unquoted whitespace separates printf arguments (which %s joins).
+              lits, cur, i, quoted = [], [], 0, True
               while i < len(raw):
                   c = raw[i]
                   if c == "\\" and i + 1 < len(raw):
                       nxt = raw[i + 1]
-                      cur.append(nxt if nxt in ESCAPABLE else c + nxt)
+                      cur.append(nxt if not quoted or nxt in ESCAPABLE else c + nxt)
                       i += 2
+                      continue
+                  if c == '"':
+                      quoted = not quoted
+                      i += 1
+                      continue
+                  if not quoted and c in " \t":
+                      i += 1
                       continue
                   if c == "$" and i + 1 < len(raw):
                       nxt = raw[i + 1]
