@@ -41,6 +41,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 - `prp-implement`: Phase 3.0 minimal-code ladder (needed? already in the codebase? stdlib or existing dependency? then the smallest change), applied per task before writing code (#348). It applies only to code the plan did not ask for. A planned task, AC or RED test that is not implemented is a deviation, never a silent cut. Security and robustness controls always count as needed, with a vetted-library carve-out for security primitives. The implementation report gains a "Minimal-Code Notes" section (Reused / Cut, with a `SECURITY-RELEVANT` flag), and both Deviations and Minimal-Code Notes are carried into the 5.5 review context and the Phase 6 output.
 
 ### Fixed
+- sandbox: staged harness installs (symlink chains) resolve inside the review sandbox, or setup refuses them with an `error:` line (#337, #343).
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 
 ## [2.15.3] — 2026-12-04
