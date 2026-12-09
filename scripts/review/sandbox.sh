@@ -8,6 +8,9 @@
 # Deny-pattern syntax: Read(~/...) for HOME-relative; Read(//...) for absolute; Read(/x)
 # is relative to the project root, NOT absolute (measured: psak 2026-10-18).
 #
+# Harness symlink chains: every hop outside /usr, bin_dir and pkg_root is recreated with
+# --symlink (entry only, never a directory bind) — #337.
+#
 # Probe child: --unshare-all (no network at all); no auth file; clearenv; writable /work.
 set -euo pipefail
 
@@ -77,6 +80,22 @@ else
     bwrap_args+=(--ro-bind "$pkg_root" "$pkg_root")
     # Also bind the symlink's directory if different, so PATH entry works
     [[ "$bin_dir" != "$pkg_root"* ]] && bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+    # Recreate intermediate symlink hops that no existing mount covers (#337): a staged
+    # install (bin/claude -> stage/X/bin/claude -> ../lib/.../claude.exe) otherwise dangles.
+    # Only the symlink entry is created; the hop's directory is never bound (Invariant 4).
+    local hop="$bin_path" target hop_dir n=0 phys_bin_dir
+    phys_bin_dir="$(cd "$bin_dir" && pwd -P)"
+    while [[ -L "$hop" ]]; do
+      (( ++n <= 40 )) || { echo "error: $cmd symlink chain too long" >&2; exit 1; }
+      target="$(readlink "$hop")" || { echo "error: cannot read symlink $hop" >&2; exit 1; }
+      hop_dir="$(cd "$(dirname "$hop")" && pwd -P)" || { echo "error: cannot resolve $(dirname "$hop")" >&2; exit 1; }
+      hop="$hop_dir/$(basename "$hop")"
+      case "$hop" in
+        /usr/*|"$bin_dir"/*|"$phys_bin_dir"/*|"$pkg_root"/*) ;;  # already visible via an existing mount
+        *) bwrap_args+=(--symlink "$target" "$hop") ;;
+      esac
+      if [[ "$target" == /* ]]; then hop="$target"; else hop="$hop_dir/$target"; fi
+    done
     bwrap_args+=(--setenv PATH "$bin_dir:/usr/bin:/usr/local/bin")
     if [[ -n "$AUTH_FILE" ]] && [[ -f "$AUTH_FILE" ]]; then
       bwrap_args+=(--ro-bind "$AUTH_FILE" "$AUTH_FILE")
