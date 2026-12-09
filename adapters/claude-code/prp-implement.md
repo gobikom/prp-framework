@@ -582,7 +582,7 @@ Compare the original plan's assessment with what actually happened:
 ## Minimal-Code Notes
 
 - **Reused:** {existing helpers, functions or patterns called instead of writing new code, with file:line, or "None"}
-- **Cut:** {unplanned code, flags or abstractions the ladder (3.0) left out, or "None". Mark any cut that touches validation, authz, error handling or logging as `SECURITY-RELEVANT`. Planned tasks or ACs never go here; they are Deviations}
+- **Cut:** {unplanned code, flags or abstractions the ladder (3.0) left out, or "None". Mark any cut that touches a security or robustness control listed in 3.0 as `SECURITY-RELEVANT`. Planned tasks or ACs never go here; they are Deviations}
 
 ---
 
@@ -761,6 +761,7 @@ Based on implementation:
 - {Area 1 that reviewers should focus on}
 - {Area 2 that might need extra attention}
 - {Any gotchas or edge cases}
+- Deviations: {copy of "Deviations from Plan", including any planned task, AC or RED test not implemented; or "None"}
 - Minimal-Code Notes: {the Reused and Cut lines from the report; flag any `SECURITY-RELEVANT` cut}
 ```
 
@@ -807,12 +808,12 @@ Based on implementation:
 
 ### Deviations
 
-{If none: "Implementation matched the plan."}
+{If none (no deviation, and no planned task, AC or test left out): "Implementation matched the plan."}
 {If any: Brief summary of what changed and why}
 
 ### Minimal-Code Notes
 
-{The Reused and Cut lines from the report. Say "Implementation matched the plan" above only when no planned task, AC or test was left out.}
+{The Reused and Cut lines from the report.}
 
 ### Artifacts
 
