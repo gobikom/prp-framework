@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Changed
+- `prompts/review-agents.md`: no caller timeout shorter than the pass budget on a reviewer dispatch (default 1500 s where the runtime has no stall detection); a caller-capped pass and a void pass share one named **Re-run allowance** defined once in 2.2.0 and cited at every site, so a pass is never dispatched a third time; adapters regenerated (#256, #344).
+
 ### Fixed
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 
