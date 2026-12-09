@@ -406,6 +406,46 @@ all_pos() { # <ERE>
   all_pos "PASS_TIMEBOXED_PARTIAL"
 }
 
+@test "reviewer dispatches carry the no caller timeout rule in the prompt and all 6 adapters" {
+  all_pos "No caller timeout on a reviewer dispatch"
+  all_pos "pass budget plus 300 s"
+  all_pos "1500 s at the 1200 s default"
+  all_pos "exit status 124, or the runtime's documented timeout status"
+  all_pos "Nothing else qualifies"
+  all_pos "stop the capped process first"
+  all_pos "PASS-REDISPATCH"
+  all_pos "stall detection"
+}
+
+@test "Re-run allowance is defined exactly once" {
+  for f in $EXPECTED_FILES; do
+    n=$(count "$ROOT/$f" 'Re-run allowance \(definition\)') || return 1
+    [ "$n" -eq 1 ] || { echo "definition count $n in $f" >&2; return 1; }
+  done
+}
+
+@test "no unconditional re-run wording remains" {
+  all_neg "Re-run that pass ONCE"
+  all_neg "do its one re-run now"
+  all_neg "Its one re-run happens"
+  all_neg "re-run only this pass once"
+  all_neg "share ONE allowance"
+}
+
+@test "every re-run site cites the allowance" {
+  all_pos "use its \*\*Re-run allowance\*\* \(2\.2\.0\) now"
+  all_pos "under the \*\*Re-run allowance\*\* happens only in 3\.0"
+  all_pos "the Re-run allowance is used only in 3\.0"
+  all_pos "If an agent fails or times out\*\*: \(a caller-cap timeout first uses the pass's \*\*Re-run allowance\*\*, 2\.2\.0\)"
+  all_pos "\| Agent times out or fails \| \(a caller-cap timeout first uses the pass's \*\*Re-run allowance\*\*, 2\.2\.0\)"
+}
+
+@test "allowance spent escalates, never a third dispatch" {
+  all_pos "Never a third dispatch"
+  all_pos "second failure of either kind"
+  all_pos "ends the round as incomplete: post nothing, emit no L2 marker"
+}
+
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {
   # The prior version of this test hardcoded $ADAPTER (claude-code only), the
   # same single-adapter coverage gap round 7 found and fixed for the

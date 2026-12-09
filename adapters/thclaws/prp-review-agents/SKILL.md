@@ -344,6 +344,16 @@ reviewer. Every rule below follows from that.
   handling sees every failure. A non-zero or missing pass status counts as a failed pass —
   the existing handling applies. This changes WHEN the caller wakes, not how failures are
   judged: a pass that fails or returns nothing usable is handled exactly as before.
+- **No caller timeout on a reviewer dispatch (prp-framework#256).** Do not pass a timeout on any
+  reviewer dispatch (chela `timeout_secs`, a `timeout N` shell wrapper, or an equivalent). A hung
+  reviewer is bounded by the runtime's own stall detection and the pass deadline (2.2.0), not by a
+  short cap. Where the runtime has no stall detection and requires a timeout, pass a cap of the
+  pass budget plus 300 s (1500 s at the 1200 s default); never shorter. A caller cap is a
+  dispatch that ended with exit status 124, or the runtime's documented timeout status, and
+  returned an empty body. Nothing else qualifies: not a `Pass timeboxed` body, not any other exit
+  status, not an error message. On a caller cap, stop the capped process first (it must not keep
+  writing into `{REVIEW_CLONE}`), discard its output, then re-dispatch under the **Re-run
+  allowance** (2.2.0) and print one line `PASS-REDISPATCH: <pass> reason=caller-cap`.
 - **No idle status pings (Part 2.4).** Report on state changes only: one dispatch line at
   dispatch, one completion summary when the round is done. Never post or emit "still
   waiting on {agent}", never relay per-agent progress, never ping the caller (or a watchdog)
@@ -745,9 +755,9 @@ PASS_DEADLINE=$(bash "{PRP_DIR}/scripts/review/pass-budget.sh" deadline) \
 echo "PASS_DEADLINE=$PASS_DEADLINE"
 ```
 
-If this block prints FATAL, STOP: spawn no agent, post nothing, and run **Clone cleanup** (Phase 3). Otherwise the `echo` is the only place the minted deadline reaches the transcript — shell state does not persist between tool calls, so read `{PASS_DEADLINE}` below from that printed line, never by re-running `deadline` or inventing a value; `{PRP_DIR}` is the value 2.1.1 printed. The one exception is the single re-run of a void pass (below): it runs this block again and uses the newly printed value for that re-run pass only.
+If this block prints FATAL, STOP: spawn no agent, post nothing, and run **Clone cleanup** (Phase 3). Otherwise the `echo` is the only place the minted deadline reaches the transcript — shell state does not persist between tool calls, so read `{PASS_DEADLINE}` below from that printed line, never by re-running `deadline` or inventing a value; `{PRP_DIR}` is the value 2.1.1 printed. The only place this block is run again is the **Re-run allowance** (below): it mints a new deadline for the re-dispatched pass only.
 
-`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is void: Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508). Re-run that pass ONCE, under a fresh deadline minted by running the block above again, narrowing the probes to what fits (a long suite belongs to CI, which must be green at the head anyway); only a body with no timebox mention is posted. The re-run uses the same `{REVIEW_CLONE}`; never run `create` again — it happens in 3.0, before Clone cleanup. If the re-run is void too, STOP: the round is incomplete — post nothing, emit no L2 marker, run **Clone cleanup** (Phase 3), and escalate with the unfinished probes. Never edit a void body to remove the word: a pass that ran out of time says so. In a run without `--l2-comments` (aggregated review, no Step C), a void pass caps the verdict at NEEDS FIXES and its unfinished probes are listed as Could not verify. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
+`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is void: Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508). **Re-run allowance (definition).** Each pass gets ONE extra dispatch per round, used by either trigger: a caller cap (Wake discipline) or a void body (timeboxed, above). It runs only in 3.0, before Clone cleanup, against the same `{REVIEW_CLONE}` and run id (never run `create` again), under a fresh deadline minted by running the block above again; the re-minted echo is tagged per pass: `echo "PASS_DEADLINE[<pass>]=$PASS_DEADLINE"`. On a void re-run, narrow the probes to what fits (a long suite belongs to CI, which must be green at the head anyway); only a body with no timebox mention is posted. When the allowance is spent, a second failure of either kind (capped or void) ends the round as incomplete: post nothing, emit no L2 marker, run **Clone cleanup** (Phase 3), and escalate naming the pass and both failure kinds (for example "second caller cap"). Never a third dispatch. Never edit a void body to remove the word: a pass that ran out of time says so. In a run without `--l2-comments` (aggregated review, no Step C), a void pass caps the verdict at NEEDS FIXES and its unfinished probes are listed as Could not verify. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
 
 ### 2.2 Core Agents (Always — Spawn ALL in Parallel)
 
@@ -1122,7 +1132,7 @@ Running: /prp-review {NUMBER}
 
 ### 3.0 Verify the Review Clone and the Author Worktree
 
-First, if any pass came back void (a timebox, 2.2.0), do its one re-run now, against the same `{REVIEW_CLONE}` and before anything below; never run `create` again.
+First, if any pass came back void or caller-capped, use its **Re-run allowance** (2.2.0) now, against the same `{REVIEW_CLONE}` and before anything below; never run `create` again; a pass whose allowance is spent ends the round as incomplete.
 
 Then verify the review clone is still the reviewed snapshot, before the round's result is used:
 
@@ -1187,7 +1197,7 @@ After all agents complete, collect their outputs. Each agent returns a markdown 
 
 **If an agent returns no findings**: Note as clean — "No {aspect} issues found."
 
-**If an agent fails or times out**: Note the failure and proceed with available results. Display:
+**If an agent fails or times out**: (a caller-cap timeout first uses the pass's **Re-run allowance**, 2.2.0) note the failure and proceed with available results. Display:
 ```
 WARNING: {agent-type} agent failed/timed out. {aspect} review incomplete.
 Consider running /prp-review {NUMBER} {aspect} for a single-session {aspect} review.
@@ -1691,7 +1701,7 @@ cat "$D/pr-{NUMBER}-l2-run.env"
 
 **Step B — write the bodies** to `.prp-output/reviews/pr-{NUMBER}-l2-<pass>.md`, using the values Step A printed, in the format above: three at `TIER=standard`, only `code-reviewer` (footer ending ` tier=trivial`) at `TIER=trivial`. Line 3 of every body is exactly `Review-mode: full` when Step A's `MODE=full`, or exactly `Review-mode: delta $BASE_SHA..$REVIEWED_HEAD_SHA` when `MODE=delta` — copy it from Step A's printed values, never compose it by hand. At `MODE=delta`, the previous reviewed head for the incremental note in `### Could not verify` is `$BASE_SHA`.
 
-A pass whose body mentions a timebox in any form (2.2.0: `Pass timeboxed`, `time-boxed`, ...) is void: Step C refuses the round, with or without any link line. Its one re-run happens in 3.0, before Clone cleanup (2.2.0); a void body found here at Step C, after cleanup, ends the round as incomplete — post nothing. A second void result ends the round as incomplete (2.2.0).
+A pass whose body mentions a timebox in any form (2.2.0: `Pass timeboxed`, `time-boxed`, ...) is void: Step C refuses the round, with or without any link line. Any re-dispatch under the **Re-run allowance** happens only in 3.0, before Clone cleanup (2.2.0); a void body found here at Step C, after cleanup, ends the round as incomplete — post nothing.
 
 **Step C — check all three, then post all three** (nothing is posted unless every body passes; the run file is consumed before the first post, so a replay cannot post a run twice):
 
@@ -1741,7 +1751,7 @@ for PASS in $PASSES; do
   CB=$(bash "$PRP_DIR/scripts/review/pass-budget.sh" check-body "$F" 2>&1) && CBRC=0 || CBRC=$?
   case "$CBRC" in
     0) ;;
-    1) why="$why timeboxed pass, void: re-run only this pass once ($CB)" ;;
+    1) why="$why timeboxed pass, void: round incomplete; the Re-run allowance is used only in 3.0 (2.2.0) ($CB)" ;;
     *) why="$why check-body error, fix the body or the environment, do not re-run blindly ($CB)" ;;
   esac
   [ -z "$why" ] || { echo "FATAL: $F is not in the L2 format ($why)" >&2; BAD="$BAD $PASS"; }
@@ -1984,7 +1994,7 @@ If implementation report references a Source PRD:
 | `--metrics` with no metrics file | Display "No review metrics found" and EXIT |
 | `--metrics` with PR number | Display metrics first, then proceed with review |
 | Agent tool not available | Fall back to `/prp-review` (single-session sequential) |
-| Agent times out or fails | Note failure, proceed with available results; if core agent failed, force verdict to NEEDS FIXES minimum |
+| Agent times out or fails | (a caller-cap timeout first uses the pass's **Re-run allowance**, 2.2.0) Note failure, proceed with available results; if core agent failed, force verdict to NEEDS FIXES minimum |
 | `--no-commit` flag provided | Skip auto-commit of review artifact to PR branch. Useful when caller (e.g., run-all) commits artifacts separately |
 | `--l2-comments` flag provided | Implies `--no-commit`; skip the marker and the aggregated post; post one L2-format comment per core pass with the `Generated-by:` footer (see "Per-pass L2 comments") |
 | `PRP_RUN_ALL=1` env set | Same as `--no-commit` — run-all handles artifact commits in its own step |
