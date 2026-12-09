@@ -28,7 +28,7 @@ adapters/thclaws/prp-review-agents/SKILL.md
 MANIFEST=(
   'P1|If this block prints FATAL, STOP: spawn no agent and post nothing; if it printed a'   # 2.1.1 FATAL after create may have printed an id
   'P2|If this block prints FATAL, STOP: spawn no agent, post nothing, and run'              # 2.2.0 deadline FATAL
-  'P3|If the re-run is void too, STOP: the round is incomplete'                             # 2.2.0 second void re-run
+  'P3|a second failure of either kind (capped or void) ends the round as incomplete'          # 2.2.0 Re-run allowance spent
   'P4|the sequential review does not use the clone'                                         # 2.4 sequential fallback
   'P5|If `verify` prints FATAL, STOP: the round is incomplete'                              # 3.0 verify FATAL
   'P6|If the check fails, abort the review'                                                 # 3.0 author-check abort
@@ -163,11 +163,11 @@ author_fence() {
 @test "b6: the void-pass re-run reuses REVIEW_CLONE and runs no create" {
   local f para
   for f in $FILES; do
-    para=$(text "$f" | grep -F 'Re-run that pass ONCE, under a fresh deadline')
+    para=$(text "$f" | grep -F 'Re-run allowance (definition).')
     [ "$(printf '%s\n' "$para" | grep -c .)" -eq 1 ] || { echo "b6: $f re-run paragraph not found once" >&2; return 1; }
-    grep -qF 'The re-run uses the same `{REVIEW_CLONE}`; never run `create` again' <<< "$para" || { echo "b6: $f re-run does not reuse the clone" >&2; return 1; }
+    grep -qF 'against the same `{REVIEW_CLONE}` and run id (never run `create` again)' <<< "$para" || { echo "b6: $f re-run does not reuse the clone" >&2; return 1; }
     ! grep -qF 'review-clone.sh' <<< "$para" || { echo "b6: $f re-run calls review-clone.sh" >&2; return 1; }
-    text "$f" | grep -qF 'if any pass came back void (a timebox, 2.2.0), do its one re-run now, against the same `{REVIEW_CLONE}`' || { echo "b6: $f 3.0 lacks the re-run-before-cleanup step" >&2; return 1; }
+    text "$f" | grep -qF 'use its **Re-run allowance** (2.2.0) now, against the same `{REVIEW_CLONE}`' || { echo "b6: $f 3.0 lacks the re-run-before-cleanup step" >&2; return 1; }
   done
 }
 
