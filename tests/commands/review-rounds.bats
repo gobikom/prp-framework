@@ -408,8 +408,9 @@ all_pos() { # <ERE>
 
 @test "reviewer dispatches carry the no caller timeout rule in the prompt and all 6 adapters" {
   all_pos "No caller timeout on a reviewer dispatch"
-  all_pos "use at least"
-  all_pos "1200 s and never shorten it"
+  all_pos "pass budget plus margin"
+  all_pos "1500 s at the 1200 s default"
+  all_pos "separate"
   all_pos "re-dispatched ONCE"
 }
 

@@ -38,7 +38,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 
 ### Changed
-- `prompts/review-agents.md` Wake discipline forbids caller timeouts on reviewer dispatches (use none, or at least 1200 s; re-dispatch once without the cap after a `caller cap` timeout); adapters regenerated (#256).
+- `prompts/review-agents.md` Wake discipline forbids caller timeouts on reviewer dispatches (use none, or at least the pass budget plus margin, 1500 s at the default; re-dispatch once without the cap after a `caller cap` timeout); adapters regenerated (#256).
 
 ## [2.15.3] — 2026-12-04
 
