@@ -358,6 +358,75 @@ assert not bad, f'single-slash absolute pattern: {bad}'
   [ "$status" -eq 0 ]
 }
 
+# --- I4-chain: multi-hop harness symlink chains (#337) ---
+# Builds a fake package under $HOST/prefix and PATH dirs; bundle is separate so the chain
+# is visible inside the sandbox only through what sandbox.sh mounts.
+_chain_host() {
+  HOST="$TEST_TMPDIR/host"
+  PKG="$HOST/prefix/lib/node_modules/fake/bin"
+  mkdir -p "$PKG" "$HOST/pathbin" "$HOST/stage/bin" "$TEST_TMPDIR/bundle"
+  printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$PKG/claude.sh"
+  chmod +x "$PKG/claude.sh"
+}
+_chain_run() {
+  run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- "$@"
+}
+@test "I4-chain: two-hop symlink chain resolves inside sandbox" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/bin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: three-hop mixed absolute and relative chain resolves" {
+  _chain_host
+  mkdir -p "$HOST/alt"
+  ln -s "$HOST/alt/claude" "$HOST/pathbin/claude"
+  ln -s ../stage/bin/claude "$HOST/alt/claude"
+  ln -s "$PKG/claude.sh" "$HOST/stage/bin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: sibling of intermediate hop not visible in sandbox" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/bin/claude"
+  echo SECRET > "$HOST/stage/bin/sibling.txt"
+  _chain_run sh -c "cat $HOST/stage/bin/sibling.txt 2>&1; echo rc=\$?"
+  [[ "$output" != *SECRET* ]]
+  [[ "$output" == *rc=[1-9]* ]]
+}
+@test "I4-chain: single-hop layout unchanged" {
+  _chain_host
+  ln -s ../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/pathbin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+  _chain_run sh -c 'echo "$PATH"'
+  [[ "$output" == "$HOST/pathbin":* ]]
+}
+@test "I4-chain: dangling intermediate hop fails closed" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../nowhere "$HOST/stage/bin/claude"
+  # PATH without the host claude: a dangling link is skipped by command -v, so a real
+  # install further down PATH would otherwise be picked up instead.
+  run env PATH="$HOST/pathbin:/usr/bin:/bin" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -ne 0 ]
+  [[ "$output" != *FAKE-HARNESS-OK* ]]
+  [[ "$output" == *error:* ]]
+}
+@test "I4-chain: no-symlink stub in bin dir still runs" {
+  _chain_host
+  printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$HOST/pathbin/claude"
+  chmod +x "$HOST/pathbin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+
 # --- I5: conformance no-live ---
 @test "R3-3: ulimit injection rejected" {
   run "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR" --ulimit-nproc '1; touch /tmp/x' -- echo ok
