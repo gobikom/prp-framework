@@ -406,6 +406,13 @@ all_pos() { # <ERE>
   all_pos "PASS_TIMEBOXED_PARTIAL"
 }
 
+@test "reviewer dispatches carry the no caller timeout rule in the prompt and all 6 adapters" {
+  all_pos "No caller timeout on a reviewer dispatch"
+  all_pos "use at least"
+  all_pos "1200 s and never shorten it"
+  all_pos "re-dispatched ONCE"
+}
+
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {
   # The prior version of this test hardcoded $ADAPTER (claude-code only), the
   # same single-adapter coverage gap round 7 found and fixed for the

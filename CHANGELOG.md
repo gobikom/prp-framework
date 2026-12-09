@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Changed
+- `prompts/review-agents.md` Wake discipline forbids caller timeouts on reviewer dispatches (use none, or at least the pass budget plus margin, 1500 s at the default; re-dispatch once without the cap after a `caller cap` timeout); adapters regenerated (#256).
+
 ## [2.15.3] — 2026-12-04
 
 **Static-only review** — prp-review-agents no longer runs the advisory interrogate pass that shipped in 2.15.0 (agent-devops#1467, #328–#331). Phase 2.0c prints one fixed `INTERROGATE: disabled — review is static-only (agent-devops#1467)` line, the interrogate entrypoints are inert stubs that print a fixed `void` line and exit 3, and the selector, timing helpers and adversary brief are deleted. `--interrogate` and `--no-interrogate` stay accepted and are ignored, so no flag change. Phase 2.0c now prints that one fixed disabled line for every argument case, including no flag. The three core static review passes, the round/head guard, the `--l2-comments` per-pass comment format and its provenance footer are unchanged, so the posted review comments and artifacts do not change. Also in this release: a CI release-version check (#306) and macOS fixes for the review scripts (#310, #313). A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.
