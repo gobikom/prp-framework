@@ -33,8 +33,12 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [2.16.0] — 2026-12-10
+
+**Minimal-code ladder in prp-implement** — before writing code for each task, the implementer goes down a ladder (is it needed, is it already in the codebase, does stdlib or an existing dependency cover it, then the smallest change). The ladder shrinks only the amount of code written: planned work, the planned tests and security controls are never cut, and anything left out is reported as a deviation that reaches the reviewer. Review, gate, merger and safe-merge behaviour is unchanged. A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.
+
 ### Added
-- `prp-implement`: Phase 3.0 minimal-code ladder (needed? already in the codebase? stdlib or existing dependency? then the smallest change), applied per task before writing code; it never relaxes validation, error handling, security or the planned tests. The implementation report gains a "Minimal-Code Notes" section (Reused / Cut).
+- `prp-implement`: Phase 3.0 minimal-code ladder (needed? already in the codebase? stdlib or existing dependency? then the smallest change), applied per task before writing code (#348). It applies only to code the plan did not ask for. A planned task, AC or RED test that is not implemented is a deviation, never a silent cut. Security and robustness controls always count as needed, with a vetted-library carve-out for security primitives. The implementation report gains a "Minimal-Code Notes" section (Reused / Cut, with a `SECURITY-RELEVANT` flag), and both Deviations and Minimal-Code Notes are carried into the 5.5 review context and the Phase 6 output.
 
 ### Fixed
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
