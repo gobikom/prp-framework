@@ -34,6 +34,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ## [Unreleased]
 
 ### Fixed
+- sandbox: staged harness installs (symlink chains) resolve inside the review sandbox, or setup refuses them with an `error:` line (#337, #343).
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 
 ## [2.15.3] — 2026-12-04

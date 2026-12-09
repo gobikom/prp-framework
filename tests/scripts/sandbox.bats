@@ -358,6 +358,123 @@ assert not bad, f'single-slash absolute pattern: {bad}'
   [ "$status" -eq 0 ]
 }
 
+# --- I4-chain: multi-hop harness symlink chains (#337, #343) ---
+# Fake package under $HOST/prefix and PATH dirs; the bundle is separate so the chain is
+# visible inside the sandbox only through what sandbox.sh mounts.
+_chain_host() {
+  HOST="$(cd "$TEST_TMPDIR" && pwd -P)/host"
+  PKG="$HOST/prefix/lib/node_modules/fake/bin"
+  mkdir -p "$PKG" "$HOST/pathbin" "$HOST/stage/bin" "$TEST_TMPDIR/bundle"
+  printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$PKG/claude.sh"
+  chmod +x "$PKG/claude.sh"
+}
+_chain_run() {
+  run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- "$@"
+}
+_chain_refused() {
+  [ "$status" -ne 0 ]
+  [ "$status" -ne 127 ]
+  [[ "$output" == *"error:"* ]]
+  [[ "$output" != *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: two-hop symlink chain resolves inside sandbox (B2)" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/bin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: three-hop mixed absolute and relative chain resolves (B3)" {
+  _chain_host
+  mkdir -p "$HOST/alt"
+  ln -s "$HOST/alt/claude" "$HOST/pathbin/claude"
+  ln -s ../stage/bin/claude "$HOST/alt/claude"
+  ln -s "$PKG/claude.sh" "$HOST/stage/bin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: sibling of intermediate hop not visible in sandbox (B13)" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/bin/claude"
+  echo SECRET > "$HOST/stage/bin/sibling.txt"
+  _chain_run sh -c "cat $HOST/stage/bin/sibling.txt 2>&1; echo rc=\$?"
+  [[ "$output" != *SECRET* ]]
+  [[ "$output" == *rc=[1-9]* ]]
+}
+@test "I4-chain: single-hop layout unchanged (B1)" {
+  _chain_host
+  ln -s ../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/pathbin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+  _chain_run sh -c 'echo "$PATH"'
+  [[ "$output" == "$HOST/pathbin":* ]]
+}
+@test "I4-chain: no-symlink stub in bin dir still runs (B12)" {
+  _chain_host
+  printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$HOST/pathbin/claude"
+  chmod +x "$HOST/pathbin/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: covered hop through a symlinked directory fails closed (B5)" {
+  _chain_host
+  mkdir -p "$HOST/stage/v1/bin"
+  ln -s v1 "$HOST/stage/current"
+  ln -s "$HOST/stage/current/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/v1/bin/claude"
+  _chain_run claude
+  _chain_refused
+  [[ "$output" == *"resolves differently"* ]]
+}
+@test "I4-chain: .. after a symlinked directory fails closed, not late 127 (B4)" {
+  _chain_host
+  # The raw target starts with the mounted pkg_root ($PR/../../linkdir/bin/claude), so a
+  # lexical prefix match accepts it; but linkdir is a symlinked directory into the package,
+  # which does not exist inside the sandbox, so the kernel cannot resolve it there.
+  cp "$PKG/claude.sh" "$PKG/claude"
+  ln -s "$HOST/prefix/lib/node_modules/fake" "$HOST/prefix/linkdir"
+  ln -s "$HOST/prefix/lib/node_modules/../../linkdir/bin/claude" "$HOST/pathbin/claude"
+  _chain_run claude
+  _chain_refused
+}
+@test "I4-chain: bin_dir via symlinked directory with relative first hop fails closed (B11)" {
+  _chain_host
+  mkdir -p "$HOST/a/b/bin" "$HOST/a/b/lib/node_modules/fake/bin" "$HOST/lib/node_modules/fake/bin"
+  cp "$PKG/claude.sh" "$HOST/a/b/lib/node_modules/fake/bin/claude.sh"
+  cp "$PKG/claude.sh" "$HOST/lib/node_modules/fake/bin/claude.sh"
+  ln -s ../lib/node_modules/fake/bin/claude.sh "$HOST/a/b/bin/claude"
+  ln -s a/b/bin "$HOST/linkbin"
+  run env PATH="$HOST/linkbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  _chain_refused
+}
+@test "I4-chain: hop colliding with an --extra-ro-bind destination is refused (B8)" {
+  _chain_host
+  export HOME="$TEST_TMPDIR/home"
+  mkdir -p "$HOME/.claude/extra" "$TEST_TMPDIR/x"
+  ln -s "$HOME/.claude/extra/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude.sh" "$HOME/.claude/extra/claude"
+  run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" \
+    --extra-ro-bind "$TEST_TMPDIR/x:$HOME/.claude/extra" -- claude
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"read-only or special mount"* ]]
+  [[ "$output" != *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: dangling intermediate hop fails closed at the not-found guard (B10)" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../nowhere "$HOST/stage/bin/claude"
+  # PATH without the host claude: a dangling link is skipped by command -v.
+  run env PATH="$HOST/pathbin:/usr/bin:/bin" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -ne 0 ]
+  [[ "$output" != *FAKE-HARNESS-OK* ]]
+  [[ "$output" == *"error: claude not found"* ]]
+}
+
 # --- I5: conformance no-live ---
 @test "R3-3: ulimit injection rejected" {
   run "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR" --ulimit-nproc '1; touch /tmp/x' -- echo ok

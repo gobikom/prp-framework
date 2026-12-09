@@ -64,19 +64,29 @@ else
   bwrap_args+=(--ro-bind "$BUNDLE" /bundle)
 
   source "$(dirname "${BASH_SOURCE[0]}")/resolve-pkg-root.sh"
+  # Staged installs reach the binary through symlink hops outside the mounts (#337).
+  source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
 
   _mount_harness() {
     local cmd="$1"
     local bin_path resolved bin_dir pkg_root
     bin_path="$(command -v "$cmd" 2>/dev/null)" || { echo "error: $cmd not found" >&2; exit 1; }
     [[ -x "$bin_path" ]] || { echo "error: $cmd not executable: $bin_path" >&2; exit 1; }
-    resolved="$(readlink -f "$bin_path")"
+    resolved="$(readlink -f "$bin_path")" \
+      || { echo "error: cannot resolve $bin_path" >&2; exit 1; }
     bin_dir="$(dirname "$bin_path")"
     pkg_root="$(resolve_pkg_root "$(dirname "$resolved")")" \
       || { echo "error: cannot resolve package root from $(dirname "$resolved")" >&2; exit 1; }
     bwrap_args+=(--ro-bind "$pkg_root" "$pkg_root")
     # Also bind the symlink's directory if different, so PATH entry works
     [[ "$bin_dir" != "$pkg_root"* ]] && bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+    local dests=(/bundle /etc /run/systemd/resolve /proc /dev)
+    [[ -n "$AUTH_FILE" && -f "$AUTH_FILE" ]] && dests+=("$AUTH_FILE")
+    local j; for ((j=1; j<${#EXTRA_RO_BINDS[@]}; j+=2)); do dests+=("${EXTRA_RO_BINDS[$j]}"); done
+    walk_harness_hops "$cmd" "$bin_path" "$bin_dir" "$pkg_root" -- "${dests[@]}" || exit 1
+    for ((j=0; j<${#HOP_SYMLINKS[@]}; j+=2)); do
+      bwrap_args+=(--symlink "${HOP_SYMLINKS[$j]}" "${HOP_SYMLINKS[$((j+1))]}")
+    done
     bwrap_args+=(--setenv PATH "$bin_dir:/usr/bin:/usr/local/bin")
     if [[ -n "$AUTH_FILE" ]] && [[ -f "$AUTH_FILE" ]]; then
       bwrap_args+=(--ro-bind "$AUTH_FILE" "$AUTH_FILE")
