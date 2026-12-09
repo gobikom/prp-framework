@@ -407,7 +407,7 @@ _chain_run() {
   _chain_run sh -c 'echo "$PATH"'
   [[ "$output" == "$HOST/pathbin":* ]]
 }
-@test "I4-chain: dangling intermediate hop fails closed" {
+@test "I4-chain: dangling intermediate hop fails closed at the not-found guard" {
   _chain_host
   ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
   ln -s ../nowhere "$HOST/stage/bin/claude"
@@ -416,7 +416,10 @@ _chain_run() {
   run env PATH="$HOST/pathbin:/usr/bin:/bin" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
   [ "$status" -ne 0 ]
   [[ "$output" != *FAKE-HARNESS-OK* ]]
-  [[ "$output" == *error:* ]]
+  [[ "$output" == *"error: claude not found"* ]]
+  # The hop walk's own guards (cap of 40, unreadable link, unresolvable dir) are defensive:
+  # command -v needs the chain executable, and the kernel already refuses chains past 40
+  # symlinks (ELOOP), so no fixture can reach them without racing the filesystem.
 }
 @test "I4-chain: no-symlink stub in bin dir still runs" {
   _chain_host
