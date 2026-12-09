@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Added
+- `prp-implement`: Phase 3.0 minimal-code ladder (needed? already in the codebase? stdlib or existing dependency? then the smallest change), applied per task before writing code; it never relaxes validation, error handling, security or the planned tests. The implementation report gains a "Minimal-Code Notes" section (Reused / Cut).
+
 ### Fixed
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 

@@ -187,6 +187,17 @@ git pull --rebase origin main 2>/dev/null || true
 
 **For each task in the plan's Step-by-Step Tasks section:**
 
+### 3.0 Before Writing Code — Minimal-Code Ladder
+
+Before writing code for the task, go down this ladder and stop at the first rung that solves it:
+
+1. **Is it needed?** If the plan's acceptance criteria and tests are met without this code, don't write it. That covers speculative flags, options "for later", and abstractions with one caller.
+2. **Does the codebase already have it?** Search for an existing helper, function or pattern (the MIRROR file, utils, shared modules) and call it rather than re-implementing it.
+3. **Does the language or an existing dependency cover it?** Prefer the standard library or a dependency already in the lockfile. Do not add a new dependency for something a few lines of stdlib can do.
+4. **Write the smallest change that passes the tests.** Change only the lines the task needs. Leave unrelated refactors, renames and reformatting out of this PR.
+
+The ladder is about how much code you write, never about how much you check. Do not drop validation, error handling, logging, security checks or the tests the plan asks for to make a change smaller. Record what the ladder changed in the report (5.2, "Minimal-Code Notes").
+
 ### 3.1 Read Context
 
 1. Read the **MIRROR** file reference from the task
@@ -562,6 +573,13 @@ Compare the original plan's assessment with what actually happened:
 |------|--------|-------|
 | `src/x.ts` | CREATE | +{N} |
 | `src/y.ts` | UPDATE | +{N}/-{M} |
+
+---
+
+## Minimal-Code Notes
+
+- **Reused:** {existing helpers, functions or patterns called instead of writing new code, with file:line, or "None"}
+- **Cut:** {code, flags or abstractions the ladder (3.0) removed as not needed, or "None"}
 
 ---
 
