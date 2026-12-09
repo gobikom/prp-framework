@@ -188,14 +188,16 @@ git pull --rebase origin main 2>/dev/null || true
 
 ### 3.0 Before Writing Code — Minimal-Code Ladder
 
-Before writing code for the task, go down this ladder and stop at the first rung that solves it:
+Before writing code for the task, go down this ladder and stop at the first rung that solves it. The ladder applies to code the plan did not ask for; it never removes a planned task or acceptance criterion.
 
-1. **Is it needed?** If the plan's acceptance criteria and tests are met without this code, don't write it. That covers speculative flags, options "for later", and abstractions with one caller.
-2. **Does the codebase already have it?** Search for an existing helper, function or pattern (the MIRROR file, utils, shared modules) and call it rather than re-implementing it.
-3. **Does the language or an existing dependency cover it?** Prefer the standard library or a dependency already in the lockfile. Do not add a new dependency for something a few lines of stdlib can do.
+1. **Is it needed?** Don't write code that no planned task, acceptance criterion or test requires. That covers speculative flags, options "for later", and abstractions with one caller. If a *planned* task itself looks unneeded, implement it as specified anyway and record your doubt under Deviation Handling (3.5). Never skip it silently.
+2. **Does the codebase already have it?** Search for an existing helper, function or pattern (the MIRROR file, utils, shared modules) and call it rather than re-implementing it, as long as it fits this trust boundary (a lenient internal validator is not a boundary check).
+3. **Does the language or an existing dependency cover it?** Prefer the standard library or a dependency already in the lockfile. Do not add a new dependency for something a few lines of stdlib can do. The exception is security-sensitive primitives (crypto, password hashing, auth/session tokens, sanitization, parsing untrusted input), where a vetted library beats hand-rolled code.
 4. **Write the smallest change that passes the tests.** Change only the lines the task needs. Leave unrelated refactors, renames and reformatting out of this PR.
 
-The ladder is about how much code you write, never about how much you check. Do not drop validation, error handling, logging, security checks or the tests the plan asks for to make a change smaller. Record what the ladder changed in the report (5.2, "Minimal-Code Notes").
+The ladder is about how much code you write, never about how much you check. Security and robustness controls are always "needed" (rung 1), even when no acceptance criterion or test names them: input validation at trust boundaries, authentication and authorization checks, error handling, secret handling, output encoding and logging. Add them where the change needs them, and never omit or remove them to make a change smaller. The same holds for the tests the plan asks for: a test written in 3.2 is never deleted because code was cut.
+
+Record what the ladder changed in the report (5.2, "Minimal-Code Notes"). Any planned task, acceptance criterion or RED test that ended up not implemented is a deviation: log it in 3.5 and in "Deviations from Plan", never only under "Cut".
 
 ### 3.1 Read Context
 
@@ -578,7 +580,7 @@ Compare the original plan's assessment with what actually happened:
 ## Minimal-Code Notes
 
 - **Reused:** {existing helpers, functions or patterns called instead of writing new code, with file:line, or "None"}
-- **Cut:** {code, flags or abstractions the ladder (3.0) removed as not needed, or "None"}
+- **Cut:** {unplanned code, flags or abstractions the ladder (3.0) left out, or "None". Mark any cut that touches validation, authz, error handling or logging as `SECURITY-RELEVANT`. Planned tasks or ACs never go here; they are Deviations}
 
 ---
 
@@ -757,6 +759,7 @@ Based on implementation:
 - {Area 1 that reviewers should focus on}
 - {Area 2 that might need extra attention}
 - {Any gotchas or edge cases}
+- Minimal-Code Notes: {the Reused and Cut lines from the report; flag any `SECURITY-RELEVANT` cut}
 ```
 
 **Save the file** to `.prp-output/reviews/pr-context-{BRANCH}.md`
@@ -804,6 +807,10 @@ Based on implementation:
 
 {If none: "Implementation matched the plan."}
 {If any: Brief summary of what changed and why}
+
+### Minimal-Code Notes
+
+{The Reused and Cut lines from the report. Say "Implementation matched the plan" above only when no planned task, AC or test was left out.}
 
 ### Artifacts
 
