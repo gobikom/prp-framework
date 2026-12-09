@@ -344,6 +344,11 @@ reviewer. Every rule below follows from that.
   handling sees every failure. A non-zero or missing pass status counts as a failed pass —
   the existing handling applies. This changes WHEN the caller wakes, not how failures are
   judged: a pass that fails or returns nothing usable is handled exactly as before.
+- **No caller timeout on a reviewer dispatch (prp-framework#256).** Do not pass a timeout on any
+  reviewer dispatch (chela `timeout_secs`, a `timeout N` shell wrapper, or an equivalent). The pass
+  already ends itself at its own deadline (2.2.0). If the runtime requires a timeout, use at least
+  1200 s and never shorten it. A pass that ends with a `caller cap` timeout is re-dispatched ONCE
+  without the cap. A second failure is a failed pass and the existing handling applies.
 - **No idle status pings (Part 2.4).** Report on state changes only: one dispatch line at
   dispatch, one completion summary when the round is done. Never post or emit "still
   waiting on {agent}", never relay per-agent progress, never ping the caller (or a watchdog)
