@@ -407,6 +407,18 @@ _chain_run() {
   _chain_run sh -c 'echo "$PATH"'
   [[ "$output" == "$HOST/pathbin":* ]]
 }
+@test "I4-chain: symlinked directory in the chain fails closed with an error line" {
+  _chain_host
+  mkdir -p "$HOST/stage/v1/bin"
+  ln -s v1 "$HOST/stage/current"
+  ln -s "$HOST/stage/current/bin/claude" "$HOST/pathbin/claude"
+  ln -s ../../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/stage/v1/bin/claude"
+  _chain_run claude
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"error:"*"symlinked directory"* ]]
+  [[ "$output" != *FAKE-HARNESS-OK* ]]
+}
+
 @test "I4-chain: dangling intermediate hop fails closed at the not-found guard" {
   _chain_host
   ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"

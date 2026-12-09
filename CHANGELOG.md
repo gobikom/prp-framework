@@ -34,7 +34,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ## [Unreleased]
 
 ### Fixed
-- `scripts/review/sandbox.sh` recreates intermediate harness symlink hops with `bwrap --symlink` (entry only, never a directory bind), so staged multi-hop installs (Goko `claude-update` stage) run in review passes; fixes `I4: live mount` on Goko (#337).
+- `scripts/review/sandbox.sh` recreates intermediate harness symlink hops with `bwrap --symlink` (entry only, never a directory bind; fails closed with an `error:` line when a hop target walks through a symlinked directory), so staged multi-hop installs (Goko `claude-update` stage) run in review passes; fixes `I4: live mount` on Goko (#337).
 
 ## [2.15.3] — 2026-12-04
 

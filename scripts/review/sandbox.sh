@@ -84,17 +84,33 @@ else
     # install (bin/claude -> stage/X/bin/claude -> ../lib/.../claude.exe) otherwise dangles.
     # Only the symlink entry is created; the hop's directory is never bound (Invariant 4).
     local hop="$bin_path" target hop_dir n=0 phys_bin_dir
-    phys_bin_dir="$(cd "$bin_dir" && pwd -P)"
+    phys_bin_dir="$(cd "$bin_dir" && pwd -P)" \
+      || { echo "error: cannot resolve $bin_dir" >&2; exit 1; }
+    local next next_dir
     while [[ -L "$hop" ]]; do
       (( ++n <= 40 )) || { echo "error: $cmd symlink chain too long" >&2; exit 1; }
       target="$(readlink "$hop")" || { echo "error: cannot read symlink $hop" >&2; exit 1; }
-      hop_dir="$(cd "$(dirname "$hop")" && pwd -P)" || { echo "error: cannot resolve $(dirname "$hop")" >&2; exit 1; }
+      hop_dir="$(cd -P "$(dirname "$hop")" && pwd -P)" || { echo "error: cannot resolve $(dirname "$hop")" >&2; exit 1; }
       hop="$hop_dir/$(basename "$hop")"
+      if [[ "$target" == /* ]]; then next="$target"; else next="$hop_dir/$target"; fi
+      # A link's target is resolved by the kernel inside the sandbox too. If it walks through a
+      # symlinked directory (or a .. past one) that no existing mount covers, the sandbox cannot
+      # resolve it: refuse instead of leaving a silently dangling hop (Invariant: fail closed).
+      case "$next" in
+        /usr/*|/bin/*|/lib/*|/lib64/*|"$bin_dir"/*|"$phys_bin_dir"/*|"$pkg_root"/*) ;;
+        *)
+          next_dir="$(cd -P "$(dirname "$next")" && pwd -P)" \
+            || { echo "error: cannot resolve $(dirname "$next")" >&2; exit 1; }
+          [[ "$(realpath -m -s "$(dirname "$next")")" == "$next_dir" ]] \
+            || { echo "error: $cmd symlink hop $hop targets $next through a symlinked directory; not recreated in the sandbox" >&2; exit 1; } ;;
+      esac
       case "$hop" in
         /usr/*|"$bin_dir"/*|"$phys_bin_dir"/*|"$pkg_root"/*) ;;  # already visible via an existing mount
+        /etc/*|/bundle|/bundle/*|/run/systemd/resolve|/run/systemd/resolve/*)
+          echo "error: $cmd symlink hop $hop lies under a read-only mount" >&2; exit 1 ;;
         *) bwrap_args+=(--symlink "$target" "$hop") ;;
       esac
-      if [[ "$target" == /* ]]; then hop="$target"; else hop="$hop_dir/$target"; fi
+      hop="$next"
     done
     bwrap_args+=(--setenv PATH "$bin_dir:/usr/bin:/usr/local/bin")
     if [[ -n "$AUTH_FILE" ]] && [[ -f "$AUTH_FILE" ]]; then
