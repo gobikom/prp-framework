@@ -35,6 +35,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 - `scripts/review/sandbox.sh` recreates intermediate harness symlink hops with `bwrap --symlink` (entry only, never a directory bind), so staged multi-hop installs (Goko `claude-update` stage) run in review passes; fixes `I4: live mount` on Goko (#337).
+- `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
 
 ## [2.15.3] — 2026-12-04
 

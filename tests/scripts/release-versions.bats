@@ -29,7 +29,9 @@ expect_failure() {
 @test "a different CHANGELOG release fails against the other carriers" {
     mkcopy
     printf '## [999.999.999]\n' > "$root/CHANGELOG.md"
-    expect_failure 'CHANGELOG.md: 999.999.999'
+    readme_version=$(sed -n 's/^\*\*Latest release:\*\* v\([0-9.]*\).*/\1/p' "$framework/README.md")
+    expect_failure "MISMATCH README.md: $readme_version (CHANGELOG.md: 999.999.999)"
+    [[ $output == *"MISMATCH $manifest: "*"(CHANGELOG.md: 999.999.999)"* ]]
 }
 
 @test "a different README release names README.md" {
@@ -71,6 +73,26 @@ expect_failure() {
 @test "CHANGELOG skips Unreleased and uses the first numeric release" {
     mkcopy
     printf '## [Unreleased]\n\n## [2.15.2] — 2026-12-02\n## [2.15.1]\n' > "$root/CHANGELOG.md"
+    printf '**Latest release:** v2.15.2 — see CHANGELOG\n' > "$root/README.md"
+    printf '{"version":"2.15.2"}\n' > "$root/$manifest"
+    run release_versions_check "$root"
+    [ "$status" -eq 0 ]
+    [ "$output" = 'ok 2.15.2' ]
+}
+
+@test "CHANGELOG top heading that is not X.Y.Z fails and never falls through" {
+    mkcopy
+    printf '**Latest release:** v2.15.2 — see CHANGELOG\n' > "$root/README.md"
+    printf '{"version":"2.15.2"}\n' > "$root/$manifest"
+    for top in '## [2.16.0-rc.1]' '## [2.16]' '## [v2.15.2]' '## [2.15.2]x' '## [unreleased]' '## [Unreleasedx]'; do
+        printf '## [Unreleased]\n\n%s\n\n## [2.15.2] — 2026-12-02\n' "$top" > "$root/CHANGELOG.md"
+        expect_failure 'MISSING CHANGELOG.md'
+    done
+}
+
+@test "CHANGELOG ignores a bracketless heading above the first release" {
+    mkcopy
+    printf '## Breaking Change Policy\n\n## [2.15.2] — 2026-12-02\n' > "$root/CHANGELOG.md"
     printf '**Latest release:** v2.15.2 — see CHANGELOG\n' > "$root/README.md"
     printf '{"version":"2.15.2"}\n' > "$root/$manifest"
     run release_versions_check "$root"

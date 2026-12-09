@@ -3,13 +3,19 @@ release_versions_check() { # <root>
     local root=$1 changelog readme manifest_version
     local manifest=adapters/claude-code-plugin/plugins/prp-core/.codex-plugin/plugin.json
     local version='[0-9]+\.[0-9]+\.[0-9]+'
-    local heading="^## \[($version)\]"
+    local heading="^## \[($version)\]([[:blank:]]|$)"
     local latest='**Latest release:**'
     local release_line="^v($version)([[:blank:]]|$)"
     local failed=0
 
-    if ! changelog=$(grep -m1 -E "$heading" "$root/CHANGELOG.md" 2>/dev/null) ||
-        ! [[ $changelog =~ $heading ]]; then
+    # The release heading is the first "## [" heading other than exactly [Unreleased] (#308);
+    # a non-X.Y.Z top heading fails closed instead of falling through to an older one.
+    local line=
+    while IFS= read -r line; do
+        [[ $line == '## [Unreleased]' || $line == '## [Unreleased] '* ]] && continue
+        break
+    done < <(grep -E '^## \[' "$root/CHANGELOG.md" 2>/dev/null)
+    if ! [[ $line =~ $heading ]]; then
         echo 'MISSING CHANGELOG.md'
         return 1
     fi
