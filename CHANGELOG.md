@@ -34,7 +34,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ## [Unreleased]
 
 ### Changed
-- `prompts/review-agents.md` Wake discipline forbids caller timeouts on reviewer dispatches (use none, or at least the pass budget plus margin, 1500 s at the default; re-dispatch once without the cap after a `caller cap` timeout); adapters regenerated (#256).
+- `prompts/review-agents.md` Wake discipline forbids caller timeouts on reviewer dispatches (use none, or at least the pass budget plus margin, 1500 s at the default; one caller-cap re-dispatch with a fresh deadline and a `PASS-REDISPATCH` line, sharing one allowance with the void-pass re-run); adapters regenerated (#256).
 
 ## [2.15.3] — 2026-12-04
 

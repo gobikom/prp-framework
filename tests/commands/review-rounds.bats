@@ -410,8 +410,10 @@ all_pos() { # <ERE>
   all_pos "No caller timeout on a reviewer dispatch"
   all_pos "pass budget plus margin"
   all_pos "1500 s at the 1200 s default"
-  all_pos "separate"
-  all_pos "re-dispatched ONCE"
+  all_pos "runtime-imposed end of a dispatch"
+  all_pos "PASS-REDISPATCH"
+  all_pos "share ONE allowance"
+  all_pos "stall detection"
 }
 
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {
