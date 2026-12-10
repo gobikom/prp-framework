@@ -64,6 +64,7 @@ else
   bwrap_args+=(--ro-bind "$BUNDLE" /bundle)
 
   source "$(dirname "${BASH_SOURCE[0]}")/resolve-pkg-root.sh"
+  source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
 
   _mount_harness() {
     local cmd="$1"
@@ -83,6 +84,13 @@ else
     fi
     local i; for ((i=0; i<${#EXTRA_RO_BINDS[@]}; i+=2)); do
       bwrap_args+=(--ro-bind "${EXTRA_RO_BINDS[$i]}" "${EXTRA_RO_BINDS[$((i+1))]}")
+    done
+    local dests=(/bundle /etc /run/systemd/resolve /proc /dev)
+    [[ -n "$AUTH_FILE" ]] && dests+=("$AUTH_FILE")
+    for ((i=1; i<${#EXTRA_RO_BINDS[@]}; i+=2)); do dests+=("${EXTRA_RO_BINDS[$i]}"); done
+    walk_harness_hops "$cmd" "$bin_path" "$bin_dir" "$pkg_root" -- "${dests[@]}" || exit 1
+    for ((i=0; i<${#HOP_SYMLINKS[@]}; i+=2)); do
+      bwrap_args+=(--symlink "${HOP_SYMLINKS[$i]}" "${HOP_SYMLINKS[$((i+1))]}")
     done
   }
 
