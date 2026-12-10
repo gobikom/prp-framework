@@ -35,7 +35,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 
-- `install.sh` no longer edits a git-tracked `.gitignore`: the PRP rules go to the repo-local exclude (`<git-common-dir>/info/exclude`) and are verified with `git check-ignore` on every run (a check that cannot run is reported as "cannot verify"; a symlinked `.prp` is skipped on purpose, as pathspec cannot reach through it). A tracked file that overrides them, or holds v1 rules, is reported in the ledger instead of being rewritten (agent-devops#1521).
+- `install.sh` no longer edits a git-tracked `.gitignore`: the PRP rules go to the repo-local exclude (`<git-common-dir>/info/exclude`) and are verified with `git check-ignore` on every run (a check that cannot run is reported as "cannot verify"; a symlinked `.prp` is skipped on purpose, as pathspec cannot reach through it). A tracked file that overrides them, or holds v1 rules, is reported in the ledger instead of being rewritten. Whether the target is inside a repo is decided by walking up for a `.git` entry, never by a failing `git rev-parse` alone: a repo git cannot read (corrupt HEAD, dubious ownership) is reported as "cannot resolve the repo" and nothing is written (agent-devops#1521).
 
 ## [2.16.0] — 2026-12-10
 

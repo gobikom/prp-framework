@@ -186,8 +186,8 @@ refused() {
 @test "X12 an unresolvable exclude fails closed without touching the tracked file" {
     v2; commit_ignore; cp "$ignore" "$before"
     mkdir "$BATS_TEST_TMPDIR/bin"
-    real_git=$(command -v git)
-    printf '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+    real_git=/usr/bin/git
+    printf '#!/bin/sh\ncase "$*" in *git-common-dir*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
     chmod +x "$BATS_TEST_TMPDIR/bin/git"
     PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
     refused 'cannot resolve the repo-local exclude'
@@ -223,7 +223,7 @@ refused() {
 @test "X16 a git failure while asking whether .gitignore is tracked fails closed" {
     v2; commit_ignore; cp "$ignore" "$before"
     mkdir "$BATS_TEST_TMPDIR/bin"
-    real_git=$(command -v git)
+    real_git=/usr/bin/git
     printf '#!/bin/sh\ncase "$*" in *ls-files*) exit 128 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
     chmod +x "$BATS_TEST_TMPDIR/bin/git"
     PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
@@ -238,4 +238,56 @@ refused() {
     refused 'cannot verify'
     [[ "$output" == *'check-ignore exit 128'* ]]
     cmp "$before" "$ignore"
+}
+
+# A subdirectory of a repo whose tracked .gitignore lives in that subdirectory.
+sub_repo() {
+    sub="$project/sub"; mkdir "$sub"
+    printf '# PRP artifacts\n.prp-output/state/\n' > "$sub/.gitignore"
+    git -C "$project" add sub/.gitignore
+    git -C "$project" -c user.name=t -c user.email=t@t commit -qm sub
+    cp -p "$sub/.gitignore" "$before"
+}
+
+@test "X18 a subdirectory target in a repo git cannot read fails closed, tracked file untouched" {
+    sub_repo
+    printf 'garbage\n' > "$project/.git/HEAD"
+    run install_at "$sub"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot resolve the repo for'*'git rev-parse exit 128'* ]]
+    cmp "$before" "$sub/.gitignore"
+    lacks -xF '.prp/' "$sub/.gitignore"
+    lacks -xF '# PRP review scratch (v3)' "$exclude"
+}
+
+@test "X19 a subdirectory target in a healthy repo writes to the exclude, tracked file unchanged" {
+    sub_repo
+    run install_at "$sub"; continued
+    cmp "$before" "$sub/.gitignore"
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    clean_tracked "$project"
+}
+
+@test "X20 a rev-parse that fails while the repo is present fails closed (dubious-ownership style)" {
+    sub_repo
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    real_git=/usr/bin/git
+    printf '#!/bin/sh\ncase "$*" in *is-inside-work-tree*) exit 128 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_at "$sub"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot resolve the repo for'*'git rev-parse exit 128'* ]]
+    cmp "$before" "$sub/.gitignore"
+    lacks -xF '# PRP review scratch (v3)' "$exclude"
+}
+
+@test "X21 a plain directory with no repo anywhere above it keeps the non-git behaviour" {
+    plain="$BATS_TEST_TMPDIR/plain"; mkdir "$plain"
+    d=$plain
+    while [ "$d" != / ]; do
+        if [ -e "$d/.git" ]; then skip "an ancestor of the test tmpdir is a repo"; fi
+        d=$(dirname "$d")
+    done
+    run install_at "$plain"; continued
+    grep -qxF '.prp/' "$plain/.gitignore"
 }

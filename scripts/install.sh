@@ -761,6 +761,7 @@ _gi_tracked=false
 _gi_v1_tracked=false
 _gi_sentinels=''
 _gi_unresolved=false
+_gi_pfx=''
 EXCLUDE_FILE=""
 
 # _gi_scan <file>: print the PRP rule flags found in one file (2 = v2, 1 = v1, 3 = complete
@@ -770,7 +771,7 @@ _gi_scan() {
         /# PRP artifacts/ { v2 = 1 }
         /# PRP Framework/ { v1 = 1 }
         $0 == "# PRP review scratch (v3)" { scratch = 1; complete = 0 }
-        scratch && $0 == ".prp-output/reviews/pr-*-rounds.err" { complete = 1 }
+        scratch && $0 ~ /(^|\/)\.prp-output\/reviews\/pr-\*-rounds\.err$/ { complete = 1 }
         $0 == ".prp/" { local_clone = 1 }
         END {
             printf "%s%s%s", (v2 ? "2" : v1 ? "1" : ""),
@@ -779,9 +780,35 @@ _gi_scan() {
     ' "$1"
 }
 
-# Is the .gitignore tracked? Asked whether or not the file is on disk (a tracked file deleted
-# from the work tree is still tracked). A git failure is not "untracked": fail closed.
-if git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+# Is PROJECT_DIR inside a git work tree? Decided without trusting a failing git call: walk up
+# from PROJECT_DIR to / looking for a .git entry (dir, file or symlink); GIT_DIR / GIT_WORK_TREE
+# set also means "in a repo". rev-parse exit 128 means "not a repo" AND "a repo git cannot read"
+# (corrupt HEAD, dubious ownership), so its status alone never decides (agent-devops#1521).
+#   walk found a repo + rev-parse ok            -> normal tracked/untracked path
+#   walk found a repo + rev-parse failed        -> unresolved: nothing is written
+#   walk found nothing + rev-parse failed       -> not a git dir (the old behaviour)
+#   walk found nothing + rev-parse ok (GIT_DIR) -> trust git
+_gi_unres_msg=""
+_gi_walk=false
+if [ -n "${GIT_DIR:-}" ] || [ -n "${GIT_WORK_TREE:-}" ]; then
+    _gi_walk=true
+else
+    _gi_d=$(cd "$PROJECT_DIR" 2>/dev/null && pwd) || _gi_d="$PROJECT_DIR"
+    while :; do
+        if [ -e "$_gi_d/.git" ] || [ -L "$_gi_d/.git" ]; then
+            _gi_walk=true
+            break
+        fi
+        _gi_parent=$(dirname "$_gi_d")
+        [ "$_gi_parent" = "$_gi_d" ] && break
+        _gi_d=$_gi_parent
+    done
+fi
+_gi_rc=0
+_gi_inside=$(git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree 2>/dev/null) || _gi_rc=$?
+if [ "$_gi_rc" -eq 0 ] && [ "$_gi_inside" = true ]; then
+    # Is the .gitignore tracked? Asked whether or not the file is on disk (a tracked file
+    # deleted from the work tree is still tracked). A git failure is not "untracked".
     if _gi_ls=$(git -C "$PROJECT_DIR" ls-files -- .gitignore 2>/dev/null); then
         if [ -n "$_gi_ls" ]; then
             _gi_tracked=true
@@ -789,12 +816,17 @@ if git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     else
         _gi_unresolved=true
     fi
-elif [ -e "$PROJECT_DIR/.git" ] || [ -L "$PROJECT_DIR/.git" ]; then
+elif $_gi_walk; then
     _gi_unresolved=true
+    if [ "$_gi_rc" -eq 0 ]; then
+        _gi_unres_msg="cannot resolve the repo for $PROJECT_DIR: git rev-parse reported not inside a work tree"
+    else
+        _gi_unres_msg="cannot resolve the repo for $PROJECT_DIR: git rev-parse exit $_gi_rc"
+    fi
 fi
 
 if $_gi_unresolved; then
-    _gitignore_fail "cannot resolve the repo-local exclude — git cannot tell whether $GITIGNORE_FILE is tracked, so it was left unchanged"
+    _gitignore_fail "${_gi_unres_msg:-cannot resolve the repo-local exclude — git cannot tell whether $GITIGNORE_FILE is tracked, so it was left unchanged}"
 elif $_gi_tracked; then
     # Resolve the exclude from the common git dir (shared by linked worktrees). --git-path
     # would resolve a symlinked exclude to its target and hide it from the leaf checks.
@@ -806,8 +838,14 @@ elif $_gi_tracked; then
         /*) ;;
         *) EXCLUDE_FILE="$PROJECT_DIR/$EXCLUDE_FILE" ;;
     esac
+    # A pattern with a slash in the exclude is anchored at the work-tree root: for a
+    # subdirectory target the rules need that subdirectory's path in front of them.
+    _gi_rc=0
+    _gi_pfx=$(git -C "$PROJECT_DIR" rev-parse --show-prefix 2>/dev/null) || _gi_rc=$?
     if [ -z "$EXCLUDE_FILE" ]; then
         _gitignore_fail "cannot resolve the repo-local exclude — tracked $GITIGNORE_FILE left unchanged"
+    elif [ "$_gi_rc" -ne 0 ]; then
+        _gitignore_fail "cannot resolve the repo-local exclude — git rev-parse --show-prefix exit $_gi_rc, tracked $GITIGNORE_FILE left unchanged"
     else
         _GI_TARGET="$EXCLUDE_FILE"
     fi
@@ -917,6 +955,12 @@ if [ -z "$_GITIGNORE_WARN" ]; then
 # PRP Framework - local clone (not a submodule)
 .prp/
 '
+    fi
+    if $_gi_tracked && [ -n "$_gi_pfx" ] && [ -n "$_gi_block" ]; then
+        _gi_block=$(printf '%s\n' "$_gi_block" | awk -v pfx="$_gi_pfx" '
+            /^#/ || /^$/ { print; next }
+            { body = $0; sub(/\/$/, "", body); print (index(body, "/") ? "/" pfx $0 : $0) }') &&
+            _gi_block+=$'\n'
     fi
     if [ -n "$_gi_block" ] && _gi_append "$_gi_block"; then
         if $_gi_tracked; then
