@@ -276,7 +276,7 @@ all_pos() { # <ERE>
   # a non-zero or missing pass status is a failed pass (existing handling)
   all_pos "A non-zero or missing pass status counts as a failed pass"
   # the existing failed/timed-out handling is explicitly kept
-  pos "$ADAPTER" "force verdict to NEEDS FIXES minimum"
+  pos "$ADAPTER" "Classify by \*\*Pass outcome\*\* \(2\.2\.0\); core pass spent"
 }
 
 @test "no ledger-era timebox machinery remains (scope-cut to 154)" {
@@ -320,7 +320,7 @@ all_pos() { # <ERE>
 @test "the failed-pass handling of origin/main is pinned, not just diff-claimed" {
   pos "$ADAPTER" "READY TO MERGE verdict is never valid when a core agent is missing"
   pos "$ADAPTER" "MUST be at minimum NEEDS FIXES"
-  pos "$ADAPTER" "force verdict to NEEDS FIXES minimum"
+  pos "$ADAPTER" "Classify by \*\*Pass outcome\*\* \(2\.2\.0\); core pass spent"
 }
 
 @test "Step A mints a fresh run id every run (agent-devops#1336: through run-id.sh new)" {
@@ -410,40 +410,116 @@ all_pos() { # <ERE>
   all_pos "No caller timeout on a reviewer dispatch"
   all_pos "pass budget plus 300 s"
   all_pos "1500 s at the 1200 s default"
-  all_pos "exit status 124, or the runtime's documented timeout status"
-  all_pos "Nothing else qualifies"
+  all_pos "A caller cap is the \`capped\` row of \*\*Pass outcome\*\* \(2\.2\.0\)"
   all_pos "stop the capped process first"
   all_pos "PASS-REDISPATCH"
   all_pos "stall detection"
 }
 
-@test "Re-run allowance is defined exactly once" {
+@test "Pass outcome table is defined once with rows capped, void, ok, failed in that order (B1-B6, B13)" {
   for f in $EXPECTED_FILES; do
-    n=$(count "$ROOT/$f" 'Re-run allowance \(definition\)') || return 1
+    n=$(count "$ROOT/$f" 'Pass outcome \(definition\)') || return 1
     [ "$n" -eq 1 ] || { echo "definition count $n in $f" >&2; return 1; }
+    rows=$(grep -nE '^\| `(capped|void|ok|failed)` \|' "$ROOT/$f" | sed -E 's/^[0-9]+:\| `([a-z]+)`.*/\1/' | tr '\n' ' ')
+    [ "$rows" = "capped void ok failed " ] || { echo "rows in $f: '$rows'" >&2; return 1; }
+    # the four rows are consecutive table lines, directly after the definition line
+    first=$(grep -nE '^\| `capped` \|' "$ROOT/$f" | cut -d: -f1)
+    last=$(grep -nE '^\| `failed` \|' "$ROOT/$f" | cut -d: -f1)
+    [ $((last - first)) -eq 3 ] || { echo "rows not consecutive in $f" >&2; return 1; }
   done
 }
 
-@test "no unconditional re-run wording remains" {
+@test "Re-run allowance is defined exactly once" {
+  for f in $EXPECTED_FILES; do
+    n=$(count "$ROOT/$f" '\*\*Re-run allowance\.\*\* Each pass gets ONE extra dispatch') || return 1
+    [ "$n" -eq 1 ] || { echo "allowance definition count $n in $f" >&2; return 1; }
+  done
+}
+
+@test "Pass outcome rows pin every dispatch result class (B3-B6)" {
+  all_pos "whatever its body \(empty or partial\)"
+  all_pos "another non-zero exit, a crash, an error message, an empty or malformed body"
+  all_pos "exit 0 and the body has the pass's required headings"
+  all_pos "the only row that is posted or aggregated"
+  all_pos "stop the capped process first, discard the body, use the Re-run allowance"
+  all_pos "the body mentions a timebox in any form"
+}
+
+@test "Allowance spent ends the round incomplete in every mode, never a third dispatch (B7-B10)" {
+  all_pos "If the re-dispatch's result is any row other than \`ok\`, the allowance is spent"
+  all_pos "Never a third dispatch"
+  all_pos "emit no L2 marker"
+  all_pos "ROUND INCOMPLETE"
+  all_pos "never READY TO MERGE"
+  all_pos "do not count it as a review round"
+  all_pos "escalate naming the pass and both rows"
+  all_pos "list its aspect as \`not reviewed\` and continue"
+  all_pos "run \*\*Clone cleanup\*\* \(Phase 3\)|Run \*\*Clone cleanup\*\* \(Phase 3\)"
+}
+
+@test "no unconditional re-run or proceed wording remains (AC2)" {
   all_neg "Re-run that pass ONCE"
   all_neg "do its one re-run now"
   all_neg "Its one re-run happens"
   all_neg "re-run only this pass once"
-  all_neg "share ONE allowance"
+  all_neg "proceed with available results"
+  all_neg "Nothing else qualifies"
+  all_neg "second failure of either kind"
+  all_neg "is void and re-run"
 }
 
-@test "every re-run site cites the allowance" {
-  all_pos "use its \*\*Re-run allowance\*\* \(2\.2\.0\) now"
-  all_pos "under the \*\*Re-run allowance\*\* happens only in 3\.0"
-  all_pos "the Re-run allowance is used only in 3\.0"
-  all_pos "If an agent fails or times out\*\*: \(a caller-cap timeout first uses the pass's \*\*Re-run allowance\*\*, 2\.2\.0\)"
-  all_pos "\| Agent times out or fails \| \(a caller-cap timeout first uses the pass's \*\*Re-run allowance\*\*, 2\.2\.0\)"
+@test "former uncited re-run sites now cite Pass outcome (B12)" {
+  all_pos "each non-\`ok\` pass uses its \*\*Re-run allowance\*\* now"
+  all_pos "classify it by \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "\| Agent times out or fails \| Classify by \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "the \`void\` row of \*\*Pass outcome\*\*, 2\.2\.0"
+  all_pos "a timeboxed pass is the \`void\` row of \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "after its \*\*Re-run allowance\*\* counts as missing"
 }
 
-@test "allowance spent escalates, never a third dispatch" {
-  all_pos "Never a third dispatch"
-  all_pos "second failure of either kind"
-  all_pos "ends the round as incomplete: post nothing, emit no L2 marker"
+# Closed-world citation guard (prp-framework#256 v3, B11). Phrase pins only catch sentences
+# someone already wrote; this scans EVERY line and fails on a new uncited one. A line that
+# talks about a pass re-run, re-dispatch, void/capped/timed-out pass, caller cap, retry, or
+# "proceed with" must cite Pass outcome / Re-run allowance / Allowance spent, or match the
+# allowlist below. NEVER add a pass re-run, retry or proceed sentence to the allowlist: it
+# holds only lines that are about something else (whole-review re-runs, configuration names,
+# unrelated words that happen to match the selector).
+CLOSED_WORLD_SELECT='re-?run|re-?dispatch|\bvoid\b|caller cap|capped|cut off|timed? ?out|proceed with|retry|try again'
+CLOSED_WORLD_CITES='Pass outcome|Re-run allowance|Allowance spent'
+CLOSED_WORLD_ALLOW=(
+  're-running validation'                          # prp-implement validation status, not a pass
+  'PROCEED with review'                            # PR state table
+  'No caller timeout on a reviewer dispatch'       # heading of the caller-timeout rule (grants nothing)
+  'timeout_secs'                                   # runtime config name in the caller-timeout rule
+  'requires a timeout, pass a cap of the'          # caller-timeout rule: how to set a cap
+  'pass budget plus 300 s'                         # caller-timeout rule: cap size
+  'timeout-validation PR'                          # scope example (soul-orchestra#1151)
+  're-run of its specialist'                       # round gate: conditional agents are not re-run
+  'setTimeout'                                     # perf-pattern table
+  'round is void for the new head'                 # head moved: whole-review rule, not a pass
+  'never a re-run'                                 # bypass wording, review stop rule
+  're-run the review'                              # whole-review re-run after FATAL / head move
+  're-run Step C'                                  # Step C re-run after a read failure
+  'Step C re-runs'                                 # Step C re-runs pr-risk-tier
+  're-runs this whole sequence'                    # next review round
+  'Re-run review after fixes'                      # next-steps list
+  'do not re-run blindly'                          # check-body error: fix the cause first
+  'Invariant: no pass can run a probe'             # 2.2.0 invariant line (states the rule)
+  'agent failed/timed out'                         # WARNING display text
+  'then proceed with review'                       # --metrics flag row
+)
+
+@test "closed-world: every pass-rerun line cites Pass outcome or Re-run allowance (B11)" {
+  allow=$(printf '%s|' "${CLOSED_WORLD_ALLOW[@]}"); allow=${allow%|}
+  bad=0
+  for f in $EXPECTED_FILES; do
+    # join wrapped continuation lines of markdown bullets? No: lines are checked as written,
+    # so a citation must sit on the same line as the grant (reflow the sentence if needed).
+    while IFS= read -r hit; do
+      printf 'uncited: %s:%s\n' "$f" "$hit" >&2; bad=1
+    done < <(grep -inE -- "$CLOSED_WORLD_SELECT" "$ROOT/$f" | grep -vE -- "$CLOSED_WORLD_CITES" | grep -vFi -f <(printf '%s\n' "${CLOSED_WORLD_ALLOW[@]}") | cut -c1-200)
+  done
+  [ "$bad" -eq 0 ]
 }
 
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {

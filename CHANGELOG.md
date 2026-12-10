@@ -37,7 +37,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 - `prp-implement`: Phase 3.0 minimal-code ladder (needed? already in the codebase? stdlib or existing dependency? then the smallest change), applied per task before writing code; it never relaxes validation, error handling, security or the planned tests. The implementation report gains a "Minimal-Code Notes" section (Reused / Cut).
 
 ### Changed
-- `prompts/review-agents.md`: no caller timeout shorter than the pass budget on a reviewer dispatch (default 1500 s where the runtime has no stall detection); a caller-capped pass and a void pass share one named **Re-run allowance** defined once in 2.2.0 and cited at every site, so a pass is never dispatched a third time; adapters regenerated (#256, #344).
+- `prompts/review-agents.md`: no caller timeout shorter than the pass budget on a reviewer dispatch (default 1500 s where the runtime has no stall detection); one exhaustive **Pass outcome** table in 2.2.0 (`capped`, `void`, `ok`, `failed`; only `ok` is posted) with one **Re-run allowance** and an **Allowance spent** end state (round incomplete in every mode, never READY TO MERGE), cited at every site instead of restated; a closed-world bats test fails CI on any new uncited pass re-run or proceed sentence; adapters regenerated (#256, #344; supersedes #345).
 
 ### Fixed
 - `tests/helpers/release-versions.bash` takes the first non-`[Unreleased]` `## [` CHANGELOG heading as the release and fails `MISSING CHANGELOG.md` when it is not `X.Y.Z`, instead of skipping to an older numeric heading (#308).
