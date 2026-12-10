@@ -37,7 +37,7 @@ Extract from `$ARGUMENTS`:
 
 **Autonomous mode (`--no-interact`)**: NEVER ask user questions. Auto-resolve decisions:
 - Uncommitted changes → WARN only, PROCEED (don't stop)
-- Existing PR found → reuse it (set PR_NUMBER/URL, skip to Phase 5)
+- Existing PR found → reuse it (set PR_NUMBER/URL), apply 2.5a and push first (§1.2), then Phase 5
 - Push fails → STOP with error; do not retry automatically.
 - Multiple templates → auto-select default
 - Pre-condition errors (on main, no commits) still STOP.
@@ -168,7 +168,7 @@ If the commits refer to more than one distinct issue with `Fixes #N` or `Closes 
 
 - Every listed issue is in this PR's repository.
 - The issues share one theme, named in the PR title.
-- The diff is at most 400 counted lines: use `pr-risk-tier --size` when a PR exists; before creating it, sum added and deleted lines with `git diff --numstat` against the merge base, using the tool's exclusions if available.
+- The diff is at most 400 counted lines: use `pr-risk-tier --size` when a PR exists; before creating it, sum added and deleted lines with `git diff --numstat` against the merge base, using the tool's exclusions if available. If `pr-risk-tier` is missing, errors, or has no `--size`, count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode by itself.
 - Refuse batch mode for any gate/security/parser/policy path: `.github/**`, `scripts/review/**`, `**/merger-policy.yaml`, gate rules, parsers/validators/scanners, or anything `pr-risk-tier` rates gate.
 - Every hunk maps to exactly one listed issue; name any unmapped or ambiguous hunk.
 
@@ -203,7 +203,7 @@ ls -t .prp-output/reports/*-report*.md 2>/dev/null | head -1
 
 ## Phase 3: PUSH — Ensure Branch is Remote
 
-**PUSH-ONCE:** Push once, at the final head. Finish every commit (code, docs, CHANGELOG, plan archive) before pushing. If the remote branch already points to this head, skip the push. A later push starts a new head; a round running on the old head is void for the new head because the marker binds to the reviewed head.
+**PUSH-ONCE:** Push once, at the final head. Finish every commit (code, docs, CHANGELOG, plan archive) before pushing. If the remote branch already points to this head, skip the push; check that on the remote itself with `BRANCH=$(git branch --show-current)` and `[ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$(git rev-parse HEAD)" ]`, never with a possibly stale local `origin/<branch>` ref. A later push starts a new head; a round running on the old head is void for the new head because the marker binds to the reviewed head. The one exception is review-agents' own artifacts commit, which re-binds the marker only as its "Commit artifacts BEFORE the marker" step allows.
 
 ### 3.1 Push to Origin
 
@@ -213,6 +213,8 @@ git push -u origin HEAD
 ```
 
 If the push fails, report the error and stop; do not automatically force-push.
+
+**Already pushed, then rebased:** the plain push is rejected because the remote branch is no longer an ancestor of the final head. This workflow never force-pushes: stop and report it. The operator recovers by hand, after checking that the remote branch holds no commit they lack: `git push --force-with-lease origin HEAD`.
 
 **PHASE_3_CHECKPOINT:**
 - [ ] Origin branch points to the final head

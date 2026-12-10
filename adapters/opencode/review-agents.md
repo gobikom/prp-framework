@@ -480,7 +480,7 @@ Auto-dispatching: performance-analyzer (DB query patterns in 2 files)
 
 Invariant: the head this run reviews is captured **once, here, before any agent starts**, whatever path led here (Phase 1.3, a reused context file from Phase 0, `--context`, or agent mode), and it is **the commit the agents read**: the PR head must equal the local checkout's `HEAD`, and 2.1.1 clones exactly this saved head for the agents. Every later step reads it from the file below — nothing captures or re-queries it after the agents start. (A head captured at posting time would certify a commit nobody reviewed if a push landed during the review; a PR head that differs from the local `HEAD` would certify a commit the agents never read.)
 
-**CI ordering.** The round may start while CI is pending; review does not wait for or read CI state. Merge readiness requires CI green and a clean linked round, both at the same head; safe-merge and merger enforce CI at that head. A push during the round leaves its marker bound to the old head by `REVIEWED_HEAD_SHA`, so the round is void for the new head.
+**CI ordering.** The round may start while CI is pending; review does not wait for or read CI state. Merge readiness requires CI green and a clean linked round, both at the same head; safe-merge and merger enforce CI at that head. A push during the round leaves its marker bound to the old head by `REVIEWED_HEAD_SHA`, so the round is void for the new head. The one exception is this workflow's own artifacts commit, which re-binds the marker only as "Commit artifacts BEFORE the marker" allows.
 
 Also decided here, before the round cap: whether the review stop rule is already met at this head — the latest round is a valid clean FULL-DIFF round at this head (0 Critical, 0 Important, valid line 1–3 headers and footer per pass, `Review-mode: full`; merger-policy `review_evidence` is the binding text). `UNCHANGED-HEAD: refused` is final for this exact head — nothing needs to be fixed, there is nothing to review; wait for a new commit, or escalate if the PR is believed done. `UNCHANGED-TREE: refused` is the same verdict for a head whose TREE equals that clean head's tree (an empty re-queue commit, a rebase or amend that changes no file): the agents would read byte-identical files, so the clean round already covers them and a new round is only a token cost; the two commits' trees are compared with `git rev-parse <sha>^{tree}` (the clean head fetched by SHA when the checkout lacks it), and any lookup failure fails open (the review runs). A merger that requires the round at the exact head is then handed the clean round at the same-tree head as the evidence, or the operator's bypass — never a re-run. A valid clean `delta` round at this head does NOT trigger the refusal — at gate tier only a FULL-DIFF clean round satisfies the stop rule, and the guard has no reliable tier input, so this is fail-open by design (at worst one extra round runs). The round number (`ROUND`, 1 for the first run on this PR, 2+ after) is captured here too, for 2.2/2.3's core-vs-conditional gating and 2.0a's mode decision — both read it from the file this step saves, never recompute it.
 
@@ -489,6 +489,8 @@ If this block prints FATAL, STOP: start no agent and post nothing. To recover, s
 ```bash
 D=.prp-output/reviews; mkdir -p "$D" || { echo "FATAL: cannot create $D" >&2; exit 1; }
 rm -f "$D/pr-{NUMBER}-reviewed-head" "$D/pr-{NUMBER}-round" || { echo "FATAL: cannot clear an earlier round's head/round files" >&2; exit 1; }
+# the Round Check's invariants file belongs to one round: an earlier round's file at the same head must never be compared (#225 M2; advisory, never FATAL)
+rm -f "$D/pr-{NUMBER}-round-invariants" 2>/dev/null || echo "WARNING: cannot remove an earlier round's $D/pr-{NUMBER}-round-invariants — the Round Check may compare a stale file" >&2
 # always from the PR (each Bash call is a fresh shell; never from the environment), then bound to the local checkout
 REVIEWED_HEAD_SHA=$(gh pr view {NUMBER} --json headRefOid -q .headRefOid) || { echo "FATAL: cannot read the PR head (gh failed) — no agents started" >&2; exit 1; }
 LOCAL_HEAD=$(git rev-parse HEAD) || LOCAL_HEAD=""
@@ -501,6 +503,7 @@ TRACKED=$(git ls-files -- .prp) || { echo "FATAL: cannot check whether .prp is t
 # Trust only comments from the account this session itself authenticates as (every legitimate agent run posts under one shared GitHub identity, prp-framework#228) — never a forged comment from an outside account on this public repo, which could otherwise fake a clean round and block real review.
 # If we can't learn our own login, fail OPEN: skip the unchanged-head check entirely (no refusal, run the review) rather than refusing to start — a false refusal blocks real review, which is the worse direction here.
 TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || echo "WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)" >&2
 if [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN   # `gh api --jq` takes one jq expression and nothing else — no --arg passthrough — so the
                           # login reaches jq via its own env builtin, not bash-side string interpolation into the filter
@@ -539,18 +542,20 @@ fi
 # is `Review-mode: full` (FULL-DIFF). A clean delta round at this head does NOT trigger the refusal — at
 # gate tier only a FULL-DIFF clean round satisfies the stop rule, and the guard has no reliable tier input,
 # so this is fail-open by design. merger-policy review_evidence is the binding text. Every other case runs.
+# Each reason a round is not clean is printed to stderr as a `note:` line (#237); stdout, and so the refusal, is unchanged.
 STOP_MET_HEAD=$(printf '%s\n' "$CLEAN_ROWS" | awk -F'\t' '
+    function notclean(r, why) { dirty[r]=1; printf "note: round %s not clean: %s\n", r, why > "/dev/stderr" }
     $1 != "" {
       run=$1; seen[run]=1
-      if ($2 == "") dirty[run]=1
+      if ($2 == "") notclean(run, "pass " $5 " has no valid Reviewed head line")
       else if (!(run in head)) head[run]=$2
-      else if (head[run] != $2) dirty[run]=1
-      if ($3+0!=0 || $4+0!=0) dirty[run]=1
-      if ($7+0!=1) dirty[run]=1
-      if ($9+0!=1) dirty[run]=1
-      if ($8 == "") dirty[run]=1
+      else if (head[run] != $2) notclean(run, "passes name different heads")
+      if ($3+0!=0 || $4+0!=0) notclean(run, "pass " $5 " reports Critical=" $3 " Important=" $4 " (999 = heading missing or repeated)")
+      if ($7+0!=1) notclean(run, "pass " $5 " has an invalid Passes run line or pass name")
+      if ($9+0!=1) notclean(run, "pass " $5 " repeats a header or footer line")
+      if ($8 == "") notclean(run, "pass " $5 " has no valid Review-mode line")
       else if (!(run in mode)) mode[run]=$8
-      else if (mode[run] != $8) dirty[run]=1
+      else if (mode[run] != $8) notclean(run, "passes have different Review-mode lines")
       key=run SUBSEP $5
       if (!(key in seenpass)) { seenpass[key]=1; passcount[run]++ }
       if ($6 == "trivial") istrivial[run]=1
@@ -618,7 +623,7 @@ echo "INTERROGATE: disabled — review is static-only (agent-devops#1467)"
 Invariant: whether this round reviews the full diff or a delta is decided **here, by the tool**, never by agent prose and never by whether `--since-last-review` was passed — `--since-last-review` is no longer required under `--l2-comments` (incremental is automatic from R2 on, subject to the guards below) and has no additional effect when passed. Mode is `full` unless every guard below allows `delta`:
 
 - **G1 (base + ancestor)**: `PREV` is the `Reviewed head:` of the most recently posted round (the last such line across the PR's comments). `delta` requires `PREV` to exist, differ from this round's head, and be an ancestor of it (`git merge-base --is-ancestor`). A rebase or force-push (not an ancestor) forces `full`.
-- **G2 (40% size fallback)**: `delta` additionally requires a prior round whose own comment said `Review-mode: full` (`LAST_FULL`, read the same way as `PREV`), itself an ancestor of this head, and the cumulative changed-line count from `LAST_FULL` to this head (`git diff --numstat`, additions+deletions) to be at most 40% of the PR's total changed lines (`gh pr view --json additions,deletions`). No findable `LAST_FULL`, or over 40%, forces `full`.
+- **G2 (40% size fallback)**: `delta` additionally requires a prior round whose own comment said `Review-mode: full` (`LAST_FULL`, read the same way as `PREV`), itself an ancestor of this head, and the cumulative changed-line count from `LAST_FULL` to this head (`git diff --numstat`, additions+deletions) to be at most 40% of the PR's total changed lines (`gh pr view --json additions,deletions`). No findable `LAST_FULL`, a failed `git diff --numstat`, or over 40%, forces `full`.
 - **Gate tier**: `pr-risk-tier --rounds {NUMBER}` printing `2`, or the tool missing/failing, forces `full` (fail-safe) before G1/G2 are even checked — a gate-tier clean round is always full.
 
 The decision is saved to a file for Step A to pick up (same pattern as 2.0b's tier file); nothing here posts or starts an agent.
@@ -637,6 +642,7 @@ fi
 # outside commenter forging a "Reviewed head: <ancestor sha>" line. Fail OPEN to MODE=full (never
 # refuse, never skip the round) when the login lookup itself fails.
 TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || echo "WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)" >&2
 if [ "$GATE2" -eq 0 ] && [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN
   if HEADS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | split("\n")[0] | ltrimstr("Reviewed head: ")'); then
@@ -647,7 +653,8 @@ if [ "$GATE2" -eq 0 ] && [ -n "$TRUSTED_LOGIN" ]; then
       if [ -n "$LAST_FULL" ] && git merge-base --is-ancestor "$LAST_FULL" "$REVIEWED_HEAD_SHA" 2>/dev/null \
          && TOTAL=$(gh pr view {NUMBER} --json additions,deletions -q '.additions + .deletions' 2>/dev/null) \
          && [[ "$TOTAL" =~ ^[0-9]+$ ]] && [ "$TOTAL" -gt 0 ]; then
-        CUM=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>/dev/null | awk '{a+=$1; d+=$2} END{print a+d+0}')
+        # git's own exit status decides (#229 a): a failed numstat leaves CUM empty, so the check below keeps MODE=full
+        NUMSTAT=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>/dev/null) && CUM=$(printf '%s\n' "$NUMSTAT" | awk '{a+=$1; d+=$2} END{print a+d+0}') || CUM=""
         [[ "$CUM" =~ ^[0-9]+$ ]] && (( CUM * 100 <= TOTAL * 40 )) && { MODE=delta; BASE_SHA="$PREV"; }
       fi
     fi
@@ -1317,24 +1324,32 @@ After deduplication, categorize all findings:
 
 Run it in every run, after the verdict and before anything is posted (so the newest per-pass comments on the PR are the previous round's). It writes two lines into the aggregate summary — the terminal output and the local `.prp-output/reviews/` artifact — and nowhere else: it changes no per-pass comment, no footer and no marker. It is advice, not a gate; merger and safe-merge remain the gates. It is one-sided: it can show that a re-route is required, never that one is not, and it never counts clean rounds.
 
-Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants`: line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`.
+Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with the Write tool, or a quoted `<<'EOF'` heredoc (never an unquoted one: the invariant names are untrusted PR text): line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Phase 2.0 deletes an earlier round's file, so write it again in every round. Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`, and its Critical count in place of `{ROUND_CRITICAL}`. Run the block with bash (it uses process substitution).
 
-- **Re-route (C):** the line is exactly one of: `Re-route: n/a (this round has 0 Important)`; `RE-ROUTE REQUIRED: <invariant>`, when a tag of this round's Importants is also on an Important row of the previous run's per-pass comments (the newest run id on the PR) — the same finding family in 2 rounds means stop patching and revisit the design (re-plan with the invariant, or cut scope to a new issue); or `Re-route: check by hand (<why>)` in every other case: unreadable comments, a footer that is not a valid last line, no earlier run, a previous run that is not exactly the three core passes (a one-pass trivial run, or 1–2 passes posted — even when a tag matches), an invariants file not written for this head, or no shared tag found (`unstated` never matches). It never prints that there is no re-route.
+- **Re-route (C):** the line is exactly one of: `Re-route: n/a (this round has 0 Important)`; `RE-ROUTE REQUIRED: <invariant>`, when a tag of this round's Importants is also on an Important row of the previous run's per-pass comments (the greatest run id among this session's own comments; run ids start with a UTC timestamp, so that is the newest; comments from any other account are ignored) — the same finding family in 2 rounds means stop patching and revisit the design (re-plan with the invariant, or cut scope to a new issue); or `Re-route: check by hand (<why>)` in every other case: our own gh login unreadable, unreadable comments, a footer that is not a valid last line, no earlier run, a previous run that is not exactly the three core passes (a one-pass trivial run, or 1–2 passes posted — even when a tag matches), an invariants file not written for this head or listing more tags than this round's Important count, or no shared tag found (`unstated`, in any letter case, never matches). It never prints that there is no re-route. When this round has a Critical, one more line follows: `Re-route note: this round has <n> Critical (Criticals are not compared)`.
 - **Next step (H):** `pr-risk-tier --rounds` (from the installed ops checkout, the same way 2.0b runs the tier) gives the clean rounds the stop rule needs at the reviewed head: `1` for the normal tier, `2` for the gate tier. A missing tool, a failure or any output other than `1` means 2, and the line says why. A normal-tier round is still a full round (all three core passes, `--l2-comments`); only the number of clean rounds differs, and it has nothing to do with the one-pass trivial run of 2.0b. The line does not count clean rounds: count them from the per-pass comments by hand.
 
 ```bash
-D=.prp-output/reviews; INV_F="$D/pr-{NUMBER}-round-invariants"; RI={ROUND_IMPORTANT}
+# run with bash: the comparison below uses process substitution
+D=.prp-output/reviews; mkdir -p "$D" 2>/dev/null; INV_F="$D/pr-{NUMBER}-round-invariants"; RI={ROUND_IMPORTANT}; RC={ROUND_CRITICAL}
 H=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || H=""
-trim() { sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vx 'unstated' | sort -u; }
+trim() { sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vix 'unstated' | sort -u; }
 byhand() { echo "Re-route: check by hand ($1)"; }
+# only this session's own comments count, as in Phase 2.0 (prp-framework#228)
+TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
+export TRUSTED_LOGIN
 if [ "$RI" = 0 ]; then
   echo "Re-route: n/a (this round has 0 Important)"
 elif ! printf '%s' "$RI" | grep -qxE '[0-9]+'; then
   byhand "this round's Important count was not filled in"
 elif ! printf '%s' "$H" | grep -qxE '[0-9a-f]{40}' || [ "$(sed -n 1p "$INV_F" 2>/dev/null)" != "head $H" ]; then
   byhand "$INV_F is missing or not written for this reviewed head"
+elif [ "$(sed 1d "$INV_F" | grep -c '[^[:space:]]')" -gt "$RI" ]; then
+  byhand "$INV_F lists more tags than this round's $RI Important; an earlier round's file?"
+elif [ -z "$TRUSTED_LOGIN" ]; then
+  byhand "cannot read our own gh login, so no comment can be trusted"
 elif ! ROWS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '
-    .[].body | sub("\\s+$"; "") as $b
+    .[] | select(.user.login == env.TRUSTED_LOGIN) | .body | sub("\\s+$"; "") as $b
     | select($b | test("(^|\n)Generated-by: prp-review-agents ")) | ($b | split("\n")) as $l
     | ([$l[-1] | capture("^Generated-by: prp-review-agents v[^ ]+ run=(?<run>[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}) pass=(?<pass>[a-z-]+)(?<t> tier=trivial)?$")] | first) as $f
     | if $f == null then (["U", "footer"] | @tsv) else
@@ -1345,7 +1360,7 @@ elif ! ROWS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate 
 elif printf '%s\n' "$ROWS" | grep -q '^U'; then
   byhand "a comment carries a prp-review-agents footer that is not a valid last line"
 else
-  PREV=$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="R"{r=$2} END{print r}')
+  PREV=$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="R" && $2 > r {r=$2} END{print r}')   # the greatest run id, not the last row
   PASSES=$(printf '%s\n' "$ROWS" | awk -F'\t' -v r="$PREV" '$1=="R" && $2==r {print $3 "/" $4}' | sort | tr '\n' ' ')
   SHARED=$(comm -12 <(printf '%s\n' "$ROWS" | awk -F'\t' -v r="$PREV" '$1=="I" && $2==r {print $3}' | trim) <(sed 1d "$INV_F" | trim))
   if [ -z "$PREV" ]; then
@@ -1358,6 +1373,9 @@ else
     byhand "no Important invariant tag shared with run $PREV; compare the finding families"
   fi
 fi
+if printf '%s' "$RC" | grep -qxE '[0-9]+' && [ "$RC" -gt 0 ]; then
+  echo "Re-route note: this round has $RC Critical (Criticals are not compared)"
+fi
 N=2; WHY="gate tier"
 if ! command -v pr-risk-tier >/dev/null 2>&1; then
   WHY="pr-risk-tier not installed, so 2"
@@ -1366,7 +1384,8 @@ elif ! printf '%s' "$H" | grep -qxE '[0-9a-f]{40}'; then
 elif R=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds --head "$H" {NUMBER} 2>"$D/pr-{NUMBER}-rounds.err"); then
   if [ "$R" = 1 ]; then N=1; WHY="normal tier"; elif [ "$R" != 2 ]; then WHY="unexpected pr-risk-tier output, so 2"; fi
 else
-  WHY="pr-risk-tier --rounds failed (see $D/pr-{NUMBER}-rounds.err), so 2"
+  ERR1=$(head -n1 "$D/pr-{NUMBER}-rounds.err" 2>/dev/null)
+  WHY="pr-risk-tier --rounds failed${ERR1:+: $ERR1} (see $D/pr-{NUMBER}-rounds.err), so 2"
 fi
 echo "Next step: $N clean round(s) needed (pr-risk-tier --rounds: $WHY). Count clean rounds from the per-pass comments by hand: this line does not count them."
 ```
@@ -1421,6 +1440,7 @@ echo "Next step: $N clean round(s) needed (pr-risk-tier --rounds: $WHY). Count c
 
 ### Re-route and Next Step
 - {the Round Check's re-route line: "RE-ROUTE REQUIRED: <invariant>", "Re-route: n/a (...)" or "Re-route: check by hand (<why>)"}
+- {the Round Check's "Re-route note: ..." line, when it printed one}
 - {the Round Check's "Next step: ..." line}
 
 ### Recommended Actions
