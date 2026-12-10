@@ -642,3 +642,106 @@ EOF
   [ ! -s stderr.log ]
   ! grep -q 'section MISSING' stdout.log
 }
+
+# ─── #248 / #247: scan errors are never "not found"; scanned values are data ───
+
+# A grep shim: exits 2 (as on an unreadable subtree) when any argument equals
+# $SHIM_PATTERN, otherwise runs the real grep. Deterministic, so it also runs as root.
+grep_shim() {
+  local real_grep
+  real_grep=$(command -v grep)
+  mkdir -p .shim-bin
+  cat > .shim-bin/grep <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "\${SHIM_PATTERN:-}" ]; then echo "grep: ./locked: Permission denied" >&2; exit 2; fi
+done
+exec "$real_grep" "\$@"
+SH
+  chmod +x .shim-bin/grep
+  export PATH="$PWD/.shim-bin:$PATH"
+}
+
+@test "G-STACK-SCAN-FAIL: each stack grep that errors warns and makes --check STALE (one arm per site)" {
+  init_ok
+  grep_shim
+  local site label pattern
+  for site in 'FastAPI|from fastapi' 'Flask|from flask' 'Django|from django' \
+              'ChromaDB|chromadb\|from chromadb' 'SQLite|sqlite3\|aiosqlite'; do
+    label=${site%%|*}
+    pattern=${site#*|}
+    SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
+    [ "$rc" -eq 1 ] || { echo "site $label: rc=$rc" >&2; return 1; }
+    grep -q "could not scan for $label" stderr.log || { echo "site $label: no warning" >&2; return 1; }
+    grep -q 'PROJECT.md is STALE' stdout.log || { echo "site $label: not STALE" >&2; return 1; }
+  done
+  # control: no failing scan -> Stack up-to-date, not STALE, no warning
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 0 ]
+  grep -q 'Stack is up-to-date' <<< "$output"
+  ! grep -q 'STALE' <<< "$output"
+  ! grep -q 'could not scan for' <<< "$output"
+}
+
+@test "G-STACK-SCAN-FAIL-UPDATE: --update warns on stderr and still writes PROJECT.md" {
+  init_ok
+  grep_shim
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >stdout.log 2>stderr.log
+  grep -q 'could not scan for Flask' stderr.log
+  ! grep -q 'could not scan for Flask' stdout.log
+}
+
+@test "E-ROUTES-FAIL: a route scan that errors warns instead of reading as no routes" {
+  grep_shim
+  SHIM_PATTERN='app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' \
+    bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
+  [ -f PROJECT.md ]
+  grep -q 'could not scan for Express routes' stderr.log
+}
+
+@test "E-ROUTES-BIG: more route lines than a pipe buffer keep the first 20, no warning" {
+  mkdir -p api
+  for i in $(seq 1 3000); do printf 'app.get("/route-%s-padding-padding-padding", handler)\n' "$i"; done > api/routes.js
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
+  [ "$status" -eq 0 ]
+  ! grep -q 'could not scan' <<< "$output"
+  [ "$(grep -c 'app.get("/route-' PROJECT.md)" -eq 20 ]
+}
+
+@test "E-NPM-INJECT: an npm script value cannot add a marker or heading line" {
+  printf '%s\n' '{"scripts":{"x":"a\n<!-- AUTO-GEN:END -->\n## Injected\r","y\nz":"b"}}' > package.json
+  init_ok
+  ! grep -q '^## Injected' PROJECT.md
+  [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
+  grep -qF -- '- `npm run x` → a <!-- AUTO-GEN:END --> ## Injected' PROJECT.md
+  grep -qF -- '- `npm run y z` → b' PROJECT.md
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
+}
+
+@test "E-NPM-BADJSON: an unreadable package.json warns on the scripts read" {
+  echo '{' > package.json
+  bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
+  [ -f PROJECT.md ]
+  grep -q 'could not read package.json scripts' stderr.log
+}
+
+@test "E-MAP-LITERAL: a dir name with a regex dot is not satisfied by another path" {
+  init_ok
+  grep -qF '`src/`' PROJECT.md
+  mkdir -p 'sr.'
+  echo 'x=1' > 'sr./a.py'
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 1 ]
+  grep -qF "Directory 'sr./' not in Context Map" <<< "$output"
+}
+
+@test "E-MAP-BRACKET: a dir name that is an invalid regex is found in the map" {
+  mkdir -p 'a[b'
+  echo 'x=1' > 'a[b/a.py'
+  init_ok
+  grep -qF '`a[b/`' PROJECT.md
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
+}

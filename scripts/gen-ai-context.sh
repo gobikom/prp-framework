@@ -109,8 +109,22 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
 # ─────────────────────────────────────────────────
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
+# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
+# scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
+# and sets scan_failed, never reads as "not found" (#248).
+stack_scan() {
+    local rc=0
+    grep -rql $EXCL "$2" . --include="*.py" -m1 2>/dev/null || rc=$?
+    case "$rc" in
+        0) stack+=("$1") ;;
+        1) ;;
+        *) log_warn "could not scan for $1 (grep exit $rc)"; scan_failed=1 ;;
+    esac
+}
+
+# Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
 detect_stack() {
-    local stack=()
+    local stack=() scan_failed=0
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
@@ -132,9 +146,9 @@ detect_stack() {
     [ -f "package.json" ] && grep -q '"vue"' package.json 2>/dev/null && stack+=("Vue")
     [ -f "package.json" ] && grep -q '"fastify"' package.json 2>/dev/null && stack+=("Fastify")
     [ -f "package.json" ] && grep -q '"express"' package.json 2>/dev/null && stack+=("Express")
-    grep -rql $EXCL "from fastapi" . --include="*.py" -m1 2>/dev/null && stack+=("FastAPI")
-    grep -rql $EXCL "from flask" . --include="*.py" -m1 2>/dev/null && stack+=("Flask")
-    grep -rql $EXCL "from django" . --include="*.py" -m1 2>/dev/null && stack+=("Django")
+    stack_scan FastAPI "from fastapi"
+    stack_scan Flask "from flask"
+    stack_scan Django "from django"
 
     # Build tools
     [ -f "package.json" ] && grep -q '"vite"' package.json 2>/dev/null && stack+=("Vite")
@@ -142,8 +156,8 @@ detect_stack() {
 
     # DB
     [ -d "prisma" ] && stack+=("Prisma")
-    grep -rql $EXCL "chromadb\|from chromadb" . --include="*.py" -m1 2>/dev/null && stack+=("ChromaDB")
-    grep -rql $EXCL "sqlite3\|aiosqlite" . --include="*.py" -m1 2>/dev/null && stack+=("SQLite")
+    stack_scan ChromaDB "chromadb\|from chromadb"
+    stack_scan SQLite "sqlite3\|aiosqlite"
 
     # Clean up empty entries and join
     local result=""
@@ -152,6 +166,7 @@ detect_stack() {
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
     echo "${result:-Unknown}"
+    return "$scan_failed"
 }
 
 # ─────────────────────────────────────────────────
@@ -318,9 +333,15 @@ detect_exports() {
     local found=false
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
+    # Scans capture full output, then keep the first lines with sed on a
+    # here-string: no `| head` pipe, so no SIGPIPE; a scan error warns (#247).
+    local rc
+
     # FastAPI routes
     local fastapi_routes
-    fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null | head -20)
+    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
+    [ "$rc" -ge 2 ] && log_warn "could not scan for FastAPI routes (grep exit $rc)"
+    fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
         echo "### API Endpoints"
         echo ""
@@ -335,7 +356,9 @@ detect_exports() {
 
     # Express routes
     local express_routes
-    express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null | head -20)
+    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
+    [ "$rc" -ge 2 ] && log_warn "could not scan for Express routes (grep exit $rc)"
+    express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
         echo "### API Endpoints"
         echo ""
@@ -360,7 +383,11 @@ detect_exports() {
     # Package.json scripts
     if [ -f "package.json" ]; then
         local scripts
-        scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key)` → \(.value)"' package.json 2>/dev/null | head -10)
+        # Control characters in a key or value become a space, so a script
+        # can never add its own line (marker, heading, fence) to PROJECT.md.
+        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[[:cntrl:]]"; " "))` → \(.value | tostring | gsub("[[:cntrl:]]"; " "))"' package.json 2>/dev/null) || rc=$?
+        [ "$rc" -ne 0 ] && log_warn "could not read package.json scripts (jq exit $rc)"
+        scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             echo "### npm Scripts"
             echo ""
@@ -454,7 +481,7 @@ do_update() {
 
     # Generate new AUTO-GEN content
     local stack entry_points context_map exports
-    stack=$(detect_stack)
+    stack=$(detect_stack) || true   # a failed scan already warned on stderr (#248)
     entry_points=$(detect_entry_points)
     context_map=$(generate_context_map)
     exports=$(detect_exports)
@@ -548,7 +575,7 @@ do_check() {
     # actually reachable: marker text in prose cannot satisfy any of this.)
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
-        current_stack=$(detect_stack)
+        current_stack=$(detect_stack) || stale=1   # a failed stack scan is never fresh (#248)
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
@@ -586,7 +613,8 @@ do_check() {
                 stale=1
                 continue
             fi
-            if [ -n "$dir_scan" ] && ! grep -q "\`${dir}/\`\|${dir}/" "$PROJECT_MD" 2>/dev/null; then
+            # Fixed-string match: a dir name is data, never a regex (#247)
+            if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
                 log_warn "Directory '$dir/' not in Context Map"
                 stale=1
             fi
