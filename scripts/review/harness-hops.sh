@@ -64,6 +64,8 @@ walk_harness_hops() {
       || { echo "error: $cmd cannot resolve $(dirname -- "$next")" >&2; return 1; }
     phys="$pdir/$(basename -- "$next")"
     [[ "$pdir" == / ]] && phys="/$(basename -- "$next")"
+    # A target ending in . or .. leaves phys un-normalised; pdir is physical, so a lexical pass is exact.
+    phys=$(realpath -m -s -- "$phys") || { echo "error: $cmd cannot resolve $phys" >&2; return 1; }
     lv=$(_hop_view "$loc")
     hit=false
     for c in "${covered[@]}"; do _hop_under "$lv" "$c" && { hit=true; break; }; done

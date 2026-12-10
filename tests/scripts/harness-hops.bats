@@ -198,6 +198,23 @@ $HOST/stage/X/bin/claude" ]
 $sib/claude" ]
 }
 
+@test "HOPS-B16: a hop target ending in .. is normalised before containment (leaf escapes the package)" {
+  ln -s "$HOST/stage/X/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$PKGROOT/.." "$HOST/stage/X/bin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: claude resolves outside the mounted package ($HOST/prefix/lib)"* ]]
+  [[ "$output" != *"/.."* ]]
+}
+
+@test "HOPS-B4n: .. with no symlinked directory escaping the package is refused" {
+  mkdir -p "$HOST/prefix/elsewhere"
+  ln -s "$PKG/../../../../elsewhere/claude" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"resolves outside the mounted package"* ]]
+}
+
 @test "HOPS-B15: recreated hop targets the physical path, not the lexical one" {
   ln -s "$PKG" "$HOST/pk"
   ln -s "$HOST/stage/X/bin/claude" "$HOST/pathbin/claude"
@@ -230,7 +247,7 @@ $HOST/stage/X/bin/claude" ]
 a/b|/a|0
 /a/b|a|0
 |/a|0
-/a|(empty)|0
+/a||0
 T
   [ "$n" -eq 14 ]
 }

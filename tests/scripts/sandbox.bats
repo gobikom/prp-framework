@@ -448,6 +448,7 @@ _chain_refused() {
   ln -s "$HOST/prefix/lib/node_modules/../../linkdir/bin/claude" "$HOST/pathbin/claude"
   _chain_run claude
   _chain_refused
+  [[ "$output" == *"resolves differently inside the sandbox"* ]]
 }
 @test "I4-chain: bin_dir via symlinked directory with relative first hop fails closed (B11)" {
   _chain_host
@@ -458,6 +459,7 @@ _chain_refused() {
   ln -s a/b/bin "$HOST/linkbin"
   run env PATH="$HOST/linkbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
   _chain_refused
+  [[ "$output" == *"resolves differently inside the sandbox"* ]]
 }
 @test "I4-chain: hop colliding with an --extra-ro-bind destination is refused (B8)" {
   _chain_host
