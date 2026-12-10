@@ -187,3 +187,19 @@ $HOST/stage/X/bin/claude" ]
   [ "$status" -eq 1 ]
   [[ "$output" == *"resolves outside the mounted package"* ]]
 }
+
+@test "HOPS-B15: recreated hop targets the physical path, not the lexical one" {
+  ln -s "$PKG" "$HOST/pk"
+  ln -s "$HOST/stage/X/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$HOST/pk/claude.sh" "$HOST/stage/X/bin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PKG/claude.sh
+$HOST/stage/X/bin/claude" ]
+}
+
+@test "HOPS-B16: no unbounded string-prefix glob decides containment in sandbox/hops scripts" {
+  run grep -nE '[!=]= "\$[a-z_]+"\*' "$REPO_ROOT/scripts/review/sandbox.sh" "$HOPS"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}

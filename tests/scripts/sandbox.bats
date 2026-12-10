@@ -413,6 +413,16 @@ _chain_refused() {
   _chain_run sh -c 'echo "$PATH"'
   [[ "$output" == "$HOST/pathbin":* ]]
 }
+@test "I4-chain: name-prefix sibling bin_dir is bound, claude resolves (B14)" {
+  _chain_host
+  mkdir -p "$HOST/pkg/bin" "$HOST/pkg/bin2"
+  printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$HOST/pkg/bin/claude.sh"
+  chmod +x "$HOST/pkg/bin/claude.sh"
+  ln -s ../bin/claude.sh "$HOST/pkg/bin2/claude"
+  run env PATH="$HOST/pkg/bin2:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
 @test "I4-chain: no-symlink stub in bin dir still runs (B12)" {
   _chain_host
   printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$HOST/pathbin/claude"
