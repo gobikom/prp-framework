@@ -792,9 +792,11 @@ fi
 if $_gi_unresolved; then
     _gitignore_fail "cannot resolve the repo-local exclude — git cannot tell whether $GITIGNORE_FILE is tracked, so it was left unchanged"
 elif $_gi_tracked; then
-    # Resolve the exclude (inside a linked worktree this is the common dir's info/exclude).
-    EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) ||
-        EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --git-path info/exclude 2>/dev/null) || EXCLUDE_FILE=""
+    # Resolve the exclude from the common git dir (shared by linked worktrees). --git-path
+    # would resolve a symlinked exclude to its target and hide it from the leaf checks.
+    EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+        EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null) || EXCLUDE_FILE=""
+    EXCLUDE_FILE=${EXCLUDE_FILE:+${EXCLUDE_FILE%/}/info/exclude}
     case $EXCLUDE_FILE in
         '') ;;
         /*) ;;
