@@ -60,14 +60,14 @@ cd .prp && ./scripts/install.sh && cd ..
 
 ## Commands Overview
 
-### หมวดหมู่ Commands (28 commands)
+### หมวดหมู่ Commands (26 commands)
 
 | Namespace | หมวด | Commands | จำนวน |
 |-----------|------|----------|-------|
 | `/prp-core:` | Development | prd, design, plan, implement, commit, pr, review, review-fix, run-all | 9 |
 | `/prp-core:` | Debug/Issue | debug, issue-investigate, issue-fix | 3 |
 | `/prp-core:` | Review | feature-review, feature-review-agents, review-agents | 3 |
-| `/prp-core:` | Automation | ralph, ralph-cancel, rollback, cleanup | 4 |
+| `/prp-core:` | Automation | rollback, cleanup | 2 |
 | `/prp-mkt:` | Marketing | landing, demo, pitch, competitor | 4 |
 | `/prp-bot:` | AI Bot | intent, flow, prompt-eng, voice-ux, integration | 5 |
 
@@ -357,9 +357,6 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 # No PR (just implement + commit)
 /prp-core:run-all "Add dark mode" --no-pr
 
-# Use ralph loop for implement step
-/prp-core:run-all "Add dark mode" --ralph
-
 # Resume from last failed step (requires state file)
 /prp-core:run-all --resume
 
@@ -392,8 +389,6 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 | `--prp-path <path>` | Use existing plan, skip plan step |
 | `--skip-plan` | Alias for `--prp-path` — prompts to select from available plans in `.prp-output/plans/` |
 | `--fast` | Use fast-track plan mode (lighter codebase analysis, good for simple features) |
-| `--ralph` | Use ralph loop instead of one-shot implement |
-| `--ralph-max-iter N` | Set ralph max iterations (default: 10) |
 | `--resume` | Resume from last failed step using saved state |
 | `--skip-review` | Skip review step |
 | `--no-pr` | Skip PR and review steps |
@@ -811,34 +806,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ## Automation
 
-### 1. `/prp-core:ralph` - Autonomous Loop
-
-**เมื่อไหร่ใช้**: ให้ AI ทำงานต่อเนื่องจนเสร็จ
-
-```bash
-# Start Ralph with plan
-/prp-core:ralph .prp-output/plans/feature-plan.md
-```
-
-**Ralph จะ**:
-- Execute plan tasks
-- Validate ทุก step
-- Auto-fix failures
-- Loop จน pass ทั้งหมด
-
----
-
-### 2. `/prp-core:ralph-cancel` - Cancel Loop
-
-**เมื่อไหร่ใช้**: หยุด Ralph loop
-
-```bash
-/prp-core:ralph-cancel
-```
-
----
-
-### 3. `/prp-core:cleanup` - Post-Merge Cleanup
+### 1. `/prp-core:cleanup` - Post-Merge Cleanup
 
 **เมื่อไหร่ใช้**: หลัง PR ถูก merge แล้ว ต้องการลบ branch ทั้ง local และ remote
 
@@ -1201,7 +1169,7 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 ├── reports/           # Implementation Reports
 ├── reviews/           # Review Reports
 │   ├── feature-context-*.md  # Cached context (feature review)
-│   └── pr-context-*.md       # Pre-generated PR context (implement/ralph)
+│   └── pr-context-*.md       # Pre-generated PR context (implement)
 ├── marketing/         # Marketing materials
 ├── intents/           # Chatbot intent schemas
 ├── flows/             # Conversation flows
@@ -1233,7 +1201,6 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 | แก้ไข Review Issues | `/prp-core:review-fix 123` |
 | Full workflow | `/prp-core:run-all "description"` |
 | Full workflow (resume) | `/prp-core:run-all --resume` |
-| Full workflow (ralph) | `/prp-core:run-all "description" --ralph` |
 | Full workflow (unattended) | `/prp-core:run-all "description" --no-interact` |
 | Post-merge cleanup | `/prp-core:cleanup` |
 | Batch cleanup (all merged) | `/prp-core:cleanup --all` |

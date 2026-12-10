@@ -84,15 +84,10 @@ teardown() {
     ls "$SANDBOX/.claude/agents/"*.md >/dev/null 2>&1
 }
 
-@test "install creates .claude/hooks/ with ralph hook" {
+@test "install no longer creates .claude/hooks/ or settings.local.json (ralph hook retired)" {
     bash "$INSTALL_SCRIPT"
-    [ -d "$SANDBOX/.claude/hooks" ]
-    [ -e "$SANDBOX/.claude/hooks/prp-ralph-stop.sh" ]
-}
-
-@test "install makes prp-ralph-stop.sh executable" {
-    bash "$INSTALL_SCRIPT"
-    [ -x "$SANDBOX/.claude/hooks/prp-ralph-stop.sh" ]
+    [ ! -e "$SANDBOX/.claude/hooks" ]
+    [ ! -e "$SANDBOX/.claude/settings.local.json" ]
 }
 
 # ─────────────────────────────────────────────

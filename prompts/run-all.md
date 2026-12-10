@@ -29,8 +29,7 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--prp-path <path>` | Extract path. Set PLAN_PATH = path. Skip Step 2. |
 | `--skip-plan` | Alias for `--prp-path` — prompts to select from available plans. Auto-selects most recent if `--no-interact`. |
 | `--fast` | Fast-track plan mode (lighter codebase analysis). Ignored if PLAN_PATH already set. |
-| `--ralph` | Use ralph loop for Step 3 instead of implement (resilient, slower) |
-| `--ralph-max-iter N` | Set max ralph iterations (default: 10, max recommended: 20) |
+| `--ralph`, `--ralph-max-iter N` | Removed (prp-framework#209). Print one warning line `--ralph was removed (prp-framework#209); running implement` and continue as a normal implement run. Never an error; skip the value after `--ralph-max-iter`. |
 | `--skip-review` | Set SKIP_REVIEW = true. Skip Step 6. |
 | `--review-single-agent` | Use `{TOOL}:review` (single agent) instead of default `{TOOL}:review-agents` (multi-agent). Saves tokens. |
 | `--no-pr` | Set NO_PR = true. Skip Steps 5 and 6. |
@@ -63,8 +62,6 @@ BRANCH = "{TBD — set in Step 1}"
 WORKTREE_PATH = "{TBD — set in Step 1, empty if using existing branch}"
 PR_NUMBER = "{TBD — set in Step 5}"
 REVIEW_ARTIFACT = "{TBD — set in Step 6.1}"
-USE_RALPH = {true if --ralph}
-RALPH_MAX_ITER = {N, default 10}
 SKIP_REVIEW = {true if --skip-review or --no-pr}
 REVIEW_SINGLE_AGENT = {true if --review-single-agent}
 NO_PR = {true if --no-pr}
@@ -99,13 +96,12 @@ SKIPPED_COUNT = {0 — set in Step 6.3 to number of skipped issues}
 DRY RUN — No changes will be made
 
 Feature: {FEATURE}
-Mode:    {ralph (loop up to N iter) | default implement}
 
 Steps that would run:
   Step 0.8: Fetch issue        -> {skipped (no --issue) | gh issue view N}
   Step 1: Create branch        -> feature/{slug}
   Step 2: Create plan          -> {skipped (small issue or --skip-plan) | --fast (medium) | full (large)}
-  Step 3: Implement            -> {{TOOL}:ralph (loop up to N iter) | {TOOL}:implement (single pass)}
+  Step 3: Implement            -> {TOOL}:implement (single pass)
   Step 4: Commit               -> conventional commit on feature branch
   Step 5: Create PR            -> {skipped (--no-pr) | PR to main, Fixes #N if --issue}
   Step 6: Review & Fix         -> {skipped (--skip-review) | review-fix loop (max {MAX_CYCLES} rounds, target: 0 issues)}
@@ -117,7 +113,7 @@ Steps that would run:
 
 Estimated token cost:
   Plan:      {~0K (skipped) | ~5-10K (fast) | ~10-20K (full)}
-  Implement: {~15K x N iterations (ralph) | ~15-30K (single pass)}
+  Implement: ~15-30K (single pass)
   Commit:    ~2K tokens
   PR:        ~3K tokens
   Review:    ~15-30K tokens (with pre-generated context optimization)
@@ -132,22 +128,6 @@ To execute: remove --dry-run and re-run the same command.
 ```
 
 **Then STOP — do not proceed.**
-
-### Ralph Hook Check (if --ralph)
-
-If `--ralph` flag detected, verify ralph stop hook is registered:
-```bash
-test -f .claude/hooks/prp-ralph-stop.sh && echo "FOUND" || echo "NOT_FOUND"
-```
-
-If not found → STOP: "Run `cd .prp && ./scripts/install.sh` to register ralph hook."
-
-**Token warning (ralph mode):**
-```
-Ralph mode enabled — uses significantly more tokens than default implement.
-Estimated: {N} iterations x ~15K tokens = ~{N*15}K tokens for implement step alone.
-Default implement: ~15-30K tokens total.
-```
 
 ---
 
@@ -199,7 +179,7 @@ mkdir -p .prp-output/state
 
 Write `.prp-output/state/run-all.state.md` using Bash heredoc with YAML frontmatter:
 - step, total_steps, feature, plan_path, branch, worktree_path, pr_number, review_artifact, review_verdict, review_cycle
-- use_ralph, ralph_max_iter, fix_severity, fast_plan, skip_plan, skip_review, no_pr, no_interact
+- fix_severity, fast_plan, skip_plan, skip_review, no_pr, no_interact
 - issue_number, auto_merge, max_cycles
 - verify, qa_delegate, done
 - pending_skipped, all_skipped, skipped_count
@@ -388,27 +368,17 @@ Runs on every path that sets PLAN_PATH and has not yet reached Step 4: `--prp-pa
 
 ### Step 3: IMPLEMENT (skip if RESUME_FROM > 3)
 
-**Choose path based on `USE_RALPH`:**
-
-#### 3A: Default Mode (USE_RALPH = false)
-
 Use `{TOOL}:implement` with PLAN_PATH.
 
 This will: detect toolchain, execute plan, validate (typecheck, lint, test, build), write report (timestamp), generate review context (`pr-context-{branch}.md` — even on early failure), archive plan (GATE).
 
 **Wait for completion** — this is the longest step.
 
-#### 3B: Ralph Mode (USE_RALPH = true)
-
-Use `{TOOL}:ralph` with `{PLAN_PATH} --max-iterations {RALPH_MAX_ITER}`.
-
-This will: loop iteratively until ALL validations pass, self-fix failures, write report, generate review context, archive plan.
-
 **Failure** → STOP, report which task/validation failed.
 
-**DO NOT**: Read implement/ralph skill and execute logic yourself, write code directly.
-**CHECKPOINT**: Did you invoke `{TOOL}:implement` or `{TOOL}:ralph`? If not → STOP → invoke it.
-**Hard STOP — `STOPPED:` output**: if implement (3A) or ralph (3B) reports `STOPPED:` (e.g. `STOPPED: blocked-design`), that is a terminal outcome for the whole run: do NOT proceed to Step 3.1, do NOT run the Step 3.2 "Create Missing Artifacts" fallback, do NOT fabricate a report or review context. Write `status: stopped` and the `STOPPED:` reason to the state file (keep the worktree and lock so `--resume` can pick up), report the `STOPPED:` line verbatim, and stop.
+**DO NOT**: Read implement skill and execute logic yourself, write code directly.
+**CHECKPOINT**: Did you invoke `{TOOL}:implement`? If not → STOP → invoke it.
+**Hard STOP — `STOPPED:` output**: if implement reports `STOPPED:` (e.g. `STOPPED: blocked-design`), that is a terminal outcome for the whole run: do NOT proceed to Step 3.1, do NOT run the Step 3.2 "Create Missing Artifacts" fallback, do NOT fabricate a report or review context. Write `status: stopped` and the `STOPPED:` reason to the state file (keep the worktree and lock so `--resume` can pick up), report the `STOPPED:` line verbatim, and stop.
 **TRANSITION**: Implement succeeded (no `STOPPED:` line) → **immediately proceed to Step 3.1**.
 
 #### 3.1 Verify Artifacts
@@ -629,7 +599,7 @@ Generate final report (state cleanup deferred to after Step 8).
 |------|---------|--------|
 | Issue | gh issue view | {#{N} title or "N/A"} |
 | Plan | {TOOL}:plan | {path or "skipped (small issue)" or "skipped"} |
-| Implement | {{TOOL}:implement or {TOOL}:ralph} | {tasks completed} |
+| Implement | {TOOL}:implement | {tasks completed} |
 | Commit | {TOOL}:commit | {commit hash} |
 | PR | {TOOL}:pr | {PR URL or "skipped"} |
 | Review | {TOOL}:review | {verdict} |
@@ -840,8 +810,6 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 
 ## Token Budget
 
-### Default Mode (without --ralph)
-
 | Step | Token Cost | Notes |
 |------|-----------|-------|
 | Plan | ~10-20K | Codebase analysis (5-10K if --fast) |
@@ -856,17 +824,6 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 | Done | ~2K | If `--done` (skipped otherwise) |
 | **Total** | ~45-85K | ~40% less than without optimization (+7-9K if --verify/--qa-delegate/--done) |
 
-### Ralph Mode (with --ralph)
-
-| Step | Token Cost | Notes |
-|------|-----------|-------|
-| Plan | ~10-20K | Same as default |
-| Implement (ralph) | ~15K × N iter | Very high — N iterations |
-| Commit | ~2K | Same |
-| PR | ~3K | Same |
-| Review | ~15-30K | Same optimization |
-| **Total** | ~{50 + 15*N}K | Use for complex features with uncertain impl |
-
 ---
 
 ## Usage Examples
@@ -879,8 +836,6 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 {TOOL}:run-all Add JWT auth --fast                      # Fast-track plan
 {TOOL}:run-all --prp-path plans/jwt.plan.md             # Skip plan creation
 {TOOL}:run-all --skip-plan                              # Select from available plans
-{TOOL}:run-all Add JWT auth --ralph                     # Ralph autonomous loop
-{TOOL}:run-all Add JWT auth --ralph --ralph-max-iter 5  # Ralph with 5 iterations
 {TOOL}:run-all Add JWT auth --skip-review               # Skip review step
 {TOOL}:run-all --prp-path plans/jwt.plan.md --no-pr     # Implement + commit only
 {TOOL}:run-all Add JWT auth --no-interact               # Fully autonomous
@@ -905,7 +860,7 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 | Review finds no issues | Skip review-fix, proceed directly to summary. |
 | All review-fix issues skipped (fixed_count=0) | Do NOT proceed to summary as "done". Set `ALL_SKIPPED = true` and follow Step 6.4 Escalation Guard: after round 2 with all-skipped, create escalation GH issue + set `REVIEW_VERDICT = needs_manual_fix` + skip merge. Zero-issues target is not satisfied by "we tried review-fix and it gave up". |
 | Some review-fix issues skipped | Re-verify with FULL review (`--context`, not `--since-last-review`) so skipped items re-surface in next 6.2 evaluation. See Step 6.4 table. |
-| `--ralph` but hook not registered | STOP with install instructions. |
+| `--ralph` / `--ralph-max-iter N` passed | Warn once (`--ralph was removed (prp-framework#209); running implement`) and continue as implement. Never STOP. |
 | Disk full during state write | STOP — state may be corrupted. Delete state file and restart. |
 | PR creation fails (auth/permission) | STOP — commit is safe on branch. User can manually create PR. |
 | `--issue N` but issue not found | STOP with clear error. |

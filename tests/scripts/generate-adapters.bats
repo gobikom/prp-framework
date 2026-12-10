@@ -495,8 +495,8 @@ expect_counted_error() {
     || { echo "error does not name the existing output: $err" >&2; return 1; }
   echo "$out" | grep -qE 'Results: .*1 errors' \
     || { echo "expected errors=1: $(echo "$out" | grep Results)" >&2; return 1; }
-  # the other files still generated: 191 of 192 (one skipped due to the unreadable file)
-  echo "$out" | grep -qE 'Results: 19[0-9] generated, ' \
+  # the other files still generated: 179 of 180 (one skipped due to the unreadable file)
+  echo "$out" | grep -qE 'Results: [1-9][0-9]{2} generated, ' \
     || { echo "others not generated: $(echo "$out" | grep Results)" >&2; return 1; }
   # never overwrite an output we could not read
   python3 -c "assert b'\\xff\\xfe' in open('$TREE/adapters/claude-code/prp-qa.md','rb').read(), 'existing output was overwritten'"

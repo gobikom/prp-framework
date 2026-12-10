@@ -652,40 +652,6 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     [ "$stopped_at" -lt "$fallback_at" ]
 }
 
-@test "ralph.md 1.4 defines ISSUE_NUMBER and RUN_TIMESTAMP (A4)" {
-    local gate
-    gate=$(awk '/^### 1\.4 Blocked-Design Gate/{f=1} /^### 1\.5 If PRD/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    [ -n "$gate" ]
-    printf '%s\n' "$gate" | grep -q "ISSUE_NUMBER"
-    printf '%s\n' "$gate" | grep -qF 'RUN_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)'
-    # R6: full-sentence pins — the inverted or gutted §1.4 must go red
-    printf '%s\n' "$gate" | grep -qF 'If `status: blocked-design`, STOP immediately — the ralph loop must not start.'
-    printf '%s\n' "$gate" | grep -qF 'Escalation failed — blocked-design artifact saved locally, file manually: <path>'
-    printf '%s\n' "$gate" | grep -qF '.prp-output/escalations/blocked-design-{RUN_TIMESTAMP}.md'
-}
-
-@test "ralph.md has no loop-time plan gate; §1.5 points PRD mode to #206 (R2.2)" {
-    # R2.2 scope cut: standalone /prp-ralph x.prd.md phase plans carry no
-    # design status, so the §1.4 gate does not apply there (tracked #206)
-    run grep -qF '### 3.0 Plan Gate' "$PROMPTS_DIR/ralph.md"
-    [ "$status" -ne 0 ]
-    local p15
-    p15=$(awk '/^### 1\.5 If PRD File/{f=1} /^\*\*PHASE_1_CHECKPOINT/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    [ -n "$p15" ]
-    printf '%s\n' "$p15" | grep -qF 'does not apply to it'
-    printf '%s\n' "$p15" | grep -qF 'prp-framework#206'
-}
-
-@test "ralph.md blocked-design gate runs before Phase 2" {
-    # section-scoped: the gate lives in Phase 1 input validation, before SETUP
-    local p1
-    p1=$(awk '/^### 1\.3 Verify File Exists/{f=1} /^## Phase 2: SETUP/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    printf '%s\n' "$p1" | grep -q "Blocked-Design Gate"
-    printf '%s\n' "$p1" | grep -q "status: blocked-design"
-    printf '%s\n' "$p1" | grep -q "STOPPED: blocked-design"
-    printf '%s\n' "$p1" | grep -q "before any iteration or archive"
-}
-
 # ─────────────────────────────────────────────
 # verify-map wiring (#202 PR-C)
 # ─────────────────────────────────────────────
@@ -930,4 +896,20 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 @test "P2-17: Round Check says to run its block with bash (#225 L4)" {
     grep -qF 'Run the block with bash (it uses process substitution).' "$PROMPTS_DIR/review-agents.md"
     grep -qxF '# run with bash: the comparison below uses process substitution' "$PROMPTS_DIR/review-agents.md"
+}
+
+@test "run-all.md: --ralph / --ralph-max-iter warn and run implement, never STOP or error (prp-framework#209)" {
+    grep -qF 'running implement' "$PROMPTS_DIR/run-all.md"
+    grep -qF 'Never an error' "$PROMPTS_DIR/run-all.md"
+    grep -qF 'Never STOP' "$PROMPTS_DIR/run-all.md"
+    # the removed mode leaves no variable, hook check or branch behind
+    run grep -E 'USE_RALPH|RALPH_MAX_ITER|prp-ralph-stop|Ralph Hook Check|3B' "$PROMPTS_DIR/run-all.md"
+    [ "$status" -ne 0 ]
+}
+
+@test "no prompt or adapter command file for ralph remains (prp-framework#209)" {
+    [ ! -e "$PROMPTS_DIR/ralph.md" ]
+    [ ! -e "$PROMPTS_DIR/ralph-cancel.md" ]
+    run find "$PROMPTS_DIR/../adapters" -iname '*ralph*'
+    [ -z "$output" ]
 }
