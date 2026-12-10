@@ -495,8 +495,8 @@ TRACKED=$(git ls-files -- .prp) || { echo "FATAL: cannot check whether .prp is t
 # unchanged-head refusal: only when the stop rule is already met at this head — the latest round is a valid clean FULL-DIFF round (0 Critical, 0 Important, valid line 1–3 headers and footer, Review-mode: full) at this head; merger-policy review_evidence is the binding text
 # Trust only comments from the account this session itself authenticates as (every legitimate agent run posts under one shared GitHub identity, prp-framework#228) — never a forged comment from an outside account on this public repo, which could otherwise fake a clean round and block real review.
 # If we can't learn our own login, fail OPEN: skip the unchanged-head check entirely (no refusal, run the review) rather than refusing to start — a false refusal blocks real review, which is the worse direction here.
-TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-login.err") || TRUSTED_LOGIN=""
-[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-login.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
+TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-tier.err") || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-tier.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
 if [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN   # `gh api --jq` takes one jq expression and nothing else — no --arg passthrough — so the
                           # login reaches jq via its own env builtin, not bash-side string interpolation into the filter
@@ -632,10 +632,10 @@ MODE=full; BASE_SHA=""
 GATE2=1
 if ! command -v pr-risk-tier >/dev/null 2>&1; then
   echo "WARNING: pr-risk-tier is not installed — gate tier unknown, Review-mode stays full" >&2
-elif RT=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds {NUMBER} 2>"$D/pr-{NUMBER}-mode.err"); then
+elif RT=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds {NUMBER} 2>"$D/pr-{NUMBER}-tier.err"); then
   [ "$RT" != 2 ] && GATE2=0
 else
-  RT_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+  RT_ERR=$(head -n1 "$D/pr-{NUMBER}-tier.err" 2>/dev/null)
   echo "WARNING: pr-risk-tier --rounds failed${RT_ERR:+: $RT_ERR} — gate tier unknown, Review-mode stays full" >&2
 fi
 # A tool failure that lands on full is named on stderr; a legitimate "no" (exit 1: not an ancestor) stays silent. Outcomes are unchanged.
@@ -644,8 +644,8 @@ anc() { local rc; git merge-base --is-ancestor "$1" "$2" 2>/dev/null; rc=$?; [ "
 # posted Review-mode line and must come only from this session's own GitHub identity, never an
 # outside commenter forging a "Reviewed head: <ancestor sha>" line. Fail OPEN to MODE=full (never
 # refuse, never skip the round) when the login lookup itself fails.
-TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-login.err") || TRUSTED_LOGIN=""
-[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-login.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
+TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-tier.err") || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-tier.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
 if [ "$GATE2" -eq 0 ] && [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN
   if HEADS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | split("\n")[0] | ltrimstr("Reviewed head: ")'); then
@@ -654,17 +654,17 @@ if [ "$GATE2" -eq 0 ] && [ -n "$TRUSTED_LOGIN" ]; then
       FULLS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | select((split("\n")[2]) == "Review-mode: full") | split("\n")[0] | ltrimstr("Reviewed head: ")' 2>/dev/null) || { FULLS=""; echo "WARNING: cannot read the PR comments for the last full round (gh api failed) — Review-mode stays full" >&2; }
       LAST_FULL=$(printf '%s\n' "$FULLS" | grep -xE '[0-9a-f]{40}' | tail -n1)
       if [ -n "$LAST_FULL" ] && anc "$LAST_FULL" "$REVIEWED_HEAD_SHA"; then
-        if ! TOTAL=$(gh pr view {NUMBER} --json additions,deletions -q '.additions + .deletions' 2>"$D/pr-{NUMBER}-mode.err"); then
-          GH_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+        if ! TOTAL=$(gh pr view {NUMBER} --json additions,deletions -q '.additions + .deletions' 2>"$D/pr-{NUMBER}-tier.err"); then
+          GH_ERR=$(head -n1 "$D/pr-{NUMBER}-tier.err" 2>/dev/null)
           echo "WARNING: cannot read the PR size (gh pr view failed${GH_ERR:+: $GH_ERR}) — Review-mode stays full" >&2
         elif ! [[ "$TOTAL" =~ ^[0-9]+$ ]]; then
           echo "WARNING: the PR size is not a number ('$TOTAL') — Review-mode stays full" >&2
         elif [ "$TOTAL" -gt 0 ]; then
           # git's own exit status decides (#229 a): a failed numstat leaves CUM empty, so the check below keeps MODE=full
-          if NUMSTAT=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>"$D/pr-{NUMBER}-mode.err"); then
+          if NUMSTAT=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>"$D/pr-{NUMBER}-tier.err"); then
             CUM=$(printf '%s\n' "$NUMSTAT" | awk '{a+=$1; d+=$2} END{print a+d+0}')
           else
-            CUM=""; GIT_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+            CUM=""; GIT_ERR=$(head -n1 "$D/pr-{NUMBER}-tier.err" 2>/dev/null)
             echo "WARNING: git diff --numstat $LAST_FULL..$REVIEWED_HEAD_SHA failed${GIT_ERR:+: $GIT_ERR} — Review-mode stays full" >&2
           fi
           [[ "$CUM" =~ ^[0-9]+$ ]] && (( CUM * 100 <= TOTAL * 40 )) && { MODE=delta; BASE_SHA="$PREV"; }
