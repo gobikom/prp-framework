@@ -189,7 +189,7 @@ Write `.prp-output/state/run-all.state.md` using Bash heredoc with YAML frontmat
 On `--resume`: restore ALL variables from state file. Set `RESUME_FROM = step` from frontmatter.
 If `worktree_path` is non-empty: validate it starts with `/tmp/prp-worktree/` and the directory exists, then `cd` to it before resuming. Reject paths that don't match the prefix.
 
-**Feature-map detection on `--resume` (forced verify).** After state is restored and the shell is in the saved worktree, evaluate with `MAP_AT` (defined in the Workflow section below; same fail-closed classification as Step 8 — a git error is never read as "map absent"):
+**Feature-map detection on `--resume` (forced verify).** After state is restored and the shell is in the saved worktree, evaluate with `MAP_AT` (defined in the Workflow section below; same classification as Step 8; this early check is best-effort, and Step 8 is the authoritative check against the PR head):
 
 ```bash
 MAP_AT "HEAD"; MAP_RC=$?
@@ -303,7 +303,7 @@ Artifacts (`.prp-output/`) are symlinked to the original repo — they persist a
 **Variable update**: `BRANCH = feature/{slug}`, `WORKTREE_PATH = /tmp/prp-worktree/...`
 **Failure**: worktree creation fails → falls back to `git checkout -b` (WORKTREE_PATH = empty). All guards STOP on unrecoverable errors.
 
-**Feature-map detection (end of Step 1 — forced verify).** After the branch/worktree exists (`WORKTREE_PATH` is set), evaluate with `MAP_AT` (same fail-closed classification as Step 8 — a git error is never read as "map absent"):
+**Feature-map detection (end of Step 1 — forced verify).** After the branch/worktree exists (`WORKTREE_PATH` is set), evaluate with `MAP_AT` (same classification as Step 8; this early check is best-effort, and Step 8 is the authoritative check against the PR head):
 
 ```bash
 MAP_AT "HEAD"; MAP_RC=$?

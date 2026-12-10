@@ -152,7 +152,9 @@ Build: {runner} run {script-name}
 Tier: gate|normal — {reason}
 ```
 
-`Tier:` is a forecast: the machine tier (`pr-risk-tier --rounds` at the head) decides; it can only raise this.
+`Tier:` is a forecast: the machine tier (`pr-risk-tier --rounds` at the head) decides. The forecast never lowers the machine tier; when they differ, the higher tier applies.
+
+Choose `Tier: gate` when the change touches gate, security, policy or parser paths (the Phase 4.1 trigger list), otherwise `Tier: normal`. `{reason}` is a placeholder: replace it with one short reason.
 
 ### 0.5.4 Detect Monorepo
 
@@ -239,6 +241,7 @@ Check for monorepo configuration files at project root:
 - [ ] Validation script names read from config
 - [ ] Runner and commands stored for plan generation
 - [ ] If monorepo: type detected, package resolved, scoped commands set
+- [ ] (advisory) `Tier:` line stored in the plan metadata (never refuses a plan)
 
 ---
 
@@ -278,6 +281,7 @@ When `--fast` flag provided:
 - **Compact plan**: Summary, Metadata (with runner), Files to Change (with Insert At), Integration Points, Tasks (max 5), Validation Commands (pre-filled), Confidence Score
 - **No**: UX diagrams, Mandatory Reading, Patterns to Mirror, expanded Testing Strategy, Risks table
 - Add plan metadata: `Mode: fast-track`
+- **Items 23–25 and `Tier:`**: under `--fast` the compact plan includes the Threat model / Out of scope section, the Baseline, the PR stack table (only when the estimate is over 800 counted lines) and the `Tier:` metadata line when they apply. Wording only: `--fast` adds no new refusal.
 - **Phase 4.1 interaction**: a Design-first task (or `--alternatives N`) still runs Phase 4.1 under `--fast` — never silently skipped. The compact plan additionally includes the Invariant (with `Verified by:`), the D1..Dn blocks, and the SELECTED/REJECTED record (or the skipped-reason line); `Tasks (max 5)` may exceed 5 by the per-boundary-case tests.
 
 **Warning** (complexity mismatch): If complexity > LOW detected:
@@ -507,6 +511,8 @@ If found: incorporate API contracts, DB schema, NFRs. Design doc takes precedenc
 - [ ] Scope boundaries explicit and justified
 - [ ] Technical Design sections included (if applicable)
 - [ ] If Design-first: selection record present (`SELECTED`/`REJECTED`, or `Design alternatives: skipped — <reason>`), Invariant stated with `Verified by:`, every boundary case has a test
+- [ ] (advisory) Items 23–25 and `Tier:` present when they apply, and a `Channels trusted:` line on every design block — a missing one is noted in the plan, never refuses it
+- [ ] (advisory) If an `Invariant:` is stated: an Invariant coverage table is present (one row per arm) — a missing table is noted, never refuses the plan
 
 ---
 
@@ -555,7 +561,7 @@ Create directory: `mkdir -p .prp-output/plans`
 
 ### Plan Structure
 
-**Header line (required, directly under the title):**
+**Header line (when written by psak, directly under the title; plans written inside `prp-run-all` omit it):**
 
 > Plans are written by the orchestrator (psak) and peer-reviewed before implementation; implementers run `/prp-core:prp-implement <plan>`, not `prp-run-all`.
 
@@ -564,9 +570,9 @@ The plan file MUST include lifecycle frontmatter (`status: pending` — or `bloc
 1. **Summary** — what we're building
 2. **User Story** — who, what, why
 3. **Problem/Solution Statements** — specific and testable
-4. **Invariant** (required for Design-first tasks) — `Invariant: <property>` + `Verified by: <check>` (the checks/tests that prove the invariant holds)
+4. **Invariant** (required for Design-first tasks) — `Invariant: <property>` + `Verified by: <check>` (the checks/tests that prove the invariant holds). When a plan states an `Invariant:`, it SHOULD also carry an Invariant coverage table with one row per arm: `arm → expected exit/result → test row id → mutation that turns that row red` (advisory; it never refuses a plan).
 5. **Design Alternatives** (Design-first only) — the task boundary-case table, the D1..Dn blocks, one test per boundary case, and the SELECTED/REJECTED record; or `Design alternatives: skipped — <reason>`
-6. **Metadata** — type, complexity, systems, dependencies, task count, **Runner + Type Check + Lint + Test + Build commands** (+ Monorepo/Package/Filter if applicable)
+6. **Metadata** — type, complexity, systems, dependencies, task count, **Runner + Type Check + Lint + Test + Build commands** + `Tier:` (advisory) (+ Monorepo/Package/Filter if applicable)
 7. **UX Design** — before/after ASCII diagrams + interaction changes table
 8. **Mandatory Reading** — P0/P1/P2 priority files the implementer MUST read first, external docs with version
 9. **Patterns to Mirror** — ACTUAL code snippets with SOURCE tags: naming, errors, logging, repository, service, tests
