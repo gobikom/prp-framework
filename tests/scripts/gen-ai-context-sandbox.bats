@@ -692,6 +692,86 @@ SH
   done
 }
 
+# B-matrix (#248 re-plan): a failed scan is excluded from the Stack comparison;
+# only a real difference among the labels that WERE scanned makes --check STALE.
+flask_init() {
+  echo 'from flask import Flask' > src/app.py
+  init_ok
+  grep -qxF -- '- **Stack:** Node.js, Flask' PROJECT.md
+}
+
+@test "B1: stored Flask, Flask scan fails, Flask still present: not stale, not fully checked, warning names Flask (also --quiet)" {
+  flask_init
+  grep_shim
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  [ -z "$(grep 'STALE' stdout.log stderr.log || true)" ]
+  [ -z "$(grep 'may be outdated' stdout.log stderr.log || true)" ]
+  grep -q 'could not be fully checked' stderr.log
+  grep -q 'could not scan for Flask' stderr.log
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Flask' stderr.log
+}
+
+@test "B2: stored without Flask, Flask scan fails, no Flask: not stale, warns" {
+  init_ok
+  grep_shim
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  [ -z "$(grep 'STALE' stdout.log stderr.log || true)" ]
+  grep -q 'could not scan for Flask' stderr.log
+}
+
+@test "B3: stored Flask + Node.js, Flask scan fails, Node.js really removed: a real difference in a scanned label is STALE (rc 1), the failed label is named as not compared" {
+  flask_init
+  rm package.json
+  grep_shim
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -q 'Stack may be outdated' stdout.log stderr.log
+  grep -q 'not compared, scan failed for: Flask' stdout.log stderr.log
+  grep -q 'could not scan for Flask' stderr.log
+}
+
+@test "B4: matching stack, no scan failure: up-to-date, rc 0" {
+  flask_init
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 0 ]
+  grep -q 'Stack is up-to-date' <<< "$output"
+}
+
+@test "B5: stored Node.js only, Django added, no scan failure: STALE, rc 1" {
+  init_ok
+  echo 'from django import x' > src/d.py
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 1 ]
+  grep -q 'Stack may be outdated' <<< "$output"
+}
+
+@test "B-INERT: a grep error line carrying escape text prints inert (no ESC from the path, control bytes stripped)" {
+  init_ok
+  local real_grep
+  real_grep=$(command -v grep)
+  mkdir -p .shim-bin
+  cat > .shim-bin/grep <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "from flask" ]; then printf 'grep: ./\\\\033[2J\\033[31mX: Permission denied\n' >&2; exit 2; fi
+done
+exec "$real_grep" "\$@"
+SH
+  chmod +x .shim-bin/grep
+  export PATH="$PWD/.shim-bin:$PATH"
+  bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Flask' stderr.log
+  # the literal backslash text survives verbatim; the real ESC byte is stripped
+  grep -qF '\033[2J' stderr.log
+  [ -z "$(grep -F "$(printf '\033[2J')" stderr.log || true)" ]
+  [ -z "$(grep -F "$(printf '\033[31m')" stderr.log || true)" ]
+}
+
 @test "G-STACK-SCAN-FAIL-UPDATE: --update keeps the existing Stack line, exits 0, warns unconditionally" {
   init_ok
   sed -i '/<!-- AUTO-GEN:BEGIN/,/<!-- AUTO-GEN:END -->/{s/^- \*\*Stack:\*\* .*/- **Stack:** Custom-Stack, Flask/}' PROJECT.md

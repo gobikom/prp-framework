@@ -44,3 +44,41 @@ Inputs: repo contents (dir names, package.json, source files) — untrusted. Hos
 bats tests/scripts/gen-ai-context-sandbox.bats tests/commands/l2-adapters-matrix.bats
 tests/commands/review-clone-wiring.bats tests/commands/review-agents-interrogate-retired.bats
 tests/scripts/release-versions.bats; then `timeout 900 bats tests/`.
+
+
+## Re-plan 2026-12-10 — #248 scan-error verdict (early re-route after #356 R1 + #359 R1)
+
+Same defect family in two rounds (#356 R1 Medium, #359 R1 Important: `do_check` Stack comparison
+still sets `stale=1` when a failed scan covers a stored label). Patching stops; this section
+replaces "Invariant S" and task 1's `--check` wording above.
+
+**Invariant S (final):** a stack-detection grep that errors (exit >= 2) is never read as
+"not found", never silent, and never changes the `--check` verdict by itself.
+Verified by: the boundary matrix below, one bats arm per row.
+
+**Rule (one place, `do_check` Stack comparison):** `detect_stack` exposes the labels whose scan
+failed (e.g. a global `STACK_FAILED_LABELS` array set by `stack_scan`). When any scan failed,
+compare `stored labels minus failed labels` with `current labels` (both as sets, split on
+", "; order-insensitive). Equal → print "Stack could not be fully checked (scan failed for: X)",
+do NOT set `stale`. Different → the existing "Stack may be outdated" + `stale=1` (a real
+difference among labels that WERE scanned). No failed scan → behaviour identical to origin/main.
+
+**Boundary matrix (each row = one bats arm in `gen-ai-context-sandbox.bats`):**
+
+| Arm | Stored Stack | Scan failure (grep shim exit 2) | Real repo content | Expected `--check` |
+|---|---|---|---|---|
+| B1 | includes Flask | Flask site fails | Flask still present | rc 0, no STALE, "could not be fully checked", warning names Flask (also under `--quiet`) |
+| B2 | no Flask | Flask site fails | no Flask | rc 0, no STALE, warning (existing G-STACK-SCAN-FAIL, keep) |
+| B3 | includes Flask + Node.js | Flask site fails | Node.js removed (real diff in a scanned label) | STALE, rc 1 |
+| B4 | matches | none | unchanged | "up-to-date", rc 0 (baseline) |
+| B5 | Node.js only | none | Django added | STALE, rc 1 (baseline) |
+
+**Folded review items (same PR, no new scope):**
+- Warning text is inert: strip control chars from grep's first error line (`tr -d '\000-\037\177'`)
+  and print via `printf '%s\n'`, not `echo -e` (security Medium, #359 R1). Test: a dir whose name
+  contains a literal `\033[2J` → warning contains no ESC byte.
+- jq sanitiser also maps `\p{Cf}` (U+202E, U+FEFF) to a space (security Low).
+- `fence-helper.bats`: add the "extraction failed" (pipefail) arm (code-reviewer Medium).
+- This plan's earlier "`--check` reports STALE / sets stale=1" wording is superseded by this section.
+
+Out of scope (unchanged): jq stderr capture at :137/:184/:186; unreadable PROJECT.md message.

@@ -46,3 +46,13 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "echo 7" ]
 }
+
+@test "FENCE-EXTRACT-FAIL: an extraction pipeline that fails returns 1 with the extraction-failed message" {
+  printf '%s\n' '## Step' '```bash' 'echo hi' '```' > "$TMP/p.md"
+  mkdir -p "$TMP/shim"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$TMP/shim/awk"
+  chmod +x "$TMP/shim/awk"
+  PATH="$TMP/shim:$PATH" run fence "$TMP/p.md" "## Step"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: extraction failed for heading '## Step' in $TMP/p.md"* ]]
+}
