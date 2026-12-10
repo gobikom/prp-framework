@@ -336,11 +336,17 @@ reviewer. Every rule below follows from that.
   shell), the wake cost moves to the caller; in that case, launch all shells, then wait for
   ALL of them as ONE blocking unit in the SAME turn, and do not report between waits — the
   single completion wake carries every result. A `wait` over several pids at once returns
-  only the LAST pid's status, which can hide a failed pass: collect each shell's own status
-  (one `wait` per pid, or one `.rc` file per shell) so the existing failed/timed-out agent
-  handling sees every failure. A non-zero or missing pass status counts as a failed pass —
-  the existing handling applies. This changes WHEN the caller wakes, not how failures are
-  judged: a pass that fails or returns nothing usable is handled exactly as before.
+  only the LAST pid's status, which can hide a `failed` row (**Pass outcome**, 2.2.0): collect each shell's own status
+  (one `wait` per pid, or one `.rc` file per shell) so **Pass outcome** (2.2.0) sees every
+  status. A non-zero or missing status is classified by **Pass outcome** (2.2.0), never
+  by this section. This changes WHEN the caller wakes, not how a pass is judged.
+- **No caller timeout on a reviewer dispatch (prp-framework#256).** Do not pass a timeout on any
+  reviewer dispatch (chela `timeout_secs`, a `timeout N` shell wrapper, or an equivalent). A hung
+  reviewer is bounded by the runtime's own stall detection and the pass deadline (2.2.0), not by a
+  short cap. Where the runtime has no stall detection and requires a timeout, pass a cap of the
+  pass budget plus 300 s (1500 s at the 1200 s default); never shorter. A caller cap is the `capped` row of **Pass outcome** (2.2.0).
+  A caller cap is classified by **Pass outcome** (2.2.0) and handled in 3.0 under the
+  **Re-run allowance** (2.2.0), which also prints the `PASS-REDISPATCH` line.
 - **No idle status pings (Part 2.4).** Report on state changes only: one dispatch line at
   dispatch, one completion summary when the round is done. Never post or emit "still
   waiting on {agent}", never relay per-agent progress, never ping the caller (or a watchdog)
@@ -742,9 +748,24 @@ PASS_DEADLINE=$(bash "{PRP_DIR}/scripts/review/pass-budget.sh" deadline) \
 echo "PASS_DEADLINE=$PASS_DEADLINE"
 ```
 
-If this block prints FATAL, STOP: spawn no agent, post nothing, and run **Clone cleanup** (Phase 3). Otherwise the `echo` is the only place the minted deadline reaches the transcript — shell state does not persist between tool calls, so read `{PASS_DEADLINE}` below from that printed line, never by re-running `deadline` or inventing a value; `{PRP_DIR}` is the value 2.1.1 printed. The one exception is the single re-run of a void pass (below): it runs this block again and uses the newly printed value for that re-run pass only.
+If this block prints FATAL, STOP: spawn no agent, post nothing, and run **Clone cleanup** (Phase 3). Otherwise the `echo` is the only place the minted deadline reaches the transcript — shell state does not persist between tool calls, so read `{PASS_DEADLINE}` below from that printed line, never by re-running `deadline` or inventing a value; `{PRP_DIR}` is the value 2.1.1 printed. The only place this block is run again is the **Re-run allowance** (below): it mints a new deadline for the re-dispatched pass only.
 
-`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is void: Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508). Re-run that pass ONCE, under a fresh deadline minted by running the block above again, narrowing the probes to what fits (a long suite belongs to CI, which must be green at the head anyway); only a body with no timebox mention is posted. The re-run uses the same `{REVIEW_CLONE}`; never run `create` again — it happens in 3.0, before Clone cleanup. If the re-run is void too, STOP: the round is incomplete — post nothing, emit no L2 marker, run **Clone cleanup** (Phase 3), and escalate with the unfinished probes. Never edit a void body to remove the word: a pass that ran out of time says so. In a run without `--l2-comments` (aggregated review, no Step C), a void pass caps the verdict at NEEDS FIXES and its unfinished probes are listed as Could not verify. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
+`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is the `void` row of **Pass outcome** (below): Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508).
+
+<!-- pass-outcome:begin -->
+**Pass outcome (definition).** Classify every dispatch result into exactly one row, top to bottom; the first match wins:
+
+| Row | Match | Then |
+|---|---|---|
+| `capped` | the dispatch ended with exit status 124 or the runtime's documented timeout status, whatever its body (empty or partial) | stop the capped process first, discard the body, use the Re-run allowance |
+| `void` | the body mentions a timebox in any form | never posted, use the Re-run allowance |
+| `ok` | exit 0, the body has the pass's required headings, and `pass-budget.sh check-body` accepts it | the only row that is posted or aggregated |
+| `failed` | anything else: another non-zero exit, a crash, an error message, an empty or malformed body | never posted, use the Re-run allowance |
+
+**Re-run allowance.** Each pass gets ONE extra dispatch per round, used by any non-`ok` row of **Pass outcome**. It runs only in 3.0, before Clone cleanup, against the same `{REVIEW_CLONE}` and run id (never run `create` again), under a fresh deadline minted by running the block above again; the re-minted echo is tagged per pass: `echo "PASS_DEADLINE[<pass>]=$PASS_DEADLINE"`. On a `void` re-run, narrow the probes to what fits (a long suite belongs to CI, which must be green at the head anyway). Every re-dispatch, whichever non-`ok` row caused it (`capped`, `void` or `failed`), prints one line `PASS-REDISPATCH: <pass> reason=<row>` before it starts. Only an `ok` result is posted.
+
+**Allowance spent.** If the re-dispatch's result is any row other than `ok`, the allowance is spent. For a core pass the round ends incomplete in every mode: with `--l2-comments` post nothing and emit no L2 marker; without it, head the report `ROUND INCOMPLETE`, set the verdict to at least NEEDS FIXES (never READY TO MERGE), and do not count it as a review round. Run **Clone cleanup** (Phase 3) and escalate naming the pass and both rows (for example `capped then failed`). For a conditional pass, list its aspect as `not reviewed` and continue; it never changes a core pass or the marker. Never a third dispatch. Never edit a void body to remove the word: a pass that ran out of time says so. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
+<!-- pass-outcome:end -->
 
 ### 2.2 Core Agents (Always — Spawn ALL in Parallel)
 
@@ -758,7 +779,7 @@ Agent(
   prompt="Review PR #{NUMBER} for project guideline compliance, bugs, and quality issues.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
 
 IMPORTANT: Also read the actual source files for deep exploration beyond the diff.
@@ -805,7 +826,7 @@ Agent(
   prompt="Review PR #{NUMBER} for security vulnerabilities.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
 
 IMPORTANT: Go beyond the diff. Read actual source files:
@@ -844,7 +865,7 @@ Agent(
   prompt="Hunt for silent failures and inadequate error handling in PR #{NUMBER}.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
 
 IMPORTANT: Go beyond the diff. Read the actual source files:
@@ -901,7 +922,7 @@ Agent(
   prompt="Analyze dependencies in PR #{NUMBER} for security and health.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 
 Check for:
 - Known CVEs in direct and transitive dependencies
@@ -929,7 +950,7 @@ Agent(
   prompt="Review UI code in PR #{NUMBER} for WCAG 2.1 compliance.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read the actual source files for full component context.
 
 Check:
@@ -959,7 +980,7 @@ Agent(
   prompt="Analyze PR #{NUMBER} for performance issues.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read the actual source files for full context.
 
 Focus on:
@@ -989,7 +1010,7 @@ Agent(
   prompt="Analyze type design in PR #{NUMBER}.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read the actual source files for full type context.
 
 Rate on 4 dimensions (1-10 each):
@@ -1022,7 +1043,7 @@ Agent(
   prompt="Review PR #{NUMBER} and update any documentation affected by code changes.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read CLAUDE.md, README.md, and docs/ directory.
 
 Check:
@@ -1055,7 +1076,7 @@ Agent(
   prompt="Analyze code comments in PR #{NUMBER} for accuracy, completeness, and long-term value.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read the actual source files to verify comments match code behavior.
 
 Check:
@@ -1081,7 +1102,7 @@ Agent(
   prompt="Analyze test coverage for PR #{NUMBER}.
 
 Read the PR context file at: {CONTEXT_PATH}
-Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the pass is re-run).
+Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>. An unfinished probe is never a clean result. Do not write time-box, timebox or time box anywhere in your report except on the `Pass timeboxed:` line: the posting check treats any such word as a timeboxed pass and posts nothing (the `void` row of **Pass outcome**).
 Also read the actual test files and the code they test.
 
 Focus on:
@@ -1119,7 +1140,7 @@ Running: /prp-review {NUMBER}
 
 ### 3.0 Verify the Review Clone and the Author Worktree
 
-First, if any pass came back void (a timebox, 2.2.0), do its one re-run now, against the same `{REVIEW_CLONE}` and before anything below; never run `create` again.
+First, apply **Pass outcome** (2.2.0) to every pass: each non-`ok` pass uses its **Re-run allowance** now, against the same `{REVIEW_CLONE}` and before anything below; never run `create` again; a spent allowance ends as **Allowance spent** (2.2.0) says.
 
 Then verify the review clone is still the reviewed snapshot, before the round's result is used:
 
@@ -1184,13 +1205,13 @@ After all agents complete, collect their outputs. Each agent returns a markdown 
 
 **If an agent returns no findings**: Note as clean — "No {aspect} issues found."
 
-**If an agent fails or times out**: Note the failure and proceed with available results. Display:
+**If an agent fails or times out**: classify it by **Pass outcome** (2.2.0); a non-`ok` pass is never aggregated. A conditional pass with a spent allowance is listed as not reviewed (WARNING below), and a core pass ends the round as **Allowance spent** (2.2.0) says. Display:
 ```
 WARNING: {agent-type} agent failed/timed out. {aspect} review incomplete.
 Consider running /prp-review {NUMBER} {aspect} for a single-session {aspect} review.
 ```
 
-**CRITICAL**: If any **core agent** (code-reviewer, security-reviewer, silent-failure-hunter) fails, the final verdict MUST be at minimum NEEDS FIXES with caveat: "Review incomplete — {agent-type} did not complete. Verdict may be optimistic." A READY TO MERGE verdict is never valid when a core agent is missing. A core pass whose body is void because it hit the pass deadline (2.2.0) counts as a missing core agent, with or without `--l2-comments`. (At `TIER=trivial` the one core agent is `code-reviewer`.)
+**CRITICAL**: If any **core agent** (code-reviewer, security-reviewer, silent-failure-hunter) fails, the final verdict MUST be at minimum NEEDS FIXES with caveat: "Review incomplete — {agent-type} did not complete. Verdict may be optimistic." A READY TO MERGE verdict is never valid when a core agent is missing. A core pass that is not `ok` after its **Re-run allowance** (**Allowance spent**, 2.2.0) counts as a missing core agent, with or without `--l2-comments`. (At `TIER=trivial` the one core agent is `code-reviewer`.)
 
 ---
 
@@ -1285,7 +1306,7 @@ After deduplication, categorize all findings:
 
 | Condition | Verdict |
 |-----------|---------|
-| No critical/important issues AND all validation passes AND every core pass completed (none missing or void) | READY TO MERGE |
+| No critical/important issues AND all validation passes AND every core pass completed (none missing or non-`ok` per **Pass outcome**) | READY TO MERGE |
 | Important issues OR validation warnings (fixable) | NEEDS FIXES |
 | Critical issues OR validation failures | CRITICAL ISSUES |
 
@@ -1504,7 +1525,7 @@ Emit for **every** verdict (READY / NEEDS FIXES / CRITICAL) — `safe-merge` mus
 Field rules:
 - `verdict` — map the aggregated verdict: `READY TO MERGE`→`READY_TO_MERGE`, `NEEDS FIXES`→`NEEDS_FIXES`, `CRITICAL ISSUES`→`CRITICAL_ISSUES`. **The verdict field is authoritative for block/pass:** `safe-merge` blocks on `NEEDS_FIXES`/`CRITICAL_ISSUES` regardless of counts (so a `CRITICAL_ISSUES` caused by a validation/build failure with zero agent-critical findings — see the Verdict Decision Logic — is legitimately `critical=0` and still blocks).
 - `critical` / `important` — MUST equal the integers in the body headings `### Critical Issues (N found)` / `### Important Issues (N found)`. `safe-merge` recomputes them from the body and BLOCKS on mismatch. Only enforced invariant: `READY_TO_MERGE` ⟹ `critical=0` AND `important=0`. (No `critical>0` requirement for `CRITICAL_ISSUES` — a blocking verdict already blocks.)
-- `agents` — comma-separated `[a-z0-9-]` tokens, no spaces. **Do NOT emit `verdict=READY_TO_MERGE` unless all three core agents (`code-reviewer`, `security-reviewer`, `silent-failure-hunter`) are present in the aggregation** — mirrors the Phase 3 rule "READY TO MERGE is never valid when a core agent is missing." If a core agent is missing, the verdict is at least `NEEDS_FIXES`; a core pass that is void because it hit the pass deadline counts as missing.
+- `agents` — comma-separated `[a-z0-9-]` tokens, no spaces. **Do NOT emit `verdict=READY_TO_MERGE` unless all three core agents (`code-reviewer`, `security-reviewer`, `silent-failure-hunter`) are present in the aggregation** — mirrors the Phase 3 rule "READY TO MERGE is never valid when a core agent is missing." If a core agent is missing, the verdict is at least `NEEDS_FIXES`; a core pass that is not `ok` per **Pass outcome** (2.2.0) after its **Re-run allowance** counts as missing.
 - `head` — use **`$MARKER_HEAD` derived below** (never a fresh `gh pr view`). Default is `$REVIEWED_HEAD_SHA` captured in Phase 2.0 before the agents start, so a push during review invalidates the marker. The ONLY sanctioned exception is the artifacts-commit re-bind in "Commit artifacts BEFORE the marker" below — a docs-only advance of HEAD by this workflow's own artifact commit, mechanically verified.
 
 #### Commit artifacts BEFORE the marker (head re-bind, prp-framework#121)
@@ -1688,7 +1709,7 @@ cat "$D/pr-{NUMBER}-l2-run.env"
 
 **Step B — write the bodies** to `.prp-output/reviews/pr-{NUMBER}-l2-<pass>.md`, using the values Step A printed, in the format above: three at `TIER=standard`, only `code-reviewer` (footer ending ` tier=trivial`) at `TIER=trivial`. Line 3 of every body is exactly `Review-mode: full` when Step A's `MODE=full`, or exactly `Review-mode: delta $BASE_SHA..$REVIEWED_HEAD_SHA` when `MODE=delta` — copy it from Step A's printed values, never compose it by hand. At `MODE=delta`, the previous reviewed head for the incremental note in `### Could not verify` is `$BASE_SHA`.
 
-A pass whose body mentions a timebox in any form (2.2.0: `Pass timeboxed`, `time-boxed`, ...) is void: Step C refuses the round, with or without any link line. Its one re-run happens in 3.0, before Clone cleanup (2.2.0); a void body found here at Step C, after cleanup, ends the round as incomplete — post nothing. A second void result ends the round as incomplete (2.2.0).
+A pass whose body mentions a timebox in any form (the `void` row of **Pass outcome**, 2.2.0: `Pass timeboxed`, `time-boxed`, ...) is never posted: Step C refuses the round, with or without any link line. Any re-dispatch under the **Re-run allowance** happens only in 3.0, before Clone cleanup (2.2.0); a `void` body found here at Step C, after cleanup, ends the round as incomplete (**Allowance spent**, 2.2.0): post nothing, emit no L2 marker, escalate.
 
 **Step C — check all three, then post all three** (nothing is posted unless every body passes; the run file is consumed before the first post, so a replay cannot post a run twice):
 
@@ -1738,7 +1759,7 @@ for PASS in $PASSES; do
   CB=$(bash "$PRP_DIR/scripts/review/pass-budget.sh" check-body "$F" 2>&1) && CBRC=0 || CBRC=$?
   case "$CBRC" in
     0) ;;
-    1) why="$why timeboxed pass, void: re-run only this pass once ($CB)" ;;
+    1) why="$why timeboxed pass, void: round incomplete; the Re-run allowance is used only in 3.0 (2.2.0) ($CB)" ;;
     *) why="$why check-body error, fix the body or the environment, do not re-run blindly ($CB)" ;;
   esac
   [ -z "$why" ] || { echo "FATAL: $F is not in the L2 format ($why)" >&2; BAD="$BAD $PASS"; }
@@ -1981,7 +2002,7 @@ If implementation report references a Source PRD:
 | `--metrics` with no metrics file | Display "No review metrics found" and EXIT |
 | `--metrics` with PR number | Display metrics first, then proceed with review |
 | Agent tool not available | Fall back to `/prp-review` (single-session sequential) |
-| Agent times out or fails | Note failure, proceed with available results; if core agent failed, force verdict to NEEDS FIXES minimum |
+| Agent times out or fails | Classify by **Pass outcome** (2.2.0); core pass spent → **Allowance spent** (round incomplete); conditional pass spent → aspect not reviewed |
 | `--no-commit` flag provided | Skip auto-commit of review artifact to PR branch. Useful when caller (e.g., run-all) commits artifacts separately |
 | `--l2-comments` flag provided | Implies `--no-commit`; skip the marker and the aggregated post; post one L2-format comment per core pass with the `Generated-by:` footer (see "Per-pass L2 comments") |
 | `PRP_RUN_ALL=1` env set | Same as `--no-commit` — run-all handles artifact commits in its own step |
@@ -2019,6 +2040,6 @@ If implementation report references a Source PRD:
 - RECOMMENDATION_CLEAR: Verdict with rationale
 - FALLBACK_AVAILABLE: Graceful fallback to /prp-review when Agent tool unavailable
 - ROUND_CAP_ENFORCED: Phase 2.0 counts the PR's review runs with `round-guard.sh` and starts no agent at the cap of 2; Step C rechecks the same final-line count before posting
-- PASS_TIMEBOXED_PARTIAL: probes run under one round deadline; a timeboxed pass is void and re-run, never posted (prp-framework#151, SO#1508)
+- PASS_TIMEBOXED_PARTIAL: probes run under one round deadline; a timeboxed pass is the `void` row of **Pass outcome** (2.2.0): never posted; its one re-run is the **Re-run allowance** (prp-framework#151, SO#1508)
 - ONE_WAKE_PER_ROUND: All passes dispatched in one message; no caller turn between dispatch and completion; no idle status pings (prp-framework#151)
 

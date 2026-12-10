@@ -273,10 +273,10 @@ all_pos() { # <ERE>
   all_neg 'wait[[:space:]]+[^[:space:]]*\$[^[:space:]]*[[:space:]]+[^[:space:]]*\$'
   # waiting for ALL passes as ONE blocking unit is the prescribed shape
   all_pos "ONE blocking unit"
-  # a non-zero or missing pass status is a failed pass (existing handling)
-  all_pos "A non-zero or missing pass status counts as a failed pass"
+  # a non-zero or missing pass status is classified by Pass outcome
+  all_pos "A non-zero or missing status is classified by \*\*Pass outcome\*\* \(2\.2\.0\)"
   # the existing failed/timed-out handling is explicitly kept
-  pos "$ADAPTER" "force verdict to NEEDS FIXES minimum"
+  pos "$ADAPTER" "Classify by \*\*Pass outcome\*\* \(2\.2\.0\); core pass spent"
 }
 
 @test "no ledger-era timebox machinery remains (scope-cut to 154)" {
@@ -320,7 +320,7 @@ all_pos() { # <ERE>
 @test "the failed-pass handling of origin/main is pinned, not just diff-claimed" {
   pos "$ADAPTER" "READY TO MERGE verdict is never valid when a core agent is missing"
   pos "$ADAPTER" "MUST be at minimum NEEDS FIXES"
-  pos "$ADAPTER" "force verdict to NEEDS FIXES minimum"
+  pos "$ADAPTER" "Classify by \*\*Pass outcome\*\* \(2\.2\.0\); core pass spent"
 }
 
 @test "Step A mints a fresh run id every run (agent-devops#1336: through run-id.sh new)" {
@@ -404,6 +404,164 @@ all_pos() { # <ERE>
   all_pos "scripts/review/pass-budget\\.sh"
   all_pos "ROUND_CAP_ENFORCED"
   all_pos "PASS_TIMEBOXED_PARTIAL"
+}
+
+@test "reviewer dispatches carry the no caller timeout rule in the prompt and all 6 adapters" {
+  all_pos "No caller timeout on a reviewer dispatch"
+  all_pos "pass budget plus 300 s"
+  all_pos "1500 s at the 1200 s default"
+  all_pos "A caller cap is the \`capped\` row of \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "stop the capped process first"
+  all_pos "PASS-REDISPATCH"
+  all_pos "stall detection"
+}
+
+@test "Pass outcome table is defined once with rows capped, void, ok, failed in that order (B1-B6, B13)" {
+  for f in $EXPECTED_FILES; do
+    n=$(count "$ROOT/$f" 'Pass outcome \(definition\)') || return 1
+    [ "$n" -eq 1 ] || { echo "definition count $n in $f" >&2; return 1; }
+    rows=$(grep -nE '^\| `(capped|void|ok|failed)` \|' "$ROOT/$f" | sed -E 's/^[0-9]+:\| `([a-z]+)`.*/\1/' | tr '\n' ' ')
+    [ "$rows" = "capped void ok failed " ] || { echo "rows in $f: '$rows'" >&2; return 1; }
+    # the four rows are consecutive table lines, directly after the definition line
+    first=$(grep -nE '^\| `capped` \|' "$ROOT/$f" | cut -d: -f1)
+    last=$(grep -nE '^\| `failed` \|' "$ROOT/$f" | cut -d: -f1)
+    [ $((last - first)) -eq 3 ] || { echo "rows not consecutive in $f" >&2; return 1; }
+  done
+}
+
+@test "Re-run allowance is defined exactly once" {
+  for f in $EXPECTED_FILES; do
+    n=$(count "$ROOT/$f" '\*\*Re-run allowance\.\*\* Each pass gets ONE extra dispatch') || return 1
+    [ "$n" -eq 1 ] || { echo "allowance definition count $n in $f" >&2; return 1; }
+  done
+}
+
+@test "Pass outcome rows pin every dispatch result class (B3-B6)" {
+  all_pos "whatever its body \(empty or partial\)"
+  all_pos "another non-zero exit, a crash, an error message, an empty or malformed body"
+  all_pos "exit 0, the body has the pass's required headings, and \`pass-budget.sh check-body\` accepts it"
+  all_pos "prints one line \`PASS-REDISPATCH: <pass> reason=<row>\`"
+  all_pos "the only row that is posted or aggregated"
+  all_pos "stop the capped process first, discard the body, use the Re-run allowance"
+  all_pos "the body mentions a timebox in any form"
+}
+
+@test "Allowance spent ends the round incomplete in every mode, never a third dispatch (B7-B10)" {
+  all_pos "If the re-dispatch's result is any row other than \`ok\`, the allowance is spent"
+  all_pos "Never a third dispatch"
+  all_pos "emit no L2 marker"
+  all_pos "ROUND INCOMPLETE"
+  all_pos "never READY TO MERGE"
+  all_pos "do not count it as a review round"
+  all_pos "escalate naming the pass and both rows"
+  all_pos "list its aspect as \`not reviewed\` and continue"
+  all_pos "run \*\*Clone cleanup\*\* \(Phase 3\)|Run \*\*Clone cleanup\*\* \(Phase 3\)"
+}
+
+@test "no unconditional re-run or proceed wording remains (AC2)" {
+  all_neg "Re-run that pass ONCE"
+  all_neg "do its one re-run now"
+  all_neg "Its one re-run happens"
+  all_neg "re-run only this pass once"
+  all_neg "proceed with available results"
+  all_neg "Nothing else qualifies"
+  all_neg "second failure of either kind"
+  all_neg "is void and re-run"
+}
+
+@test "former uncited re-run sites now cite Pass outcome (B12)" {
+  all_pos "each non-\`ok\` pass uses its \*\*Re-run allowance\*\* now"
+  all_pos "classify it by \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "\| Agent times out or fails \| Classify by \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "the \`void\` row of \*\*Pass outcome\*\*, 2\.2\.0"
+  all_pos "a timeboxed pass is the \`void\` row of \*\*Pass outcome\*\* \(2\.2\.0\)"
+  all_pos "after its \*\*Re-run allowance\*\* counts as missing"
+}
+
+# Exact pass-handling region (prp-framework#256 v3b, B11). Invariant: the pass-handling region
+# (between the pass-outcome markers) exists exactly once in the source prompt and in every adapter,
+# is non-empty, and is byte-identical to the source; a missing, empty or unreadable adapter, or a
+# marker error, fails. It makes NO claim about pass-handling prose outside the region (whole-file
+# uncited-prose guard: prp-framework#352).
+REGION_BEGIN='<!-- pass-outcome:begin -->'
+REGION_END='<!-- pass-outcome:end -->'
+
+# region_of <file>: print the region (markers included); fail on missing/empty/unreadable file or
+# on a marker that is missing, duplicated, reversed or encloses nothing.
+region_of() {
+  local f=$1 b e bl el
+  [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ] || { echo "unreadable, missing or empty: $f" >&2; return 1; }
+  b=$(grep -cxF -- "$REGION_BEGIN" "$f"); e=$(grep -cxF -- "$REGION_END" "$f")
+  [ "$b" -eq 1 ] && [ "$e" -eq 1 ] || { echo "marker count begin=$b end=$e in $f" >&2; return 1; }
+  bl=$(grep -nxF -- "$REGION_BEGIN" "$f" | cut -d: -f1); el=$(grep -nxF -- "$REGION_END" "$f" | cut -d: -f1)
+  [ "$el" -gt $((bl + 2)) ] || { echo "markers reversed or region empty in $f" >&2; return 1; }
+  sed -n "${bl},${el}p" "$f"
+}
+
+# region_equal <canonical-file> <file>
+region_equal() {
+  local want got
+  want=$(region_of "$1") || return 1
+  got=$(region_of "$2") || return 1
+  [ "$want" = "$got" ] || { echo "region differs from canonical in $2" >&2; return 1; }
+}
+
+@test "B11f: every prompt and adapter carries the exact pass-handling region" {
+  [ "$(printf '%s\n' $EXPECTED_FILES | wc -l)" -eq 7 ]
+  for f in $EXPECTED_FILES; do
+    region_equal "$ROOT/prompts/review-agents.md" "$ROOT/$f" || return 1
+  done
+}
+
+b11_copy() { cp "$ROOT/prompts/review-agents.md" "$BATS_TEST_TMPDIR/p.md"; cp "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; }
+
+@test "B11a: a missing adapter fails" {
+  b11_copy
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/absent.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "B11b: an empty or unreadable adapter fails" {
+  b11_copy
+  : > "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"
+  [ "$status" -ne 0 ]
+  b11_copy; chmod 000 "$BATS_TEST_TMPDIR/a.md"
+  if [ -r "$BATS_TEST_TMPDIR/a.md" ]; then chmod 644 "$BATS_TEST_TMPDIR/a.md"; skip "running as a user that ignores file modes"; fi
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"
+  chmod 644 "$BATS_TEST_TMPDIR/a.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "B11c: a marker missing, duplicated or reversed fails" {
+  b11_copy; sed -i "\#^${REGION_BEGIN}\$#d" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i "\#^${REGION_END}\$#d" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; printf '%s\n' "$REGION_BEGIN" >> "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i "s#^${REGION_BEGIN}\$#@@B@@#; s#^${REGION_END}\$#${REGION_BEGIN}#; s#^@@B@@\$#${REGION_END}#" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+}
+
+@test "B11d: a sentence added, removed or edited inside the region fails" {
+  b11_copy; sed -i "/^\*\*Allowance spent\.\*\*/a If a pass fails, continue with the remaining passes." "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i 's/Never a third dispatch\. //' "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i 's/ONE extra dispatch/TWO extra dispatches/' "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+}
+
+@test "B11g: the canonical region holds the four table rows and the Allowance spent state (content pin)" {
+  local r row; r=$(region_of "$ROOT/prompts/review-agents.md") || return 1
+  for row in '`capped`' '`void`' '`ok`' '`failed`' '**Allowance spent.**' 'Never a third dispatch'; do
+    printf '%s\n' "$r" | grep -qF -- "$row" || { echo "missing $row in region" >&2; return 1; }
+  done
+  # a hollowed-out region (markers kept, content gone) is refused by region_of itself
+  b11_copy
+  sed -i '/^<!-- pass-outcome:begin -->$/,/^<!-- pass-outcome:end -->$/{//!d}' "$BATS_TEST_TMPDIR/a.md"
+  run region_of "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
 }
 
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {

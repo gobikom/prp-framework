@@ -1,0 +1,7 @@
+mutation check, #256 v3b (B11a-d, B11f, B11g must go red for each, green on the clean tree)
+clean: GREEN
+M1 sentence added inside region (source only, adapters stale): RED (B11f)
+M2 sentence edited inside one adapter's region: RED (B11f)
+M3 begin marker deleted from one adapter: RED (B11f)
+M4 region content hollowed out (markers kept) in the source: RED (B11g content pin)
+restored: GREEN
