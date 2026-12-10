@@ -443,7 +443,7 @@ rounds_json() { jq -s 'add' "$@"; }   # rounds_json a.json b.json ... -> one com
 expect_runs()    { [ "$status" -eq 0 ]; [ "$(cat .prp-output/reviews/pr-7-reviewed-head)" = "$FAKE_HEAD" ]; }
 expect_refused() { [ "$status" -ne 0 ]; [[ "$output" == *"UNCHANGED-HEAD: refused"* ]]; [ ! -e .prp-output/reviews/pr-7-reviewed-head ]; }
 
-# ---- B1–B13 boundary tests (prp-framework#234 + #235: one valid clean FULL round at head) ----
+# ---- B1–B14 boundary tests (prp-framework#234 + #235: one valid clean FULL round at head) ----
 
 mixed_head_run_json() { # mixed_head_run_json <login> <run> <head> -> 3 clean passes, the second naming $OTHER_HEAD
   clean_run_json "$1" "$2" "$3" 3 | jq --arg o "$OTHER_HEAD" '.[1].body |= sub("^Reviewed head: [0-9a-f]+"; "Reviewed head: " + $o)'
@@ -716,6 +716,51 @@ expect_refused_tree() { [ "$status" -ne 0 ]; [[ "$output" == *"UNCHANGED-TREE: r
   trivial_run_json bot 20261021T000001Z-00000001 "$FAKE_HEAD" 2 > c.json
   FAKE_LOGIN=bot FAKE_COMMENTS_JSON="$PWD/c.json" run env -u REVIEWED_HEAD_SHA bash p20.sh
   expect_runs
+}
+
+# ---- P2 batch (#237, #229 b, #225 M2): Phase 2.0 diagnostics and cleanup; every refusal outcome is unchanged ----
+
+@test "B18: clean-at-head round with a repeated Critical heading is not clean (999 path) → runs (#237)" {
+  phase20 > p20.sh; repo_here
+  clean_run_json bot 20261021T000001Z-00000001 "$FAKE_HEAD" 3 \
+    | jq '.[0].body |= sub("### Critical Issues \\(0 found\\)"; "### Critical Issues (0 found)\n### Critical Issues (0 found)")' > c.json
+  FAKE_LOGIN=bot FAKE_COMMENTS_JSON="$PWD/c.json" run env -u REVIEWED_HEAD_SHA bash p20.sh
+  expect_runs
+}
+
+@test "B19: clean-at-head round with no Important heading is not clean (999 path) → runs (#237)" {
+  phase20 > p20.sh; repo_here
+  clean_run_json bot 20261021T000001Z-00000001 "$FAKE_HEAD" 3 \
+    | jq '.[0].body |= sub("### Important Issues \\(0 found\\)\nNone.\n"; "")' > c.json
+  FAKE_LOGIN=bot FAKE_COMMENTS_JSON="$PWD/c.json" run env -u REVIEWED_HEAD_SHA bash p20.sh
+  expect_runs
+}
+
+@test "P2-9: a round that is not clean names its reason on stderr only; stdout and the outcome are unchanged (#237)" {
+  phase20 > p20.sh; repo_here
+  dirty_run_json bot 20261021T000001Z-00000001 "$FAKE_HEAD" > c.json
+  FAKE_LOGIN=bot FAKE_COMMENTS_JSON="$PWD/c.json" env -u REVIEWED_HEAD_SHA bash p20.sh > out.txt 2> err.txt
+  [ "$(cat .prp-output/reviews/pr-7-reviewed-head)" = "$FAKE_HEAD" ]
+  grep -qxF "REVIEWED_HEAD_SHA=$FAKE_HEAD ROUND=2" out.txt
+  grep -qF 'note: round 20261021T000001Z-00000001 not clean: pass code-reviewer reports Critical=0 Important=1' err.txt
+  ! grep -q 'note:' out.txt || false
+}
+
+@test "P2-2a: Phase 2.0 warns on stderr when its own gh login is unreadable, and still fails closed at the cap (#229 b)" {
+  phase20 > p20.sh; repo_here
+  USER_API_FAIL=1 run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)"* ]]
+  [[ "$output" == *"round cap not checkable"* ]]
+  [ ! -e .prp-output/reviews/pr-7-reviewed-head ]
+}
+
+@test "P2-12a: Phase 2.0 removes an earlier round's invariants file, so the Round Check never compares it (#225 M2)" {
+  phase20 > p20.sh; repo_here
+  printf 'head %s\nfamily-x\n' "$FAKE_HEAD" > .prp-output/reviews/pr-7-round-invariants
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  expect_runs
+  [ ! -e .prp-output/reviews/pr-7-round-invariants ]
 }
 
 # 2.1.1 makes the clone through review-clone.sh (#252, PR-B): a private per-run root under
@@ -1069,6 +1114,42 @@ run_20a() { # run 2.0a in $WORK with REVIEWED_HEAD_SHA already saved to pr-7-rev
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p .prp-output/reviews/pr-7-mode)" = full ]
   grep -q -- '--rounds 7' "$WORK/tier.calls"
+}
+
+git_numstat_fails() { # replace git with a shim that fails `git diff --numstat` and forwards everything else
+  local real; real=$(command -v git)
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = --numstat ] && { echo "fatal: numstat shim" >&2; exit 128; }; done\nexec %q "$@"\n' "$real" > bin/git
+  chmod +x bin/git
+}
+
+@test "P2-1: 2.0a forces full when git diff --numstat fails; a working numstat still gives delta (#229 a)" {
+  repo_here
+  SHA0="$FAKE_HEAD"
+  printf 'line1\n' > f.txt; git add f.txt; git commit -q -m c1; printf 'line1\nline2\n' >> f.txt; git commit -aq -m c2
+  SHA1=$(git rev-parse HEAD)
+  printf '%s\n' "$SHA1" > .prp-output/reviews/pr-7-reviewed-head
+  fake_mode_comment "$SHA0" full
+  FAKE_TOTAL=100 run_20a
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p .prp-output/reviews/pr-7-mode)" = delta ]
+  git_numstat_fails
+  FAKE_TOTAL=100 run_20a
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p .prp-output/reviews/pr-7-mode)" = full ]
+  [ -z "$(sed -n 2p .prp-output/reviews/pr-7-mode)" ]
+}
+
+@test "P2-2b: 2.0a warns on stderr when its own gh login is unreadable, and the mode stays full (#229 b)" {
+  repo_here
+  SHA0="$FAKE_HEAD"
+  printf 'line1\n' > f.txt; git add f.txt; git commit -q -m c1; printf 'line1\nline2\n' >> f.txt; git commit -aq -m c2
+  SHA1=$(git rev-parse HEAD)
+  printf '%s\n' "$SHA1" > .prp-output/reviews/pr-7-reviewed-head
+  fake_mode_comment "$SHA0" full
+  USER_API_FAIL=1 FAKE_TOTAL=100 run_20a
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p .prp-output/reviews/pr-7-mode)" = full ]
+  [[ "$output" == *"WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)"* ]]
 }
 
 @test "B11: a missing Review-mode line is refused" {
@@ -1483,4 +1564,119 @@ OD
   [ "$status" -ne 0 ]
   [ "$(wc -l < "$WORK_LOG")" -eq 0 ]
   [[ "$output" == *"unterminated final record"* ]]
+}
+
+# ---- Round Check (agent-devops#1297 C + H; P2 batch #225 M2 M3 L1 L2 L3 L6) — advisory output only ----
+
+roundcheck() { # roundcheck <important> <critical> -> rc.sh: the Round Check fence, placeholders filled as the agent would
+  fence "$ADAPTER" "### Round Check" | sed "s/{ROUND_IMPORTANT}/$1/; s/{ROUND_CRITICAL}/$2/" > rc.sh
+  [ -s rc.sh ]
+}
+
+imp_row() { # imp_row <login> <run> <pass> <invariant> -> one per-pass comment with one Important row tagged `Invariant: <invariant>`
+  jq -n --arg login "$1" --arg body "Reviewed head: $OTHER_HEAD
+Passes run: $3
+Review-mode: full
+
+### Critical Issues (0 found)
+None.
+
+### Important Issues (1 found)
+| Agent | Issue | Location |
+|-------|-------|----------|
+| $3 | a finding \`Invariant: $4\` | \`f.sh:1\` |
+
+### Suggestions (0 found)
+None.
+
+Generated-by: prp-review-agents v9.9.9 run=$2 pass=$3
+" '{user: {login: $login}, body: $body}'
+}
+
+imp_run_json() { # imp_run_json <login> <run> <invariant> -> JSON array: the 3 core passes, each with that tagged Important
+  local p; { for p in code-reviewer security-reviewer silent-failure-hunter; do imp_row "$1" "$2" "$p" "$3"; done; } | jq -s '.'
+}
+
+invariants() { { printf 'head %s\n' "$HEAD_SHA"; printf '%s\n' "$@"; } > .prp-output/reviews/pr-7-round-invariants; }
+
+@test "RC1: a tag shared with the previous trusted round still prints RE-ROUTE REQUIRED (control)" {
+  roundcheck 1 0; invariants family-a
+  imp_run_json bot 20261021T000001Z-00000001 family-a > c.json
+  FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RE-ROUTE REQUIRED: family-a"* ]]
+  [[ "$output" == *"Next step: "* ]]
+}
+
+@test "RC2: a forged round from another account no longer forces RE-ROUTE; an unreadable own login means check by hand (#225 L1)" {
+  roundcheck 1 0; invariants family-a
+  imp_run_json attacker 20261021T000001Z-00000001 family-a > c.json
+  FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"RE-ROUTE REQUIRED"* ]]
+  [[ "$output" == *"Re-route: check by hand (no earlier round on the PR)"* ]]
+  imp_run_json bot 20261021T000001Z-00000001 family-a > c.json
+  USER_API_FAIL=1 FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"RE-ROUTE REQUIRED"* ]]
+  [[ "$output" == *"Re-route: check by hand (cannot read our own gh login"* ]]
+}
+
+@test "RC3: the previous round is the greatest run id, not the last comment row (#225 L2)" {
+  roundcheck 1 0; invariants family-a
+  imp_run_json bot 20261021T000002Z-00000002 family-b > new.json
+  imp_run_json bot 20261021T000001Z-00000001 family-a > old.json
+  rounds_json new.json old.json > c.json   # the newest run is listed first
+  FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"RE-ROUTE REQUIRED"* ]]
+  [[ "$output" == *"no Important invariant tag shared with run 20261021T000002Z-00000002"* ]]
+}
+
+@test "RC4: 'Unstated' in any letter case never matches (#225 L3)" {
+  roundcheck 1 0; invariants Unstated
+  imp_run_json bot 20261021T000001Z-00000001 Unstated > c.json
+  FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"RE-ROUTE REQUIRED"* ]]
+  [[ "$output" == *"Re-route: check by hand (no Important invariant tag shared"* ]]
+}
+
+@test "RC5: an invariants file with more tags than this round's Important count means check by hand (#225 M2)" {
+  roundcheck 1 0; invariants family-a family-b
+  imp_run_json bot 20261021T000001Z-00000001 family-a > c.json
+  FAKE_COMMENTS_JSON="$PWD/c.json" run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"RE-ROUTE REQUIRED"* ]]
+  [[ "$output" == *"lists more tags than this round's 1 Important"* ]]
+}
+
+@test "RC6: a round with a Critical prints that Criticals are not compared; none prints no note (#225 M3)" {
+  roundcheck 0 2
+  run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Re-route: n/a (this round has 0 Important)"* ]]
+  [[ "$output" == *"Re-route note: this round has 2 Critical (Criticals are not compared)"* ]]
+  roundcheck 0 0
+  run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Criticals are not compared"* ]]
+}
+
+@test "RC7: a failed pr-risk-tier --rounds names its first error line in the Next step line (#225 L6)" {
+  roundcheck 0 0
+  printf '#!/usr/bin/env bash\necho "boom: tier lookup failed" >&2\nexit 3\n' > bin/pr-risk-tier
+  run bash rc.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Next step: 2 clean round(s) needed (pr-risk-tier --rounds: pr-risk-tier --rounds failed: boom: tier lookup failed (see "* ]]
+}
+
+@test "RC8: with no reviews directory the Round Check creates it and still prints both lines (#225 L6)" {
+  roundcheck 1 0
+  rm -rf .prp-output/reviews
+  run bash rc.sh
+  [ "$status" -eq 0 ]
+  [ -d .prp-output/reviews ]
+  [[ "$output" == *"Re-route: check by hand ("* ]]
+  [[ "$output" == *"Next step: 2 clean round(s) needed (pr-risk-tier --rounds: no saved reviewed head, so 2)"* ]]
 }

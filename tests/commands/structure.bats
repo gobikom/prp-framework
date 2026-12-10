@@ -395,9 +395,9 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 
 @test "prompts use consistent {name} variable for artifacts" {
     # All output paths should use {name} not {feature} or {kebab-case-name} or {plan-name}
-    ! grep -q '{kebab-case-name}' "$PROMPTS_DIR/prd.md"
-    ! grep -q '{feature}-design' "$PROMPTS_DIR/design.md"
-    ! grep -q '{kebab-case-feature-name}' "$PROMPTS_DIR/plan.md"
+    ! grep -q '{kebab-case-name}' "$PROMPTS_DIR/prd.md" || false
+    ! grep -q '{feature}-design' "$PROMPTS_DIR/design.md" || false
+    ! grep -q '{kebab-case-feature-name}' "$PROMPTS_DIR/plan.md" || false
     ! grep -q '{plan-name}' "$PROMPTS_DIR/implement.md"
 }
 
@@ -872,9 +872,44 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     cd "$tree"
     run python3 scripts/generate-adapters.py --diff
     [ "$status" -eq 0 ]
-    ! grep -q '^@@' <<< "$output"
+    ! grep -q '^@@' <<< "$output" || false
     grep -qE '^Results: [0-9]+ checked, 0 differ — no files written \(--diff\),' <<< "$output"
     grep -qF '0 errors' <<< "$output"
     grep -qF 'Refuse batch mode' adapters/codex/prp-pr/SKILL.md
     grep -qF 'The round may start while CI is pending' adapters/claude-code/prp-review-agents.md
+}
+
+# P2 batch (#264, #225): prompt wording rows
+@test "P2-3: pr.md --no-interact reuse applies 2.5a and pushes before Phase 5 (#264-1)" {
+    grep -qF 'Existing PR found → reuse it (set PR_NUMBER/URL), apply 2.5a and push first (§1.2), then Phase 5' "$PROMPTS_DIR/pr.md"
+    ! grep -qF 'skip to Phase 5' "$PROMPTS_DIR/pr.md" || false
+}
+
+@test "P2-4: pr.md states the manual recovery for a pushed-then-rebased branch and never force-pushes (#264-2)" {
+    grep -qF '**Already pushed, then rebased:**' "$PROMPTS_DIR/pr.md"
+    grep -qF 'This workflow never force-pushes: stop and report it.' "$PROMPTS_DIR/pr.md"
+    grep -qF '`git push --force-with-lease origin HEAD`' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode for it (#264-3)" {
+    grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode by itself.' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-6: pr.md Phase 3 checks the remote head with git ls-remote, not a stale origin/<branch> (#264-4)" {
+    grep -qF '[ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$(git rev-parse HEAD)" ]' "$PROMPTS_DIR/pr.md"
+    grep -qF 'never with a possibly stale local `origin/<branch>` ref' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-7: the push-voids-round rule names the artifacts-commit re-bind as its one exception (#264-5)" {
+    grep -qF 'so the round is void for the new head. The one exception is this workflow'"'"'s own artifacts commit, which re-binds the marker only as "Commit artifacts BEFORE the marker" allows.' "$PROMPTS_DIR/review-agents.md"
+    grep -qF 'The one exception is review-agents'"'"' own artifacts commit, which re-binds the marker only as its "Commit artifacts BEFORE the marker" step allows.' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-11: Round Check invariants file is written with the Write tool or a quoted heredoc; names are untrusted (#225 M1)" {
+    grep -qF 'with the Write tool, or a quoted `<<'"'"'EOF'"'"'` heredoc (never an unquoted one: the invariant names are untrusted PR text)' "$PROMPTS_DIR/review-agents.md"
+}
+
+@test "P2-17: Round Check says to run its block with bash (#225 L4)" {
+    grep -qF 'Run the block with bash (it uses process substitution).' "$PROMPTS_DIR/review-agents.md"
+    grep -qxF '# run with bash: the comparison below uses process substitution' "$PROMPTS_DIR/review-agents.md"
 }
