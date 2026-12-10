@@ -8,9 +8,11 @@
 # Returns 1 with one "error: <cmd> ..." line on stderr when the chain cannot resolve inside
 # the sandbox exactly as it does on the host.
 #
-# Invariant: every path that reaches a containment decision passes through _hop_abs once, at
-# parse/setup time; every containment decision (_hop_view's mapping test included) is _hop_under
-# on such values; no case glob or == prefix test decides containment.
+# Invariant: after sandbox.sh's normalisation block, every path sandbox.sh or this file uses is
+# a *_ABS value; each passed _hop_abs exactly once, and _hop_abs refuses non-canonical input on
+# the RAW string. Every containment decision (_hop_view's mapping test included) is _hop_under
+# on two such values; no case glob or == prefix test decides containment. walk_harness_hops
+# takes bin_path/bin_dir/pkg_root as _hop_abs values (the caller's contract).
 # Invariant: every symlink the kernel follows inside the sandbox resolves to the same physical
 # file as on the host. A hop under an existing mount keeps its original target and must have
 # lexical == physical resolution (the kernel resolves ".." physically, after following a
@@ -24,15 +26,17 @@ _hop_norm() {
 }
 
 # The ONE entry point for a path that will reach a containment decision (HOME, --extra-ro-bind
-# dst, --auth-file, a hop's physical target). Refuses an empty, relative or non-canonical path
-# (no //, /./, /../, trailing /. or /.., no newline) with an "error:" line and rc 1; otherwise
-# prints _hop_norm of it. Call it once, at parse or setup time: _hop_under then only ever sees
-# values that have passed here (or realpath -m -s output).
+# dst, --auth-file, the PATH-derived bin path/dir/package root, a hop's physical target).
+# Checks the RAW string: refuses empty, relative, newline, "//" anywhere, "/./" or "/../"
+# anywhere, and a trailing "/." or "/..", with an "error:" line and rc 1. One trailing slash is
+# allowed and stripped (the root "/" stays "/"). Call it once, at setup time, in sandbox.sh's
+# normalisation block; _hop_under then only ever sees values that have passed here.
 _hop_abs() {
   local what="$1" p="${2-}" n
-  n=$(_hop_norm "$p")
-  if [[ -z "$p" || "$p" != /* || "$p" == *$'\n'* || "$n" == *'//'* || "$n" == *'/./'* \
-        || "$n" == *'/../'* || "$n" == */. || "$n" == */.. ]]; then
+  n=$p
+  [[ "$n" == */ && "$n" != / ]] && n=${n%/}
+  if [[ -z "$p" || "$p" != /* || "$p" == *$'\n'* || "$p" == *'//'* || "$p" == *'/./'* \
+        || "$p" == *'/../'* || "$n" == */. || "$n" == */.. ]]; then
     printf 'error: %s must be a canonical absolute path (no empty, relative, //, /./, /../ or newline): %q\n' "$what" "$p" >&2
     return 1
   fi

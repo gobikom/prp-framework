@@ -368,6 +368,12 @@ _chain_host() {
   printf '#!/usr/bin/env bash\necho FAKE-HARNESS-OK\n' > "$PKG/claude.sh"
   chmod +x "$PKG/claude.sh"
 }
+# A stub bwrap first on PATH: prints its argv, one arg per line, and exits 0.
+_stub_bwrap() {
+  STUB="$TEST_TMPDIR/stub"; mkdir -p "$STUB"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@"\n' > "$STUB/bwrap"
+  chmod +x "$STUB/bwrap"
+}
 _chain_run() {
   run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- "$@"
 }
@@ -510,14 +516,15 @@ _chain_refused() {
   _chain_host
   mkdir -p "$TEST_TMPDIR/x"
   local h dst want n=0 out rc
+  _stub_bwrap
   while IFS='|' read -r h dst want; do
     n=$((n+1))
     [ "$h" = "(empty)" ] && h=""
     [ "$dst" = "(empty)" ] && dst=""
-    rc=0; out=$(env HOME="$h" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$dst" -- true 2>&1) || rc=$?
+    rc=0; out=$(env PATH="$STUB:$PATH" HOME="$h" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$dst" -- true 2>&1) || rc=$?
     case "$want" in
-      accept) [[ "$out" != *"error: --extra-ro-bind"* && "$out" != *"error: HOME"* ]] \
-                || { echo "refused ($h, $dst): $out"; return 1; } ;;
+      accept) [ "$rc" -eq 0 ] && [[ "$out" != error:* ]] \
+                || { echo "refused ($h, $dst) rc=$rc: $out"; return 1; } ;;
       home)   [ "$rc" -eq 1 ] && [[ "$out" == "error: HOME must be"* ]] || { echo "($h, $dst) rc=$rc: $out"; return 1; } ;;
       dst)    [ "$rc" -eq 1 ] && [[ "$out" == "error: --extra-ro-bind dst must be"* ]] || { echo "($h, $dst) rc=$rc: $out"; return 1; } ;;
     esac
@@ -552,6 +559,67 @@ T
   run "$SANDBOX" --extra-ro-bind
   [ "$status" -eq 1 ]
   [ "$output" = "error: --extra-ro-bind needs a value" ]
+}
+
+# B21: ONE enumerated PATH_INPUTS table. Every path input of sandbox.sh has a row; each row is run
+# against every bad value. A new *_ABS=$(_hop_abs ...) assignment without a row fails the test.
+@test "I4-chain: every path input refuses non-canonical values, enumerated (B21)" {
+  _chain_host
+  local PATH_INPUTS=("HOME:HOME_ABS" "EXTRA_DST:EXTRA_DST_ABS" "AUTH_FILE:AUTH_FILE_ABS" "BIN:BIN_PATH_ABS BIN_DIR_ABS PKG_ROOT_ABS")
+  local assigned listed
+  assigned=$(grep -oE '[A-Z_]+_ABS=\$\(_hop_abs' "$SANDBOX" | sed -E 's/=.*//' | sort | tr '\n' ' ')
+  listed=$(printf '%s\n' "${PATH_INPUTS[@]}" | sed 's/^[^:]*://' | tr ' ' '\n' | sort | tr '\n' ' ')
+  [ "$assigned" = "$listed" ] || { echo "inputs without a row: assigned=[$assigned] listed=[$listed]"; return 1; }
+  _stub_bwrap
+  mkdir -p "$TEST_TMPDIR/x"
+  local bad=("//x" "/a//b" "/a/./b" "/a/../b" "rel" "" $'/a\nb') b row name n=0 rc out
+  for row in "${PATH_INPUTS[@]}"; do
+    name=${row%%:*}
+    for b in "${bad[@]}"; do
+      n=$((n+1)); rc=0
+      case "$name" in
+        HOME)      out=$(env PATH="$STUB:$PATH" HOME="$b" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" -- true 2>&1) || rc=$? ;;
+        EXTRA_DST) out=$(env PATH="$STUB:$PATH" HOME=/home/x "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$b" -- true 2>&1) || rc=$? ;;
+        AUTH_FILE) out=$(env PATH="$STUB:$PATH" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --auth-file "$b" -- true 2>&1) || rc=$? ;;
+        BIN)       mkdir -p "$HOST/binbad"; [ -n "$b" ] && [[ "$b" == *$'\n'* ]] || continue
+                   mkdir -p "$HOST/pa"$'\n'"th"; ln -sf "$PKG/claude.sh" "$HOST/pa"$'\n'"th/claude"
+                   out=$(env PATH="$HOST/pa"$'\n'"th:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude 2>&1) || rc=$? ;;
+      esac
+      [ "$rc" -eq 1 ] && [[ "$out" == error:* ]] || { echo "$name accepted or no error: '$b' rc=$rc out=$out"; return 1; }
+    done
+  done
+  # EXTRA_DST: a name-prefix sibling of ~/.claude and the dir itself are refused by _hop_under
+  for b in /home/x/.claudex/e /home/x/.claude /home/x/.claude/ ; do
+    rc=0; out=$(env PATH="$STUB:$PATH" HOME=/home/x "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$b" -- true 2>&1) || rc=$?
+    [ "$rc" -eq 1 ] && [[ "$out" == error:* ]] || { echo "EXTRA_DST accepted: '$b' rc=$rc"; return 1; }
+  done
+  # AUTH_FILE: a canonical path that does not exist is an error, never a silent drop
+  rc=0; out=$(env PATH="$STUB:$PATH" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --auth-file "$TEST_TMPDIR/nope.json" -- true 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == "error: --auth-file does not exist"* ]] || { echo "missing auth-file rc=$rc: $out"; return 1; }
+  # BIN: a PATH entry with //, /./, /../ or a trailing slash is normalised, then runs
+  ln -sf "$PKG/claude.sh" "$HOST/pathbin/claude"
+  for b in "$HOST//pathbin" "$HOST/./pathbin" "$HOST/stage/../pathbin" "$HOST/pathbin/"; do
+    rc=0; out=$(env PATH="$b:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude 2>&1) || rc=$?
+    [ "$rc" -eq 0 ] && [[ "$out" == *FAKE-HARNESS-OK* ]] || { echo "BIN '$b' rc=$rc: $out"; return 1; }
+  done
+  [ "$n" -ge 20 ]
+}
+
+# B22: the argv bwrap actually receives carries only normalised paths.
+@test "I4-chain: bwrap argv has the normalised HOME, never a raw trailing slash or // (B22)" {
+  _chain_host
+  _stub_bwrap
+  mkdir -p "$TEST_TMPDIR/x"
+  ln -sf "$PKG/claude.sh" "$HOST/pathbin/claude"
+  run env PATH="$STUB:$HOST//pathbin/:$PATH" HOME=/home/x/ "$SANDBOX" --harness claude-code \
+    --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:/home/x/.claude/e" -- true
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '/home/x' || { echo "no /home/x in argv: $output"; return 1; }
+  ! printf '%s\n' "$output" | grep -qx '/home/x/' || { echo "raw trailing slash in argv"; return 1; }
+  ! printf '%s\n' "$output" | grep -q '//' || { echo "// in argv: $output"; return 1; }
+  run env PATH="$STUB:$PATH" "$BASH" -c 'unset HOME; exec "$0" "$@"' "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" -- true
+  [ "$status" -eq 1 ]
+  [[ "$output" == "error: HOME must be"* ]]
 }
 
 # --- I5: conformance no-live ---

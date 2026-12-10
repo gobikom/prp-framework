@@ -250,8 +250,15 @@ rel/x|bad
 /a/b/..|bad
 /a/b/.|bad
 /a//b|bad
+//|bad
+///|bad
+/a/b//|bad
+//x|bad
+/a/.|bad
+/a/..|bad
+/a/../|bad
 T
-  [ "$n" -eq 11 ]
+  [ "$n" -eq 18 ]
   # trailing slashes are stripped on accept
   run bash -c 'source "$1"; _hop_abs T /a/b/' _ "$HOPS"
   [ "$status" -eq 0 ]; [ "$output" = "/a/b" ]
@@ -292,7 +299,7 @@ T
   [ "$status" -eq 0 ]
 }
 
-@test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p, B20, B14 and B19h" {
+@test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p, B20, B14, B19h and B21" {
   local m="$TEST_TMPDIR/mut"; mkdir -p "$m"
   cp "$REPO_ROOT/scripts/review/harness-hops.sh" "$m/harness-hops.sh"
   python3 - "$m/harness-hops.sh" <<'P'
@@ -307,8 +314,9 @@ P
   [[ "$output" == *"view /binx: got '/usr/binx' want '/binx'"* ]]
   # B14 and B19h (sandbox e2e) against the mutant
   mkdir -p "$m/review"; cp "$REPO_ROOT"/scripts/review/*.sh "$m/review/"; cp "$m/harness-hops.sh" "$m/review/harness-hops.sh"
-  run env PRP_TEST_SANDBOX="$m/review/sandbox.sh" bats -f 'B14|B19h' "$REPO_ROOT/tests/scripts/sandbox.bats"
+  run env PRP_TEST_SANDBOX="$m/review/sandbox.sh" bats -f 'B14|B19h|B21' "$REPO_ROOT/tests/scripts/sandbox.bats"
   [ "$status" -eq 1 ]
   [[ "$output" == *"not ok 1 I4-chain: name-prefix sibling bin_dir"* ]]
   [[ "$output" == *"not ok 2 I4-chain: HOME table"* ]]
+  [[ "$output" == *"not ok 3 I4-chain: every path input"* ]]
 }
