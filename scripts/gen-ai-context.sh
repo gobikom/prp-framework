@@ -350,11 +350,13 @@ detect_exports() {
 
     # FastAPI routes
     local fastapi_routes
-    local gerr first
-    gerr=$(mktemp) || return 1
-    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>"$gerr") || rc=$?
+    local err first
+    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
     if [ "$rc" -ge 2 ]; then
-        first=$(sed -n '1p' "$gerr" | tr -d '\000-\037\177')
+        # second read for grep's own message (as stack_scan); no temp file
+        err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || true
+        first=${err%%$'\n'*}
+        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
         log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
     fi
     fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
@@ -372,12 +374,13 @@ detect_exports() {
 
     # Express routes
     local express_routes
-    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>"$gerr") || rc=$?
+    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
     if [ "$rc" -ge 2 ]; then
-        first=$(sed -n '1p' "$gerr" | tr -d '\000-\037\177')
+        err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || true
+        first=${err%%$'\n'*}
+        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
         log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
     fi
-    rm -f "$gerr"
     express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
         echo "### API Endpoints"

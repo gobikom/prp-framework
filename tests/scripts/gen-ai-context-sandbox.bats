@@ -689,6 +689,7 @@ SH
     SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
     [ "$rc" -eq 0 ] || { echo "site $label quiet: rc=$rc" >&2; return 1; }
     grep -q "could not scan for $label" stderr.log || { echo "site $label quiet: no warning" >&2; return 1; }
+    grep -q 'Stack not compared' stderr.log || { echo "site $label quiet: no not-compared note" >&2; return 1; }
   done
 }
 
@@ -771,6 +772,62 @@ flask_init() {
   TMPDIR="$PWD/ro-tmp" run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
   grep -q 'Stack is up-to-date' <<< "$output"
+}
+
+@test "C7-UPDATE: --update with a read-only TMPDIR: same rc and outcome as origin/main (temp file is beside PROJECT.md)" {
+  flask_init
+  mkdir ro-tmp
+  chmod 555 ro-tmp
+  if [ -w ro-tmp ]; then skip "TMPDIR is writable (running as root)"; fi
+  TMPDIR="$PWD/ro-tmp" run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
+  [ "$status" -eq 0 ]
+  grep -qxF -- '- **Stack:** Node.js, Flask' PROJECT.md
+  [ "$(grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
+}
+
+@test "C7-INIT: --init with a read-only TMPDIR: same rc and outcome as origin/main, including a route scan" {
+  echo 'from flask import Flask' > src/app.py
+  echo 'app.get("/ping", h)' > src/r.js
+  mkdir ro-tmp
+  chmod 555 ro-tmp
+  if [ -w ro-tmp ]; then skip "TMPDIR is writable (running as root)"; fi
+  TMPDIR="$PWD/ro-tmp" run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
+  [ "$status" -eq 0 ]
+  [ -f PROJECT.md ]
+  grep -qxF -- '- **Stack:** Node.js, Flask' PROJECT.md
+  grep -qF 'app.get("/ping"' PROJECT.md
+  [ "$(grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md)" -eq 1 ]
+}
+
+@test "B-INERT-ROUTES: a route-scan error line with escape text prints inert at the FastAPI and Express sites" {
+  init_ok
+  local real_grep site label pattern
+  real_grep=$(command -v grep)
+  mkdir -p .shim-bin
+  cat > .shim-bin/grep <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "\${SHIM_PATTERN:-}" ]; then printf 'grep: ./\\\\033[2J\\033[31mX: Permission denied\n' >&2; exit 2; fi
+done
+exec "$real_grep" "\$@"
+SH
+  chmod +x .shim-bin/grep
+  export PATH="$PWD/.shim-bin:$PATH"
+  for site in 'Express|app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' \
+              'FastAPI|@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)'; do
+    label=${site%%|*}
+    pattern=${site#*|}
+    rm -f PROJECT.md
+    SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "site $label: rc=$rc" >&2; return 1; }
+    grep -q "could not scan for $label routes" stderr.log || { echo "site $label: no warning" >&2; return 1; }
+    # the literal backslash text survives verbatim ...
+    grep -qF '\033[2J' stderr.log || { echo "site $label: literal lost" >&2; return 1; }
+    # ... and the ESC bytes from the error line are stripped (the script's own colour codes remain)
+    [ -z "$(grep -F "$(printf '\033[2J')" stderr.log || true)" ] || { echo "site $label: ESC[2J on stderr" >&2; return 1; }
+    [ -z "$(grep -F "$(printf '\033[31m')" stderr.log || true)" ] || { echo "site $label: ESC[31m on stderr" >&2; return 1; }
+  done
 }
 
 @test "B-INERT: a grep error line carrying escape text prints inert (no ESC from the path, control bytes stripped)" {
@@ -882,6 +939,11 @@ SH
 @test "E-NPM-BADJSON: an unreadable package.json warns on the scripts read" {
   echo '{' > package.json
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
+  [ -f PROJECT.md ]
+  grep -q 'could not read package.json scripts' stderr.log
+  # the warning is unconditional: --quiet does not hide it
+  rm -f PROJECT.md
+  bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init --quiet >stdout.log 2>stderr.log
   [ -f PROJECT.md ]
   grep -q 'could not read package.json scripts' stderr.log
 }

@@ -118,3 +118,14 @@ with no scan error, `--check` behaves exactly as on origin/main.
 **Also in this commit:** the FastAPI/Express route-scan warnings use `log_warn_inert` (control
 bytes stripped, `printf %s`); `E-NPM-INJECT` gets a key and a value carrying U+200B, U+202E and
 U+FEFF, asserting each becomes a space and none remain. Remove now-unused helpers/vars.
+
+## Re-plan 3 2026-12-10 — scope (after #366 round 1)
+
+Round 1 on #366 found the same defect family again (new filesystem/IO failure paths and unsanitised single-site reads). Per the early re-route rule the invariant is narrowed instead of patched further.
+
+**Invariant S (narrowed):** each of the five recursive stack greps that go through `stack_scan` (the #248 scope) is never read as "not found" on a grep error (exit >= 2): it prints a warning (also under `--quiet`), never makes `--check` STALE, and a persistent scan failure keeps the stored `- **Stack:**` line on `--update`. With no scan error, `--check` behaves exactly as on origin/main.
+Verified by: C1-C7 (C7 now also with `--update` and `--init` under a read-only `TMPDIR`), `G-STACK-SCAN-FAIL` (one arm per site, `--quiet` run also asserts "Stack not compared"), `G-STACK-SCAN-FAIL-UPDATE`, `G-STACK-SCAN-FAIL-INIT`, `B-INERT` and `B-INERT-ROUTES`.
+
+**Fixed in this PR:** `detect_exports` no longer uses `mktemp` (grep's first error line is read with `2>&1 >/dev/null`, as in `stack_scan`; no new failure path); C7 covers `--update`/`--init`; `B-INERT-ROUTES` covers the FastAPI and Express sites; the `--quiet` runs assert "Stack not compared" and the npm-scripts warning.
+
+**Moved to #367 (out of scope here):** single-file reads (package.json greps, `engines.node` jq, go.mod) and the two pre-existing security Mediums.
