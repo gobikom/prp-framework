@@ -23,6 +23,9 @@ v2() { printf '# PRP artifacts\n.prp-output/state/\n.prp-output/debug/\n' > "$ig
 
 clean_tracked() { [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ]; }
 
+# A bare `! cmd` is exempt from errexit in bats, so negative assertions go through this.
+lacks() { ! grep -q "$@" 2>/dev/null; }
+
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 continued() {
@@ -48,7 +51,7 @@ refused() {
     clean_tracked "$project"
     grep -qxF '# PRP review scratch (v3)' "$exclude"
     grep -qxF '.prp/' "$exclude"
-    ! grep -qxF '.prp-output/state/' "$exclude"
+    lacks -xF '.prp-output/state/' "$exclude"
     git -C "$project" check-ignore -q .prp-output/reviews/pr-1-round
     git -C "$project" check-ignore -q .prp/
     [[ "$output" == *'tracked .gitignore unchanged'* ]]
@@ -89,7 +92,7 @@ refused() {
     if [ -e "$BATS_TEST_TMPDIR/exclude-before" ]; then
         cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
     else
-        ! grep -q 'PRP' "$exclude"
+        lacks 'PRP' "$exclude"
     fi
 }
 
@@ -111,7 +114,7 @@ refused() {
     run install_prp
     refused 'v1 PRP rules'
     cmp "$before" "$ignore"
-    ! grep -qxF '!.prp-output/**' "$exclude"
+    lacks -xF '!.prp-output/**' "$exclude"
     clean_tracked "$project"
 }
 
@@ -171,7 +174,7 @@ refused() {
     v2    # untracked in a git repo
     run install_prp; continued
     grep -qxF '# PRP review scratch (v3)' "$ignore"
-    [ ! -e "$exclude" ] || ! grep -q 'PRP' "$exclude"
+    [ ! -e "$exclude" ] || lacks 'PRP' "$exclude"
     rm "$ignore"
     run install_prp; continued
     grep -qxF '.prp/' "$ignore"
@@ -190,4 +193,40 @@ refused() {
     refused 'cannot resolve the repo-local exclude'
     cmp "$before" "$ignore"
     clean_tracked "$project"
+}
+
+@test "X13 a re-run still reports an override that appeared after the rules were written" {
+    v2; commit_ignore
+    run install_prp; continued
+    printf '!.prp-output/**\n' >> "$ignore"
+    git -C "$project" -c user.name=t -c user.email=t@t commit -qam override
+    run install_prp
+    refused 'tracked'
+    [[ "$output" == *'overrides'* ]]
+}
+
+@test "X14 a symlinked .prp is not reported as an override" {
+    v2; commit_ignore
+    mkdir "$BATS_TEST_TMPDIR/fw"; ln -s "$BATS_TEST_TMPDIR/fw" "$project/.prp"
+    run install_prp; continued
+    [[ "$output" != *'overrides'* ]]
+}
+
+@test "X15 a tracked .gitignore deleted from the work tree is not recreated" {
+    v2; commit_ignore
+    rm "$ignore"
+    run install_prp
+    refused 'missing from the work tree'
+    [ ! -e "$ignore" ]
+}
+
+@test "X16 a git failure while asking whether .gitignore is tracked fails closed" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    real_git=$(command -v git)
+    printf '#!/bin/sh\ncase "$*" in *ls-files*) exit 128 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'cannot resolve the repo-local exclude'
+    cmp "$before" "$ignore"
 }
