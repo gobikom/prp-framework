@@ -17,7 +17,7 @@ cd .prp && ./scripts/install.sh && cd ..
 # ดู docs/USER-GUIDE.md#permissions--unattended-mode-claude-code
 ```
 
-> `install.sh` จะสร้าง symlinks ไปยัง `.claude/commands/`, `.claude/agents/`, `.claude/hooks/` อัตโนมัติ
+> `install.sh` จะสร้าง symlinks ไปยัง `.claude/commands/`, `.claude/agents/` อัตโนมัติ
 
 ## Command Format
 

@@ -73,7 +73,7 @@ if [ -n "$PREV_VERSION" ] && [ "$PREV_VERSION" != "$CURRENT_VERSION" ] && [ -n "
 fi
 echo ""
 
-# Auto-recover: restore agent/hook files if a previous buggy install converted
+# Auto-recover: restore agent files if a previous buggy install converted
 # them from blobs to self-referencing symlinks (bash || && precedence bug).
 # Safe to run always — no-op if files are clean.
 for _dir in "adapters/claude-code-agents"; do
@@ -159,7 +159,7 @@ _remove_path() {
 # Resolved project root, for the parent-containment check below.
 _PROJECT_REAL=$(cd -P -- "$PROJECT_DIR" 2>/dev/null && pwd -P) || _PROJECT_REAL=$PROJECT_DIR
 
-# Directories that a named opt-in (allow-link-dir: .claude, .claude/agents, .claude/hooks, .prp)
+# Directories that a named opt-in (allow-link-dir: .claude, .claude/agents, .prp)
 # accepted as symlinks. Paths below them may resolve outside the project on purpose.
 _OUTSIDE_OK=""
 
@@ -284,7 +284,7 @@ install_directory() {
 }
 
 # Function: Install individual files into a shared directory (preserves non-PRP files)
-# Use for shared dirs like .claude/agents/ and .claude/hooks/ that may contain custom files
+# Use for shared dirs like .claude/agents/ that may contain custom files
 install_files_into_dir() {
     local source_dir=$1
     local target_dir=$2
@@ -469,36 +469,36 @@ done
 # Remove the retired prp-ralph artefacts from an earlier install (prp-framework#209).
 # Only these exact paths are touched; every other hook, settings key and file is left as is.
 # Each action is logged; a failure is a ledger entry (never silent).
+# Order matters: the .claude/settings.local.json Stop entry is handled FIRST. The retired hook
+# script is deleted only when no entry points at it any more (the entry was removed, or there was
+# none). If the entry could not be removed the script is KEPT, so the entry never dangles.
 echo "→ Removing retired prp-ralph artefacts"
 _RALPH_HOOK_REL=".claude/hooks/prp-ralph-stop.sh"
-_ralph_removed=false
-for _rp in \
-    "$PROJECT_DIR/$_RALPH_HOOK_REL" \
-    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph.md" \
-    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph-cancel.md" \
-    "$PROJECT_DIR/.codex/skills/prp-ralph" \
-    "$PROJECT_DIR/.codex/skills/prp-ralph-cancel" \
-    "$PROJECT_DIR/.thclaws/skills/prp-ralph" \
-    "$PROJECT_DIR/.thclaws/skills/prp-ralph-cancel"; do
-    if [ -e "$_rp" ] || [ -L "$_rp" ]; then
-        if _remove_path "$_rp" "retired ralph artefact not removed" dir; then
-            echo -e "${YELLOW}  🧹 Removed retired ralph artefact: ${_rp#"$PROJECT_DIR"/}${NC}"
-            _ralph_removed=true
-        fi
-    fi
-done
-
-# Drop the ralph Stop-hook entry from settings.local.json (exact command match only)
+_RALPH_HOOK="$PROJECT_DIR/$_RALPH_HOOK_REL"
 SETTINGS_FILE="$PROJECT_DIR/.claude/settings.local.json"
-if [ -L "$SETTINGS_FILE" ] || { [ -e "$SETTINGS_FILE" ] && [ ! -f "$SETTINGS_FILE" ]; }; then
-    if grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then
-        # A link (live or dangling) or non-regular file is never written through or replaced
-        _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE")" "ralph stop hook entry not removed"
-    fi
-elif [ -f "$SETTINGS_FILE" ] && grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then
+_ralph_found=false    # a retired artefact was present
+_ralph_removed=false  # at least one was removed
+_ralph_failed=false   # a retired artefact was present and is still there because of a failure
+_hook_present=false
+if [ -e "$_RALPH_HOOK" ] || [ -L "$_RALPH_HOOK" ]; then _hook_present=true; fi
+
+# Step 1: settings.local.json. _ref = grep status: 0 names the hook, 1 does not, 2 unreadable.
+_ref=1
+_settings_ok=true     # false: the Stop entry could not be removed, so the hook script stays
+_settings_hard=true   # false: nothing was lost by leaving the file alone (ledger only if the hook is there)
+_settings_why=""
+if [ -f "$SETTINGS_FILE" ]; then
+    if grep -qF -- "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then _ref=0; else _ref=$?; fi
+fi
+if [ -L "$SETTINGS_FILE" ]; then
+    # A link (live or dangling) is never written through or replaced
+    if [ "$_ref" -ne 1 ]; then _settings_ok=false; _settings_why=$(_path_state "$SETTINGS_FILE"); fi
+elif [ "$_ref" -eq 2 ]; then
+    _settings_ok=false; _settings_why="$(_path_state "$SETTINGS_FILE") (not readable: cannot tell whether it names the retired hook)"
+elif [ "$_ref" -eq 0 ]; then
     if ! command -v jq &>/dev/null; then
         echo -e "${YELLOW}  ⚠️  jq not found — remove the ${_RALPH_HOOK_REL} Stop hook from .claude/settings.local.json by hand${NC}" >&2
-        _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (jq not found)" "ralph stop hook entry not removed"
+        _settings_ok=false; _settings_why="$(_path_state "$SETTINGS_FILE") (jq not found)"
     else
         _jq_ok=true
         _has=$(jq -r --arg cmd "$_RALPH_HOOK_REL" '
@@ -508,8 +508,9 @@ elif [ -f "$SETTINGS_FILE" ] && grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/
             then "yes" else "no" end
         ' "$SETTINGS_FILE" 2>&1) || _jq_ok=false
         if ! $_jq_ok; then
-            _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (not valid JSON: ${_has})" "ralph stop hook entry not removed"
+            _settings_ok=false; _settings_why="$(_path_state "$SETTINGS_FILE") (not valid JSON: ${_has})"
         elif [ "$_has" = "yes" ]; then
+            # Only containers this filter itself empties are dropped; a pre-existing empty one stays.
             _merged=$(jq --arg cmd "$_RALPH_HOOK_REL" '
                 .hooks.Stop |= [ .[]
                     | if type == "object" and (.hooks | type) == "array"
@@ -522,15 +523,90 @@ elif [ -f "$SETTINGS_FILE" ] && grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/
             ' "$SETTINGS_FILE" 2>&1) || _jq_ok=false
             jq -e 'type == "object"' >/dev/null 2>&1 <<<"$_merged" || _jq_ok=false
             if ! $_jq_ok; then
-                _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (jq: ${_merged})" "ralph stop hook entry not removed"
+                _settings_ok=false; _settings_why="$(_path_state "$SETTINGS_FILE") (jq: ${_merged})"
             elif _write_file "$SETTINGS_FILE" "ralph stop hook removal" <<<"$_merged"; then
                 echo -e "${YELLOW}  🧹 Removed ralph Stop hook entry from .claude/settings.local.json${NC}"
-                _ralph_removed=true
+                _ralph_found=true; _ralph_removed=true
+            else
+                _settings_ok=false; _settings_why="write failed (see above)"
             fi
+        else
+            # The file names the hook path but no Stop entry has exactly that command: not ours to edit.
+            echo -e "${YELLOW}  ⚠️  .claude/settings.local.json mentions ${_RALPH_HOOK_REL} but no Stop hook entry has exactly that command; left unchanged${NC}" >&2
+            _settings_ok=false; _settings_hard=false
+            _settings_why="$(_path_state "$SETTINGS_FILE") (names ${_RALPH_HOOK_REL}, but no Stop entry has exactly that command)"
         fi
     fi
 fi
-$_ralph_removed || echo -e "${GREEN}  ✅ No retired ralph artefacts found${NC}"
+if ! $_settings_ok; then
+    _ralph_found=true
+    if $_hook_present; then
+        _ledger_add "$SETTINGS_FILE" "$_settings_why" "ralph stop hook entry not removed; retired hook ${_RALPH_HOOK_REL} kept"
+        _ralph_failed=true
+    elif $_settings_hard; then
+        _ledger_add "$SETTINGS_FILE" "$_settings_why" "ralph stop hook entry not removed"
+        _ralph_failed=true
+    fi
+fi
+
+# Step 2: the retired hook script, only when no settings entry still points at it
+if $_hook_present; then
+    _ralph_found=true
+    if ! $_settings_ok; then
+        echo -e "${YELLOW}  ⚠️  Kept ${_RALPH_HOOK_REL}: its settings.local.json Stop entry could not be removed${NC}" >&2
+    elif ! _contained "$_RALPH_HOOK"; then
+        # e.g. .claude/hooks is a link to a shared directory outside the project (accepted by earlier installs)
+        echo -e "${YELLOW}  ⚠️  skipped: .claude/hooks resolves outside the project (shared dir) — retired ralph hook not removed${NC}" >&2
+    elif _remove_path "$_RALPH_HOOK" "retired ralph artefact not removed" dir; then
+        echo -e "${YELLOW}  🧹 Removed retired ralph artefact: ${_RALPH_HOOK_REL}${NC}"
+        _ralph_removed=true
+    else
+        _ralph_failed=true
+    fi
+fi
+
+# Step 3: the old per-file link to the framework's hooks README, only that exact link
+_rd="$PROJECT_DIR/.claude/hooks/README.md"
+if [ -L "$_rd" ]; then
+    _rt=$(readlink "$_rd")
+    _rsrc="$FRAMEWORK_DIR/adapters/claude-code-hooks/README.md"
+    _rreal=$(cd -P -- "$FRAMEWORK_DIR" 2>/dev/null && printf '%s' "$(pwd -P)/adapters/claude-code-hooks/README.md") || _rreal=$_rsrc
+    if [ "$_rt" = "$_rsrc" ] || [ "$_rt" = "$_rreal" ]; then
+        _ralph_found=true
+        if ! _contained "$_rd"; then
+            echo -e "${YELLOW}  ⚠️  skipped: .claude/hooks resolves outside the project (shared dir) — retired hooks README link not removed${NC}" >&2
+        elif _remove_path "$_rd" "retired hooks README link not removed"; then
+            echo -e "${YELLOW}  🧹 Removed retired ralph artefact: .claude/hooks/README.md${NC}"
+            _ralph_removed=true
+        else
+            _ralph_failed=true
+        fi
+    fi
+fi
+
+# Step 4: the installed ralph command/skill files, by exact name
+for _rp in \
+    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph.md" \
+    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph-cancel.md" \
+    "$PROJECT_DIR/.codex/skills/prp-ralph" \
+    "$PROJECT_DIR/.codex/skills/prp-ralph-cancel" \
+    "$PROJECT_DIR/.thclaws/skills/prp-ralph" \
+    "$PROJECT_DIR/.thclaws/skills/prp-ralph-cancel"; do
+    if [ -e "$_rp" ] || [ -L "$_rp" ]; then
+        _ralph_found=true
+        if _remove_path "$_rp" "retired ralph artefact not removed" dir; then
+            echo -e "${YELLOW}  🧹 Removed retired ralph artefact: ${_rp#"$PROJECT_DIR"/}${NC}"
+            _ralph_removed=true
+        else
+            _ralph_failed=true
+        fi
+    fi
+done
+if $_ralph_failed; then
+    echo -e "${YELLOW}  ⚠️  Retired ralph artefacts were found but not all removed (see above)${NC}" >&2
+elif ! $_ralph_found; then
+    echo -e "${GREEN}  ✅ No retired ralph artefacts found${NC}"
+fi
 
 # Install Claude Code Plugin metadata
 echo "→ Claude Code Plugin (.claude-plugin/)"

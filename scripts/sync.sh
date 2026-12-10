@@ -75,9 +75,6 @@ for skill_dir in "$FRAMEWORK_DIR/adapters/claude-code-skills"/*; do
     fi
 done
 
-# Sync Claude Code Hooks
-sync_directory "$FRAMEWORK_DIR/adapters/claude-code-hooks" "$PROJECT_DIR/.claude/hooks" "Claude Code Hooks"
-
 # Sync Claude Code Plugin
 sync_file "$FRAMEWORK_DIR/adapters/claude-code-plugin/marketplace.json" "$PROJECT_DIR/.claude-plugin/marketplace.json" "Plugin metadata"
 

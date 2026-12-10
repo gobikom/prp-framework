@@ -166,7 +166,12 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
 }
 
 @test "install.sh no longer installs a hooks directory" {
-    run grep -q "claude-code-hooks" "$INSTALL_SCRIPT"
+    # the only mention left is the cleanup of the old README link (retired, never installed)
+    run grep -n "claude-code-hooks" "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    run bash -c 'grep "claude-code-hooks" "$1" | grep -vc "claude-code-hooks/README.md"' _ "$INSTALL_SCRIPT"
+    [ "$output" = 0 ]
+    run grep -nE "(_deliver|install_files_into_dir|install_directory|_place|cp|ln).*claude-code-hooks" "$INSTALL_SCRIPT"
     [ "$status" -ne 0 ]
 }
 

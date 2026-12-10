@@ -23,3 +23,19 @@ prompts/ralph.md, prompts/ralph-cancel.md, prompts/run-all.md (28 hits), prompts
 
 ## Validation
 `python3 scripts/generate-adapters.py --diff` (0 differ); `bats tests/install tests/run-all tests/adapters tests/commands`; full `bats tests` (slow, ~25 min — run in background); `git grep -n -i ralph` reviewed against the allow-list above.
+
+## #374 R1 fixes
+
+Invariant (reworded, replaces the "byte-preserved" wording above): when the ralph Stop entry IS removed, jq rewrites `.claude/settings.local.json`, so every other hook, key and file is preserved SEMANTICALLY (compare with `jq -S`), not byte for byte; when nothing ralph-related is present the file is untouched byte for byte. The retired hook script is deleted only when no settings entry points at it any more. No input that worked before now fails: a `.claude/hooks` linked outside the project is a warning, not an exit 1.
+Verified by: `tests/install/ralph-cleanup.bats` R1-R16 and `tests/install/sync-hooks.bats` S1-S3.
+
+| Finding | Fix | Test |
+|---|---|---|
+| C1 `sync.sh` synced the deleted `adapters/claude-code-hooks` (rm -rf of the user's `.claude/hooks/`, then cp from a missing source, set -e abort) | Hooks block removed from `scripts/sync.sh`; the user's `.claude/hooks` is never touched. No other ralph/hooks remnant in sync.sh. | sync-hooks.bats S1 (custom.sh survives, exit 0, later steps run), S2 (retired hook and hooks symlink left alone), S3 (every adapters/ path in sync.sh exists) |
+| I1 stale docs/comments | `docs/SCRIPTS-REFERENCE.md` (auto-recovery line, per-file symlink line, target row, jq note, sync targets, sync "register hooks", cleanup paragraph), `docs/quickstart/claude-code.md:20` (Thai kept), `scripts/install.sh` comments (allow-link-dir list, `install_files_into_dir`, auto-recover) | `git grep "claude-code-hooks\|\.claude/hooks"` outside CHANGELOG/plan/tests/cleanup code: no installation claim left |
+| I2 order: hook deleted before the settings edit | Settings step first; hook deleted only if the entry was removed or there is no reference. Could not edit (no jq, invalid JSON, link/non-regular, unreadable, path named but no exact `.command ==` match with the hook present): hook KEPT, ONE ledger entry "ralph stop hook entry not removed; retired hook <path> kept" with the reason | R4, R5 (updated: hook kept, one ledger line), R11 (`_has=no` partial match; with no hook file it is a warning only), R13 (settings link), R10 (no reference: hook removed) |
+| I3 `.claude/hooks` symlinked outside the project failed `_contained` (exit 1 every run) | Warning "skipped: .claude/hooks resolves outside the project (shared dir) — retired ralph hook not removed", no ledger entry, exit 0 | R14 |
+| Low: "No retired ralph artefacts found" even when a removal failed | Separate found/failed flags; found-but-failed prints "found but not all removed" | R8 (updated), R3, R1 second run |
+| Low: unreadable settings (`grep` exit 2) silent | Treated as could-not-edit: ledger, hook kept | R12 |
+| Low: dangling `.claude/hooks/README.md` link | Removed only if a symlink whose target is exactly `$FRAMEWORK_DIR/adapters/claude-code-hooks/README.md` (or its realpath) | R15 |
+| Low: jq collapse of pre-existing empty containers | Checked: the filter only runs when a ralph entry exists, so `.hooks.Stop` / `.hooks` are dropped only when the filter itself emptied them; behaviour unchanged, now pinned | R16 |
