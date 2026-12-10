@@ -868,7 +868,7 @@ timeboxed() { # timeboxed <pass> [link]: rewrite one body so its Could not verif
   start; write_all; timeboxed security-reviewer
   post
   [ "$status" -ne 0 ]
-  [[ "$output" == *"timeboxed pass, void: re-run only this pass once"* ]]
+  [[ "$output" == *"timeboxed pass, void: round incomplete; the Re-run allowance is used only in 3.0"* ]]
   [[ "$output" == *"pass timeboxed: the pass is void"* ]]
   [ ! -s "$WORK_LOG" ]
   [ -f .prp-output/reviews/pr-7-l2-run.env ]
@@ -890,7 +890,7 @@ timeboxed() { # timeboxed <pass> [link]: rewrite one body so its Could not verif
   post
   [ "$status" -ne 0 ]
   [[ "$output" == *"check-body error, fix the body or the environment, do not re-run blindly"* ]]
-  [[ "$output" != *"void: re-run only this pass once"* ]]
+  [[ "$output" != *"timeboxed pass, void"* ]]
   [ ! -s "$WORK_LOG" ]
 }
 
@@ -907,7 +907,7 @@ timeboxed() { # timeboxed <pass> [link]: rewrite one body so its Could not verif
   start; write_all; timeboxed security-reviewer https://github.com/o/r/issues/12
   post
   [ "$status" -ne 0 ]
-  [[ "$output" == *"timeboxed pass, void: re-run only this pass once"* ]]
+  [[ "$output" == *"timeboxed pass, void: round incomplete; the Re-run allowance is used only in 3.0"* ]]
   [ ! -s "$WORK_LOG" ]
 }
 

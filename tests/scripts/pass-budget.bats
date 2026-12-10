@@ -180,7 +180,8 @@ body() { printf 'Reviewed head: x\n\n### Could not verify\n%b\n\nGenerated-by: y
   run bash "$P" check-body b.md
   [ "$status" -eq 1 ]
   [[ "$output" == *"void"* ]]
-  [[ "$output" == *"re-run"* ]]
+  [[ "$output" == *"Re-run allowance"* ]]
+  [[ "$output" != *"re-run it once"* ]]
 }
 
 # The old escape hatch: a Follow-up issue link no longer makes a timeboxed body postable (SO#1508).

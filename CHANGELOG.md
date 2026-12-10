@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Changed
+- `prompts/review-agents.md`: no caller timeout shorter than the pass budget on a reviewer dispatch (default 1500 s where the runtime has no stall detection); one exhaustive **Pass outcome** table in 2.2.0 (`capped`, `void`, `ok`, `failed`; only `ok` is posted) with one **Re-run allowance** and an **Allowance spent** end state (round incomplete in every mode, never READY TO MERGE), cited at every site instead of restated; the pass-handling text sits between `<!-- pass-outcome:begin/end -->` markers and a bats test (B11) compares that region byte for byte across the prompt and all 6 adapters (missing, empty or unreadable file, or a marker error, fails) and pins the table rows; every re-dispatch prints `PASS-REDISPATCH: <pass> reason=<row>`; `pass-budget.sh check-body` points at the Re-run allowance; adapters regenerated. Whole-file uncited-prose guard is out of scope (#352) (#256, #344; supersedes #345, #351).
+
 ## [2.16.0] — 2026-12-10
 
 **Minimal-code ladder in prp-implement** — before writing code for each task, the implementer goes down a ladder (is it needed, is it already in the codebase, does stdlib or an existing dependency cover it, then the smallest change). The ladder shrinks only code the plan did not ask for: a planned task, AC or test is never silently dropped (one not implemented is reported as a deviation that reaches the reviewer), and security and robustness controls always count as needed, so they are never omitted to shrink a change. Review, gate, merger and safe-merge behaviour is unchanged. A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.
