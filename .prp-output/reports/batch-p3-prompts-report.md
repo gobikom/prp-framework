@@ -22,10 +22,10 @@ Generated: 24 adapter files (plan, verify, qa, run-all x 6 adapters; the claude-
 - 5, 6, 7, 3 as a required field, 1 as refusing checkpoints, 11 (other repo): SKIPPED (gate-tightening or out of repo; per plan NOT-building).
 
 #216
-- Step 1 / resume best-effort wording: done (2 sites; Step 8 fail-closed clause unchanged; the B11 pin still finds "A git error is never read as").
-- verify.md head-map export (`git show` to temp file; validate/match/stale/sync/run use it; no local==head check): done. If the export fails the checkout copy is used as before (looser, not stricter). After `sync --write` on the temp copy the prompt says to copy it back over the working-tree map so `synced_sha` is not lost.
+- Step 1 / resume wording: best-effort in the sense that Step 8 is the authoritative backstop; the STOP on a git error stays as on main (2 sites; Step 8 fail-closed clause unchanged; the B11 pin still finds "A git error is never read as").
+- verify.md head-map export: REMOVED after R1 (#375 re-plan); subcommands run against the checkout map as on main. #216 stays open for it.
 - qa.md unreadable-map record line: done (record only).
-- `match` text through quoted-delimiter heredoc file (verify.md, qa.md): done, with a non-default delimiter `PRP_AC_EOF` so a criterion line "EOF" cannot end it.
+- `match` text: the agent writes it with its file-write tool to a `mktemp` path (no heredoc), `match` reads it back, `rm -f` after (verify.md, qa.md). verify.md: unwritten/empty file or non-zero `match` exit = UNVERIFIED with a visible line; qa.md: records the unreadable-map line on the same conditions or any non-zero exit (record only).
 - Trust-boundary sentence (verify.md): done, advisory text.
 - B11 pin loosened: done (`-f[[:space:]]*"?[./]*prp-verify/feature-map`; `[./]*` instead of the plan's `\.?/?` so `./.prp-verify` is also caught).
 - SKIPPED per plan: local==head TOCTOU guard, treating unreadable-map envs as unconfirmed, Step 1 exit-code discrimination.

@@ -35,3 +35,14 @@ Verified by: `generate-adapters.py --diff` 0 differ; new structure.bats pins for
 
 ## After merge
 Close #223 and #216 with the NOT-building list as the reason (gate-tightening items need a separate นุด decision); comment on #220 that Part A (advisory) shipped, B/C remain.
+
+## #375 R1 re-plan
+Round-1 findings were fixed by shrinking the batch, not by patching. Hard rule unchanged: no gate stricter for valid input; every gate outcome identical to main for valid input.
+1. verify.md head-map export is REMOVED (0.4 MAP_PRESENT, every `$HEAD_MAP` use, the `sync --write` copy-back, the temp-copy sentences). Subcommands run against `.prp-verify/feature-map.yaml` in the checkout, as on main; the prompt already requires the checkout at `PR_HEAD_SHA`. The advisory "foreign-PR map entries are untrusted input" sentence stays, with no mention of a temp copy.
+2. AC text for `match` (verify.md 2.0, qa.md 0.2): the agent writes the criterion text to a `mktemp` path with its own file-write tool (no shell, no heredoc), then `match <map> "$(cat "$AC_FILE")"`, then `rm -f "$AC_FILE"`. The PRP_AC_EOF heredoc is gone; structure.bats pins the rule ("file-write tool", no heredoc for AC text), not a literal.
+3. Failure visibility, no stricter outcome for valid input (valid input always writes the file and `match` exits 0 as today): verify.md marks an AC 🔍 UNVERIFIED with a visible line when the AC file was not written, is empty for a non-empty criterion, or `match` exits other than 0 (matches main's "any other exit = UNVERIFIED, never PASS"); qa.md records the "unreadable — env requirements NOT applied" line on an unwritten/empty AC file or ANY non-zero `match` exit (record only; QA proceeds).
+4. run-all resume/Step 1: the sentence now says the early check is best-effort in the sense that Step 8 is the authoritative backstop, and that the STOP below on a git error stays as on main. No behaviour change.
+5. P3-advisory pin: count `-ge 3` instead of `-eq 3`.
+
+### NOT building (added)
+- head-map export: removed after R1 — four failure arms (empty-file fallback, copy-back over local edits, symlink follow, /tmp sync-tmp) for no gain, since the checkout is already pinned to PR_HEAD_SHA; #216 stays open for it.
