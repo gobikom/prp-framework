@@ -260,12 +260,14 @@ sub_repo() {
     lacks -xF '# PRP review scratch (v3)' "$exclude"
 }
 
-@test "X19 a subdirectory target in a healthy repo writes to the exclude, tracked file unchanged" {
+@test "X19 a subdirectory target of a tracked-mode repo is refused; tracked file and exclude byte-identical" {
     sub_repo
-    run install_at "$sub"; continued
+    cp -p "$exclude" "$BATS_TEST_TMPDIR/exclude-before"
+    run install_at "$sub"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'only written from the repo root'*'run install from'* ]]
     cmp "$before" "$sub/.gitignore"
-    grep -qxF '# PRP review scratch (v3)' "$exclude"
-    clean_tracked "$project"
+    cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
 }
 
 @test "X20 a rev-parse that fails while the repo is present fails closed (dubious-ownership style)" {
@@ -290,4 +292,60 @@ sub_repo() {
     done
     run install_at "$plain"; continued
     grep -qxF '.prp/' "$plain/.gitignore"
+}
+
+@test "X22 a symlinked project dir with a failing rev-parse fails closed, nothing written" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    cp -p "$exclude" "$BATS_TEST_TMPDIR/exclude-before"
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\ncase "$*" in *is-inside-work-tree*) exit 128 ;; esac\nexec /usr/bin/git "$@"\n' > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_at "$BATS_TEST_TMPDIR/link"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot resolve the repo for'*'git rev-parse exit 128'* ]]
+    cmp "$before" "$ignore"
+    cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
+}
+
+@test "X22b a symlinked project dir whose repo git cannot read fails closed (physical walk)" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    printf 'garbage\n' > "$project/.git/HEAD"
+    run install_at "$BATS_TEST_TMPDIR/link"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot resolve the repo for'* ]]
+    cmp "$before" "$ignore"
+}
+
+@test "X23 a symlinked project dir in a healthy repo writes the rules to the exclude" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    run install_at "$BATS_TEST_TMPDIR/link"; continued
+    cmp "$before" "$ignore"
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    clean_tracked "$project"
+}
+
+@test "X24 a linked worktree (.git is a file) writes to the common-dir exclude" {
+    v2; commit_ignore
+    git -C "$project" worktree add -q "$BATS_TEST_TMPDIR/wt" -b wtb
+    [ -f "$BATS_TEST_TMPDIR/wt/.git" ]
+    run install_at "$BATS_TEST_TMPDIR/wt"; continued
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    cmp "$ignore" "$BATS_TEST_TMPDIR/wt/.gitignore"
+}
+
+@test "X25 a subdirectory named with a newline and a star is refused; no bare star reaches the exclude" {
+    v2; commit_ignore
+    cp -p "$exclude" "$BATS_TEST_TMPDIR/exclude-before"
+    sub="$project/$(printf 'nl\n*z')"; mkdir "$sub"
+    printf '# PRP artifacts\n.prp-output/state/\n' > "$sub/.gitignore"
+    git -C "$project" add -A
+    git -C "$project" -c user.name=t -c user.email=t@t commit -qm odd
+    run install_at "$sub"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'only written from the repo root'* ]]
+    cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
+    lacks -xF '*' "$exclude"
 }
