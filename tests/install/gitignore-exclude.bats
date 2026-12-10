@@ -230,3 +230,12 @@ refused() {
     refused 'cannot resolve the repo-local exclude'
     cmp "$before" "$ignore"
 }
+
+@test "X17 a check-ignore that cannot run is reported as cannot verify, not passed" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir "$BATS_TEST_TMPDIR/out"; ln -s "$BATS_TEST_TMPDIR/out" "$project/.prp-output"
+    run install_prp
+    refused 'cannot verify'
+    [[ "$output" == *'check-ignore exit 128'* ]]
+    cmp "$before" "$ignore"
+}
