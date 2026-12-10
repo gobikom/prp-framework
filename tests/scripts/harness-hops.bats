@@ -158,7 +158,7 @@ $HOST/stage/X/bin/claude" ]
   ln -s ../nowhere/claude "$HOST/stage/X/bin/claude"
   _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cannot resolve"* ]]
+  [[ "$output" == *"error: claude cannot resolve $HOST/stage/X/bin/../nowhere"* ]]
 }
 
 @test "HOPS-B11: bin_dir reached via a symlinked directory, relative first hop" {
@@ -213,6 +213,23 @@ $sib/claude" ]
   _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
   [ "$status" -eq 1 ]
   [[ "$output" == *"resolves outside the mounted package"* ]]
+}
+
+@test "HOPS-B18: a hop target with a trailing newline is refused (walk must not diverge from the kernel)" {
+  ln -s "$HOST/stage/X/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude.sh"$'\n' "$HOST/stage/X/bin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"error: claude symlink hop $HOST/stage/X/bin/claude has a newline in its target; refusing"* ]]
+}
+
+@test "HOPS-B18d: a hop resolving through a directory whose name ends in a newline is refused" {
+  mkdir -p "$HOST/stage/nl"$'\n'
+  ln -s "$HOST/stage/nl"$'\n' "$HOST/stage/lnk"
+  ln -s "$HOST/stage/lnk/claude" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"resolves through a directory with a newline in its name; refusing"* ]]
 }
 
 @test "HOPS-B15: recreated hop targets the physical path, not the lexical one" {

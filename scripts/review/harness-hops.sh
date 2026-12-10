@@ -50,22 +50,33 @@ walk_harness_hops() {
   local dests=("$@")
   HOP_SYMLINKS=()
   local covered=(/usr "$pkg_root" "$bin_dir")
-  local loc="$bin_path" n=0 target dir next lex lv pdir phys c d hit
+  local loc="$bin_path" n=0 target dir next lex lv pdir phys pn c d hit
   while [[ -L "$loc" ]]; do
     if (( ++n > 40 )); then
       echo "error: $cmd symlink chain too long" >&2; return 1
     fi
-    target=$(readlink -- "$loc") || { echo "error: $cmd cannot read symlink $loc" >&2; return 1; }
+    # Sentinel keeps trailing newlines that $(...) would strip; a newline in a target cannot be
+    # followed identically by the walk and the kernel, so refuse it.
+    target=$(readlink -- "$loc" && printf x) || { echo "error: $cmd cannot read symlink $loc" >&2; return 1; }
+    target=${target%x}; target=${target%$'\n'}
+    if [[ "$target" == *$'\n'* ]]; then
+      echo "error: $cmd symlink hop $loc has a newline in its target; refusing" >&2; return 1
+    fi
     dir=${loc%/*}
     if [[ "$target" == /* ]]; then next=$target; else next=$dir/$target; fi
     lex=$(realpath -m -s -- "$next") || { echo "error: $cmd cannot resolve $next" >&2; return 1; }
     lex=$(_hop_view "$lex")
-    pdir=$(CDPATH='' cd -P -- "$(dirname -- "$next")" 2>/dev/null && pwd -P) \
+    pdir=$(CDPATH='' cd -P -- "$(dirname -- "$next")" 2>/dev/null && pwd -P && printf x) \
       || { echo "error: $cmd cannot resolve $(dirname -- "$next")" >&2; return 1; }
+    pdir=${pdir%x}; pdir=${pdir%$'\n'}
+    if [[ "$pdir" == *$'\n'* ]]; then
+      echo "error: $cmd symlink hop $loc resolves through a directory with a newline in its name; refusing" >&2; return 1
+    fi
     phys="$pdir/$(basename -- "$next")"
     [[ "$pdir" == / ]] && phys="/$(basename -- "$next")"
     # A target ending in . or .. leaves phys un-normalised; pdir is physical, so a lexical pass is exact.
-    phys=$(realpath -m -s -- "$phys") || { echo "error: $cmd cannot resolve $phys" >&2; return 1; }
+    pn=$(realpath -m -s -- "$phys") || { echo "error: $cmd cannot resolve $phys" >&2; return 1; }
+    phys=$pn
     lv=$(_hop_view "$loc")
     hit=false
     for c in "${covered[@]}"; do _hop_under "$lv" "$c" && { hit=true; break; }; done
