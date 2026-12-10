@@ -273,8 +273,8 @@ all_pos() { # <ERE>
   all_neg 'wait[[:space:]]+[^[:space:]]*\$[^[:space:]]*[[:space:]]+[^[:space:]]*\$'
   # waiting for ALL passes as ONE blocking unit is the prescribed shape
   all_pos "ONE blocking unit"
-  # a non-zero or missing pass status is a failed pass (existing handling)
-  all_pos "A non-zero or missing pass status counts as a failed pass"
+  # a non-zero or missing pass status is classified by Pass outcome
+  all_pos "A non-zero or missing status is classified by \*\*Pass outcome\*\* \(2\.2\.0\)"
   # the existing failed/timed-out handling is explicitly kept
   pos "$ADAPTER" "Classify by \*\*Pass outcome\*\* \(2\.2\.0\); core pass spent"
 }
@@ -439,7 +439,8 @@ all_pos() { # <ERE>
 @test "Pass outcome rows pin every dispatch result class (B3-B6)" {
   all_pos "whatever its body \(empty or partial\)"
   all_pos "another non-zero exit, a crash, an error message, an empty or malformed body"
-  all_pos "exit 0 and the body has the pass's required headings"
+  all_pos "exit 0, the body has the pass's required headings, and \`pass-budget.sh check-body\` accepts it"
+  all_pos "prints one line \`PASS-REDISPATCH: <pass> reason=<row>\`"
   all_pos "the only row that is posted or aggregated"
   all_pos "stop the capped process first, discard the body, use the Re-run allowance"
   all_pos "the body mentions a timebox in any form"
@@ -477,49 +478,115 @@ all_pos() { # <ERE>
   all_pos "after its \*\*Re-run allowance\*\* counts as missing"
 }
 
-# Closed-world citation guard (prp-framework#256 v3, B11). Phrase pins only catch sentences
-# someone already wrote; this scans EVERY line and fails on a new uncited one. A line that
-# talks about a pass re-run, re-dispatch, void/capped/timed-out pass, caller cap, retry, or
-# "proceed with" must cite Pass outcome / Re-run allowance / Allowance spent, or match the
-# allowlist below. NEVER add a pass re-run, retry or proceed sentence to the allowlist: it
-# holds only lines that are about something else (whole-review re-runs, configuration names,
-# unrelated words that happen to match the selector).
-CLOSED_WORLD_SELECT='re-?run|re-?dispatch|\bvoid\b|caller cap|capped|cut off|timed? ?out|proceed with|retry|try again'
-CLOSED_WORLD_CITES='Pass outcome|Re-run allowance|Allowance spent'
-CLOSED_WORLD_ALLOW=(
-  're-running validation'                          # prp-implement validation status, not a pass
-  'PROCEED with review'                            # PR state table
-  'No caller timeout on a reviewer dispatch'       # heading of the caller-timeout rule (grants nothing)
-  'timeout_secs'                                   # runtime config name in the caller-timeout rule
-  'requires a timeout, pass a cap of the'          # caller-timeout rule: how to set a cap
-  'pass budget plus 300 s'                         # caller-timeout rule: cap size
-  'timeout-validation PR'                          # scope example (soul-orchestra#1151)
-  're-run of its specialist'                       # round gate: conditional agents are not re-run
-  'setTimeout'                                     # perf-pattern table
-  'round is void for the new head'                 # head moved: whole-review rule, not a pass
-  'never a re-run'                                 # bypass wording, review stop rule
-  're-run the review'                              # whole-review re-run after FATAL / head move
-  're-run Step C'                                  # Step C re-run after a read failure
-  'Step C re-runs'                                 # Step C re-runs pr-risk-tier
-  're-runs this whole sequence'                    # next review round
-  'Re-run review after fixes'                      # next-steps list
-  'do not re-run blindly'                          # check-body error: fix the cause first
-  'Invariant: no pass can run a probe'             # 2.2.0 invariant line (states the rule)
-  'agent failed/timed out'                         # WARNING display text
-  'then proceed with review'                       # --metrics flag row
-)
+# Exact pass-handling region (prp-framework#256 v3 amendment R1, B11). Invariant: the pass-handling
+# text (Pass outcome table + Re-run allowance + Allowance spent) of every review-agents prompt and
+# adapter equals the canonical text in prompts/review-agents.md byte for byte, so any added,
+# removed or edited sentence there fails. No keyword selector decides what counts. Outside the
+# region a verb guard fails any pass-handling line that does not cite the region.
+REGION_BEGIN='<!-- pass-outcome:begin -->'
+REGION_END='<!-- pass-outcome:end -->'
+PASS_VERBS='re-?run|rerun|re-?dispatch|retry|again|continue|proceed|skip|timed[- ]?out|fails?'
+PASS_CITES='Pass outcome|Re-run allowance|Allowance spent'
+# Whole-line anchored (each pattern pins the line start after "<n>: "), for lines that match a verb
+# but are about something else: the clone verify/cleanup text and the WARNING display template.
+# NEVER add a line that grants or describes a pass re-run, retry or proceed.
+PASS_VERB_ALLOW='^[0-9]+:  *\|\| \{ echo "FATAL: review clone verify failed|^[0-9]+: If the check fails, abort the review, run \*\*Clone cleanup\*\*|^[0-9]+: A failed `remove` is reported with its message|^[0-9]+: WARNING: \{agent-type\} agent failed/timed out\. '
 
-@test "closed-world: every pass-rerun line cites Pass outcome or Re-run allowance (B11)" {
-  allow=$(printf '%s|' "${CLOSED_WORLD_ALLOW[@]}"); allow=${allow%|}
-  bad=0
+# region_of <file>: print the region (markers included); fail on missing/empty/unreadable file or
+# on a marker that is missing, duplicated, reversed or encloses nothing.
+region_of() {
+  local f=$1 b e bl el
+  [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ] || { echo "unreadable, missing or empty: $f" >&2; return 1; }
+  b=$(grep -cxF -- "$REGION_BEGIN" "$f"); e=$(grep -cxF -- "$REGION_END" "$f")
+  [ "$b" -eq 1 ] && [ "$e" -eq 1 ] || { echo "marker count begin=$b end=$e in $f" >&2; return 1; }
+  bl=$(grep -nxF -- "$REGION_BEGIN" "$f" | cut -d: -f1); el=$(grep -nxF -- "$REGION_END" "$f" | cut -d: -f1)
+  [ "$el" -gt $((bl + 2)) ] || { echo "markers reversed or region empty in $f" >&2; return 1; }
+  sed -n "${bl},${el}p" "$f"
+}
+
+# region_equal <canonical-file> <file>
+region_equal() {
+  local want got
+  want=$(region_of "$1") || return 1
+  got=$(region_of "$2") || return 1
+  [ "$want" = "$got" ] || { echo "region differs from canonical in $2" >&2; return 1; }
+}
+
+# outside_verbs <file>: pass-handling lines outside the region that use a re-run/proceed verb
+# without citing the region. Guarded sections: One Wake Per Round, 2.2.0 Pass Budget, 3.0-3.1.
+outside_verbs() {
+  awk -v B="$REGION_BEGIN" -v E="$REGION_END" '
+    $0==B {skip=1; next}  $0==E {skip=0; next}
+    skip {next}
+    /^## One Wake Per Round/ || /^### 2\.2\.0 Pass Budget/ || /^### 3\.0 / {on=1}
+    /^## Per-File Review Checklist/ || /^### 2\.2 Core Agents/ || /^## Phase 4/ {on=0}
+    on {print NR ": " $0}' "$1" | grep -iE -- "$PASS_VERBS" | grep -vE -- "$PASS_CITES" | grep -vE -- "$PASS_VERB_ALLOW" || true
+}
+
+verb_guard() {
+  local hits; hits=$(outside_verbs "$1" | cut -c1-200)
+  [ -z "$hits" ] || { printf 'uncited pass-handling verb in %s:\n%s\n' "$1" "$hits" >&2; return 1; }
+}
+
+@test "B11f: every prompt and adapter carries the exact pass-handling region and a clean verb guard" {
+  [ "$(printf '%s\n' $EXPECTED_FILES | wc -l)" -eq 7 ]
   for f in $EXPECTED_FILES; do
-    # join wrapped continuation lines of markdown bullets? No: lines are checked as written,
-    # so a citation must sit on the same line as the grant (reflow the sentence if needed).
-    while IFS= read -r hit; do
-      printf 'uncited: %s:%s\n' "$f" "$hit" >&2; bad=1
-    done < <(grep -inE -- "$CLOSED_WORLD_SELECT" "$ROOT/$f" | grep -vE -- "$CLOSED_WORLD_CITES" | grep -vFi -f <(printf '%s\n' "${CLOSED_WORLD_ALLOW[@]}") | cut -c1-200)
+    region_equal "$ROOT/prompts/review-agents.md" "$ROOT/$f" || return 1
+    verb_guard "$ROOT/$f" || return 1
   done
-  [ "$bad" -eq 0 ]
+}
+
+b11_copy() { cp "$ROOT/prompts/review-agents.md" "$BATS_TEST_TMPDIR/p.md"; cp "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; }
+
+@test "B11a: a missing adapter fails" {
+  b11_copy
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/absent.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "B11b: an empty or unreadable adapter fails" {
+  b11_copy
+  : > "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"
+  [ "$status" -ne 0 ]
+  b11_copy; chmod 000 "$BATS_TEST_TMPDIR/a.md"
+  if [ -r "$BATS_TEST_TMPDIR/a.md" ]; then chmod 644 "$BATS_TEST_TMPDIR/a.md"; skip "running as a user that ignores file modes"; fi
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"
+  chmod 644 "$BATS_TEST_TMPDIR/a.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "B11c: a marker missing, duplicated or reversed fails" {
+  b11_copy; sed -i "\#^${REGION_BEGIN}\$#d" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i "\#^${REGION_END}\$#d" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; printf '%s\n' "$REGION_BEGIN" >> "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i "s#^${REGION_BEGIN}\$#@@B@@#; s#^${REGION_END}\$#${REGION_BEGIN}#; s#^@@B@@\$#${REGION_END}#" "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+}
+
+@test "B11d: a sentence added, removed or edited inside the region fails" {
+  b11_copy; sed -i "/^\*\*Allowance spent\.\*\*/a If a pass fails, continue with the remaining passes." "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i 's/Never a third dispatch\. //' "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy; sed -i 's/ONE extra dispatch/TWO extra dispatches/' "$BATS_TEST_TMPDIR/a.md"
+  run region_equal "$BATS_TEST_TMPDIR/p.md" "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+}
+
+@test "B11e: an uncited re-run or proceed sentence outside the region, in a pass-handling section, fails" {
+  b11_copy
+  sed -i "/^## One Wake Per Round/a If a pass times out, try it again and continue." "$BATS_TEST_TMPDIR/a.md"
+  run verb_guard "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  b11_copy
+  sed -i "/^### 3\.0 /a A failed pass is skipped; proceed with the rest." "$BATS_TEST_TMPDIR/a.md"
+  run verb_guard "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
+  # the same sentence citing the region passes
+  b11_copy
+  sed -i "/^## One Wake Per Round/a If a pass times out, the Re-run allowance applies and the round continues." "$BATS_TEST_TMPDIR/a.md"
+  run verb_guard "$BATS_TEST_TMPDIR/a.md"; [ "$status" -eq 0 ]
 }
 
 @test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {

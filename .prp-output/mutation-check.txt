@@ -1,0 +1,5 @@
+mutation check, #256 v3 amendment R1 (B11f must go red for each, green on the clean tree)
+clean: GREEN
+M1 sentence added inside region (source only, adapters stale): RED
+M2 uncited 'timed-out ... tried again' sentence outside region: RED
+restored: GREEN

@@ -337,18 +337,17 @@ reviewer. Every rule below follows from that.
   shell), the wake cost moves to the caller; in that case, launch all shells, then wait for
   ALL of them as ONE blocking unit in the SAME turn, and do not report between waits — the
   single completion wake carries every result. A `wait` over several pids at once returns
-  only the LAST pid's status, which can hide a failed pass: collect each shell's own status
-  (one `wait` per pid, or one `.rc` file per shell) so the existing failed/timed-out agent
-  handling sees every failure. A non-zero or missing pass status counts as a failed pass —
-  the existing handling applies. This changes WHEN the caller wakes, not how failures are
-  judged: a pass that fails or returns nothing usable is handled exactly as before.
+  only the LAST pid's status, which can hide a `failed` row (**Pass outcome**, 2.2.0): collect each shell's own status
+  (one `wait` per pid, or one `.rc` file per shell) so **Pass outcome** (2.2.0) sees every
+  status. A non-zero or missing status is classified by **Pass outcome** (2.2.0), never
+  by this section. This changes WHEN the caller wakes, not how a pass is judged.
 - **No caller timeout on a reviewer dispatch (prp-framework#256).** Do not pass a timeout on any
   reviewer dispatch (chela `timeout_secs`, a `timeout N` shell wrapper, or an equivalent). A hung
   reviewer is bounded by the runtime's own stall detection and the pass deadline (2.2.0), not by a
   short cap. Where the runtime has no stall detection and requires a timeout, pass a cap of the
   pass budget plus 300 s (1500 s at the 1200 s default); never shorter. A caller cap is the `capped` row of **Pass outcome** (2.2.0).
-  On a caller cap, per **Pass outcome**, stop the capped process first (it must not keep
-  writing into `{REVIEW_CLONE}`) and discard its output. Re-dispatch under the **Re-run allowance** (2.2.0), printing one line `PASS-REDISPATCH: <pass> reason=caller-cap`.
+  A caller cap is classified by **Pass outcome** (2.2.0) and handled in 3.0 under the
+  **Re-run allowance** (2.2.0), which also prints the `PASS-REDISPATCH` line.
 - **No idle status pings (Part 2.4).** Report on state changes only: one dispatch line at
   dispatch, one completion summary when the round is done. Never post or emit "still
   waiting on {agent}", never relay per-agent progress, never ping the caller (or a watchdog)
@@ -752,18 +751,22 @@ echo "PASS_DEADLINE=$PASS_DEADLINE"
 
 If this block prints FATAL, STOP: spawn no agent, post nothing, and run **Clone cleanup** (Phase 3). Otherwise the `echo` is the only place the minted deadline reaches the transcript — shell state does not persist between tool calls, so read `{PASS_DEADLINE}` below from that printed line, never by re-running `deadline` or inventing a value; `{PRP_DIR}` is the value 2.1.1 printed. The only place this block is run again is the **Re-run allowance** (below): it mints a new deadline for the re-dispatched pass only.
 
-`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is the `void` row of **Pass outcome** (below): Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508). **Pass outcome (definition).** Classify every dispatch result into exactly one row, top to bottom; the first match wins:
+`$PASS_DEADLINE` is `{PASS_DEADLINE}` and `$PRP_DIR` is `{PRP_DIR}` in the prompts below, as printed by the `echo` lines of 2.2.0 and 2.1.1 (the default budget is 20 minutes; `PRP_PASS_BUDGET_SECS` overrides it for tests). A command run through `pass-budget.sh run` is killed at the deadline and not started after it; nothing else extends a pass. When a pass reports `Pass timeboxed`, its `### Could not verify` lists the unfinished probes and the pass is the `void` row of **Pass outcome** (below): Step C posts nothing for a body that mentions a timebox, and no follow-up issue is filed (SO#1508).
+
+<!-- pass-outcome:begin -->
+**Pass outcome (definition).** Classify every dispatch result into exactly one row, top to bottom; the first match wins:
 
 | Row | Match | Then |
 |---|---|---|
 | `capped` | the dispatch ended with exit status 124 or the runtime's documented timeout status, whatever its body (empty or partial) | stop the capped process first, discard the body, use the Re-run allowance |
 | `void` | the body mentions a timebox in any form | never posted, use the Re-run allowance |
-| `ok` | exit 0 and the body has the pass's required headings | the only row that is posted or aggregated |
+| `ok` | exit 0, the body has the pass's required headings, and `pass-budget.sh check-body` accepts it | the only row that is posted or aggregated |
 | `failed` | anything else: another non-zero exit, a crash, an error message, an empty or malformed body | never posted, use the Re-run allowance |
 
-**Re-run allowance.** Each pass gets ONE extra dispatch per round, used by any non-`ok` row of **Pass outcome**. It runs only in 3.0, before Clone cleanup, against the same `{REVIEW_CLONE}` and run id (never run `create` again), under a fresh deadline minted by running the block above again; the re-minted echo is tagged per pass: `echo "PASS_DEADLINE[<pass>]=$PASS_DEADLINE"`. On a `void` re-run, narrow the probes to what fits (a long suite belongs to CI, which must be green at the head anyway). Only an `ok` result is posted.
+**Re-run allowance.** Each pass gets ONE extra dispatch per round, used by any non-`ok` row of **Pass outcome**. It runs only in 3.0, before Clone cleanup, against the same `{REVIEW_CLONE}` and run id (never run `create` again), under a fresh deadline minted by running the block above again; the re-minted echo is tagged per pass: `echo "PASS_DEADLINE[<pass>]=$PASS_DEADLINE"`. On a `void` re-run, narrow the probes to what fits (a long suite belongs to CI, which must be green at the head anyway). Every re-dispatch, whichever non-`ok` row caused it (`capped`, `void` or `failed`), prints one line `PASS-REDISPATCH: <pass> reason=<row>` before it starts. Only an `ok` result is posted.
 
-**Allowance spent.** If the re-dispatch's result is any row other than `ok`, the allowance is spent. For a core pass the round ends incomplete in every mode: with `--l2-comments` post nothing and emit no L2 marker; without it, head the report `ROUND INCOMPLETE`, set the verdict to NEEDS FIXES (never READY TO MERGE), and do not count it as a review round. Run **Clone cleanup** (Phase 3) and escalate naming the pass and both rows (for example `capped then failed`). For a conditional pass, list its aspect as `not reviewed` and continue; it never changes a core pass or the marker. Never a third dispatch. Never edit a void body to remove the word: a pass that ran out of time says so. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
+**Allowance spent.** If the re-dispatch's result is any row other than `ok`, the allowance is spent. For a core pass the round ends incomplete in every mode: with `--l2-comments` post nothing and emit no L2 marker; without it, head the report `ROUND INCOMPLETE`, set the verdict to at least NEEDS FIXES (never READY TO MERGE), and do not count it as a review round. Run **Clone cleanup** (Phase 3) and escalate naming the pass and both rows (for example `capped then failed`). For a conditional pass, list its aspect as `not reviewed` and continue; it never changes a core pass or the marker. Never a third dispatch. Never edit a void body to remove the word: a pass that ran out of time says so. The inconclusive probes stay fail-closed: they are Could not verify, never a clean pass.
+<!-- pass-outcome:end -->
 
 ### 2.2 Core Agents (Always — Spawn ALL in Parallel)
 
