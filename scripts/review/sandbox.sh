@@ -79,7 +79,9 @@ else
       || { echo "error: cannot resolve package root from $(dirname "$resolved")" >&2; exit 1; }
     bwrap_args+=(--ro-bind "$pkg_root" "$pkg_root")
     # Also bind the symlink's directory if different, so PATH entry works
-    [[ "$bin_dir" != "$pkg_root"* ]] && bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+    # Boundary-aware (_hop_under): a bare "$pkg_root"* glob would treat a name-prefix
+    # sibling (pkg/bin2 vs pkg/bin) as covered and leave it unmounted.
+    _hop_under "$bin_dir" "$pkg_root" || bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
     local dests=(/bundle /etc /run/systemd/resolve /proc /dev)
     [[ -n "$AUTH_FILE" && -f "$AUTH_FILE" ]] && dests+=("$AUTH_FILE")
     local j; for ((j=1; j<${#EXTRA_RO_BINDS[@]}; j+=2)); do dests+=("${EXTRA_RO_BINDS[$j]}"); done
