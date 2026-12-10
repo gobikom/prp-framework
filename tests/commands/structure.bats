@@ -891,12 +891,29 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     grep -qF '`git push --force-with-lease origin HEAD`' "$PROMPTS_DIR/pr.md"
 }
 
-@test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode for it (#264-3)" {
-    grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode by itself.' "$PROMPTS_DIR/pr.md"
+@test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode on size by itself (numstat fallback)" {
+    grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, say so and count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode on size by itself.' "$PROMPTS_DIR/pr.md"
+    ! grep -qF 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md" || false
+}
+
+@test "P2-5b: pr.md 2.5a needs the size KNOWN, names the tool that produced it, and treats an unknown size as no batch mode" {
+    grep -qF 'and the size must be KNOWN' "$PROMPTS_DIR/pr.md"
+    grep -qF 'State which one produced the count (`pr-risk-tier --size` or the `git diff --numstat` fallback).' "$PROMPTS_DIR/pr.md"
+    grep -qF 'If both fail, say that the size is unknown and treat batch mode as not available' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5c: pr.md push-skip test requires a non-empty git rev-parse HEAD" {
+    grep -qF '[ -n "$HEAD_SHA" ] && [ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$HEAD_SHA" ]' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5d: review-agents 2.0a states that every tool failure arm prints a Review-mode stays full WARNING and a legitimate no stays silent" {
+    grep -qF '**Tool failures are named**' "$PROMPTS_DIR/review-agents.md"
+    grep -qF 'A legitimate "no" (gate tier `2`, no `PREV`/`LAST_FULL`, not an ancestor, over 40%) stays silent.' "$PROMPTS_DIR/review-agents.md"
+    [ "$(grep -c 'Review-mode stays full" >&2' "$PROMPTS_DIR/review-agents.md")" -ge 8 ]
 }
 
 @test "P2-6: pr.md Phase 3 checks the remote head with git ls-remote, not a stale origin/<branch> (#264-4)" {
-    grep -qF '[ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$(git rev-parse HEAD)" ]' "$PROMPTS_DIR/pr.md"
+    grep -qF 'git ls-remote origin "refs/heads/$BRANCH"' "$PROMPTS_DIR/pr.md"
     grep -qF 'never with a possibly stale local `origin/<branch>` ref' "$PROMPTS_DIR/pr.md"
 }
 
@@ -905,8 +922,9 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     grep -qF 'The one exception is review-agents'"'"' own artifacts commit, which re-binds the marker only as its "Commit artifacts BEFORE the marker" step allows.' "$PROMPTS_DIR/pr.md"
 }
 
-@test "P2-11: Round Check invariants file is written with the Write tool or a quoted heredoc; names are untrusted (#225 M1)" {
-    grep -qF 'with the Write tool, or a quoted `<<'"'"'EOF'"'"'` heredoc (never an unquoted one: the invariant names are untrusted PR text)' "$PROMPTS_DIR/review-agents.md"
+@test "P2-11: Round Check invariants file is written with the Write tool only, never a heredoc; names are untrusted (#225 M1)" {
+    grep -qF 'with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text' "$PROMPTS_DIR/review-agents.md"
+    ! grep -qF "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md" || false
 }
 
 @test "P2-17: Round Check says to run its block with bash (#225 L4)" {

@@ -76,3 +76,12 @@ Source prompts ~120 lines, tests ~200, CHANGELOG ~10, plus 6 regenerated adapter
 ## Confidence
 
 7/10. The risk is in the Phase 2.0/Round Check extraction harness for the new fixtures, and in the B11 and l2-adapters-matrix byte-identity regions moving.
+
+## Round 1 fixes
+
+Invariant P2 unchanged (gate outcomes identical to main for valid input; every new fail-safe arm emits a stderr diagnostic). Round 1 found the 2.0a chain printed nothing on tool failure.
+
+- Important (G2): every 2.0a arm that lands on full because a TOOL failed now prints `WARNING: ... Review-mode stays full` to stderr: pr-risk-tier missing, pr-risk-tier --rounds failing, gh api user (kept), comments listing, last-full listing, git merge-base --is-ancestor exit >1 (exit 1 = not an ancestor stays silent), gh pr view size, non-numeric size, git diff --numstat. Gate tier 2, no PREV/LAST_FULL, not an ancestor, over 40%, total 0 stay silent. 2.0: the tree-lookup failure (fail-open, review runs) is named. No MODE outcome changed.
+- Medium (pr.md 2.5a): size must be KNOWN, say which tool produced it, both fail = batch mode not available; known count unchanged.
+- Lows: invariants file by Write tool only; "refuses batch mode on size by itself"; push-skip needs non-empty HEAD_SHA; unfilled RC prints check-by-hand; mkdir failure note; gh first stderr line kept in own-login WARNINGs (2.0, 2.0a); P2-5 retitled.
+- Tests: l2-comments 143 -> 153 (G2-W1..W6, G2-C1 control, P2-2c, RC9, RC10), structure +3 (P2-5b/c/d); matrix pin 153.

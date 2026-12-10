@@ -495,8 +495,8 @@ TRACKED=$(git ls-files -- .prp) || { echo "FATAL: cannot check whether .prp is t
 # unchanged-head refusal: only when the stop rule is already met at this head — the latest round is a valid clean FULL-DIFF round (0 Critical, 0 Important, valid line 1–3 headers and footer, Review-mode: full) at this head; merger-policy review_evidence is the binding text
 # Trust only comments from the account this session itself authenticates as (every legitimate agent run posts under one shared GitHub identity, prp-framework#228) — never a forged comment from an outside account on this public repo, which could otherwise fake a clean round and block real review.
 # If we can't learn our own login, fail OPEN: skip the unchanged-head check entirely (no refusal, run the review) rather than refusing to start — a false refusal blocks real review, which is the worse direction here.
-TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
-[ -n "$TRUSTED_LOGIN" ] || echo "WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)" >&2
+TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-login.err") || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-login.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — unchanged-head check skipped (fail-open)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
 if [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN   # `gh api --jq` takes one jq expression and nothing else — no --arg passthrough — so the
                           # login reaches jq via its own env builtin, not bash-side string interpolation into the filter
@@ -576,7 +576,9 @@ if [ -n "$STOP_MET_HEAD" ] && [ "$STOP_MET_HEAD" != "$REVIEWED_HEAD_SHA" ]; then
   git cat-file -e "$STOP_MET_HEAD^{commit}" 2>/dev/null || git fetch -q origin "$STOP_MET_HEAD" 2>/dev/null || true
   HEAD_TREE=$(git rev-parse --verify -q "$REVIEWED_HEAD_SHA^{tree}" 2>/dev/null) || HEAD_TREE=""
   CLEAN_TREE=$(git rev-parse --verify -q "$STOP_MET_HEAD^{tree}" 2>/dev/null) || CLEAN_TREE=""
-  if [ -n "$HEAD_TREE" ] && [ "$HEAD_TREE" = "$CLEAN_TREE" ]; then
+  if [ -z "$HEAD_TREE" ] || [ -z "$CLEAN_TREE" ]; then
+    echo "WARNING: cannot read the tree of $REVIEWED_HEAD_SHA or of $STOP_MET_HEAD (git rev-parse failed) — unchanged-tree check skipped, the review runs" >&2
+  elif [ "$HEAD_TREE" = "$CLEAN_TREE" ]; then
     echo "UNCHANGED-TREE: refused — head $REVIEWED_HEAD_SHA has the same tree ($HEAD_TREE) as $STOP_MET_HEAD, which already has a valid clean FULL-DIFF round (0 Critical, 0 Important; stop rule met); the files are byte-identical, nothing to review" >&2
     exit 1
   fi
@@ -617,6 +619,7 @@ Invariant: whether this round reviews the full diff or a delta is decided **here
 
 - **G1 (base + ancestor)**: `PREV` is the `Reviewed head:` of the most recently posted round (the last such line across the PR's comments). `delta` requires `PREV` to exist, differ from this round's head, and be an ancestor of it (`git merge-base --is-ancestor`). A rebase or force-push (not an ancestor) forces `full`.
 - **G2 (40% size fallback)**: `delta` additionally requires a prior round whose own comment said `Review-mode: full` (`LAST_FULL`, read the same way as `PREV`), itself an ancestor of this head, and the cumulative changed-line count from `LAST_FULL` to this head (`git diff --numstat`, additions+deletions) to be at most 40% of the PR's total changed lines (`gh pr view --json additions,deletions`). No findable `LAST_FULL`, a failed `git diff --numstat`, or over 40%, forces `full`.
+- **Tool failures are named**: every arm below that lands on `full` because a *tool* failed (`pr-risk-tier` missing or failing, `gh api user`, the comment listings, `git merge-base --is-ancestor` exiting other than 0 or 1, `gh pr view` for the size, a non-numeric size, `git diff --numstat`) prints one `WARNING: … — Review-mode stays full` line to stderr. A legitimate "no" (gate tier `2`, no `PREV`/`LAST_FULL`, not an ancestor, over 40%) stays silent. The warning changes no mode.
 - **Gate tier**: `pr-risk-tier --rounds {NUMBER}` printing `2`, or the tool missing/failing, forces `full` (fail-safe) before G1/G2 are even checked — a gate-tier clean round is always full.
 
 The decision is saved to a file for Step A to pick up (same pattern as 2.0b's tier file); nothing here posts or starts an agent.
@@ -627,30 +630,49 @@ REVIEWED_HEAD_SHA=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || REVIEWED_
 printf '%s' "$REVIEWED_HEAD_SHA" | grep -qxE '[0-9a-f]{40}' || { echo "FATAL: run Phase 2.0 first — no agents started" >&2; exit 1; }
 MODE=full; BASE_SHA=""
 GATE2=1
-if command -v pr-risk-tier >/dev/null 2>&1; then
-  RT=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds {NUMBER} 2>/dev/null) && [ "$RT" != 2 ] && GATE2=0
+if ! command -v pr-risk-tier >/dev/null 2>&1; then
+  echo "WARNING: pr-risk-tier is not installed — gate tier unknown, Review-mode stays full" >&2
+elif RT=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds {NUMBER} 2>"$D/pr-{NUMBER}-mode.err"); then
+  [ "$RT" != 2 ] && GATE2=0
+else
+  RT_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+  echo "WARNING: pr-risk-tier --rounds failed${RT_ERR:+: $RT_ERR} — gate tier unknown, Review-mode stays full" >&2
 fi
+# A tool failure that lands on full is named on stderr; a legitimate "no" (exit 1: not an ancestor) stays silent. Outcomes are unchanged.
+anc() { local rc; git merge-base --is-ancestor "$1" "$2" 2>/dev/null; rc=$?; [ "$rc" -le 1 ] || echo "WARNING: git merge-base --is-ancestor failed (exit $rc) for $1 — Review-mode stays full" >&2; return "$rc"; }
 # Same comment-trust rule as Phase 2.0's CLEAN_ROWS (prp-framework#228): PREV/LAST_FULL drive the
 # posted Review-mode line and must come only from this session's own GitHub identity, never an
 # outside commenter forging a "Reviewed head: <ancestor sha>" line. Fail OPEN to MODE=full (never
 # refuse, never skip the round) when the login lookup itself fails.
-TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
-[ -n "$TRUSTED_LOGIN" ] || echo "WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)" >&2
+TRUSTED_LOGIN=$(gh api user --jq '.login' 2>"$D/pr-{NUMBER}-login.err") || TRUSTED_LOGIN=""
+[ -n "$TRUSTED_LOGIN" ] || { LOGIN_ERR=$(head -n1 "$D/pr-{NUMBER}-login.err" 2>/dev/null); echo "WARNING: cannot read our own gh login — review-mode delta check skipped (fail-open to full)${LOGIN_ERR:+: $LOGIN_ERR}" >&2; }
 if [ "$GATE2" -eq 0 ] && [ -n "$TRUSTED_LOGIN" ]; then
   export TRUSTED_LOGIN
   if HEADS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | split("\n")[0] | ltrimstr("Reviewed head: ")'); then
     PREV=$(printf '%s\n' "$HEADS" | grep -xE '[0-9a-f]{40}' | tail -n1)
-    if [ -n "$PREV" ] && [ "$PREV" != "$REVIEWED_HEAD_SHA" ] && git merge-base --is-ancestor "$PREV" "$REVIEWED_HEAD_SHA" 2>/dev/null; then
-      FULLS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | select((split("\n")[2]) == "Review-mode: full") | split("\n")[0] | ltrimstr("Reviewed head: ")' 2>/dev/null) || FULLS=""
+    if [ -n "$PREV" ] && [ "$PREV" != "$REVIEWED_HEAD_SHA" ] && anc "$PREV" "$REVIEWED_HEAD_SHA"; then
+      FULLS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | select(startswith("Reviewed head: ")) | select((split("\n")[2]) == "Review-mode: full") | split("\n")[0] | ltrimstr("Reviewed head: ")' 2>/dev/null) || { FULLS=""; echo "WARNING: cannot read the PR comments for the last full round (gh api failed) — Review-mode stays full" >&2; }
       LAST_FULL=$(printf '%s\n' "$FULLS" | grep -xE '[0-9a-f]{40}' | tail -n1)
-      if [ -n "$LAST_FULL" ] && git merge-base --is-ancestor "$LAST_FULL" "$REVIEWED_HEAD_SHA" 2>/dev/null \
-         && TOTAL=$(gh pr view {NUMBER} --json additions,deletions -q '.additions + .deletions' 2>/dev/null) \
-         && [[ "$TOTAL" =~ ^[0-9]+$ ]] && [ "$TOTAL" -gt 0 ]; then
-        # git's own exit status decides (#229 a): a failed numstat leaves CUM empty, so the check below keeps MODE=full
-        NUMSTAT=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>/dev/null) && CUM=$(printf '%s\n' "$NUMSTAT" | awk '{a+=$1; d+=$2} END{print a+d+0}') || CUM=""
-        [[ "$CUM" =~ ^[0-9]+$ ]] && (( CUM * 100 <= TOTAL * 40 )) && { MODE=delta; BASE_SHA="$PREV"; }
+      if [ -n "$LAST_FULL" ] && anc "$LAST_FULL" "$REVIEWED_HEAD_SHA"; then
+        if ! TOTAL=$(gh pr view {NUMBER} --json additions,deletions -q '.additions + .deletions' 2>"$D/pr-{NUMBER}-mode.err"); then
+          GH_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+          echo "WARNING: cannot read the PR size (gh pr view failed${GH_ERR:+: $GH_ERR}) — Review-mode stays full" >&2
+        elif ! [[ "$TOTAL" =~ ^[0-9]+$ ]]; then
+          echo "WARNING: the PR size is not a number ('$TOTAL') — Review-mode stays full" >&2
+        elif [ "$TOTAL" -gt 0 ]; then
+          # git's own exit status decides (#229 a): a failed numstat leaves CUM empty, so the check below keeps MODE=full
+          if NUMSTAT=$(git diff --numstat "$LAST_FULL..$REVIEWED_HEAD_SHA" 2>"$D/pr-{NUMBER}-mode.err"); then
+            CUM=$(printf '%s\n' "$NUMSTAT" | awk '{a+=$1; d+=$2} END{print a+d+0}')
+          else
+            CUM=""; GIT_ERR=$(head -n1 "$D/pr-{NUMBER}-mode.err" 2>/dev/null)
+            echo "WARNING: git diff --numstat $LAST_FULL..$REVIEWED_HEAD_SHA failed${GIT_ERR:+: $GIT_ERR} — Review-mode stays full" >&2
+          fi
+          [[ "$CUM" =~ ^[0-9]+$ ]] && (( CUM * 100 <= TOTAL * 40 )) && { MODE=delta; BASE_SHA="$PREV"; }
+        fi
       fi
     fi
+  else
+    echo "WARNING: cannot read the PR comments (gh api failed) — Review-mode stays full" >&2
   fi
 fi
 printf '%s\n%s\n' "$MODE" "$BASE_SHA" > "$D/pr-{NUMBER}-mode" || { echo "FATAL: cannot save the review mode — no agents started" >&2; exit 1; }
@@ -1317,14 +1339,14 @@ After deduplication, categorize all findings:
 
 Run it in every run, after the verdict and before anything is posted (so the newest per-pass comments on the PR are the previous round's). It writes two lines into the aggregate summary — the terminal output and the local `.prp-output/reviews/` artifact — and nowhere else: it changes no per-pass comment, no footer and no marker. It is advice, not a gate; merger and safe-merge remain the gates. It is one-sided: it can show that a re-route is required, never that one is not, and it never counts clean rounds.
 
-Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with the Write tool, or a quoted `<<'EOF'` heredoc (never an unquoted one: the invariant names are untrusted PR text): line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Phase 2.0 deletes an earlier round's file, so write it again in every round. Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`, and its Critical count in place of `{ROUND_CRITICAL}`. Run the block with bash (it uses process substitution).
+Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text, and a name equal to the delimiter would end it early and run the remaining lines as shell): line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Phase 2.0 deletes an earlier round's file, so write it again in every round. Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`, and its Critical count in place of `{ROUND_CRITICAL}`. Run the block with bash (it uses process substitution).
 
 - **Re-route (C):** the line is exactly one of: `Re-route: n/a (this round has 0 Important)`; `RE-ROUTE REQUIRED: <invariant>`, when a tag of this round's Importants is also on an Important row of the previous run's per-pass comments (the greatest run id among this session's own comments; run ids start with a UTC timestamp, so that is the newest; comments from any other account are ignored) — the same finding family in 2 rounds means stop patching and revisit the design (re-plan with the invariant, or cut scope to a new issue); or `Re-route: check by hand (<why>)` in every other case: our own gh login unreadable, unreadable comments, a footer that is not a valid last line, no earlier run, a previous run that is not exactly the three core passes (a one-pass trivial run, or 1–2 passes posted — even when a tag matches), an invariants file not written for this head or listing more tags than this round's Important count, or no shared tag found (`unstated`, in any letter case, never matches). It never prints that there is no re-route. When this round has a Critical, one more line follows: `Re-route note: this round has <n> Critical (Criticals are not compared)`.
 - **Next step (H):** `pr-risk-tier --rounds` (from the installed ops checkout, the same way 2.0b runs the tier) gives the clean rounds the stop rule needs at the reviewed head: `1` for the normal tier, `2` for the gate tier. A missing tool, a failure or any output other than `1` means 2, and the line says why. A normal-tier round is still a full round (all three core passes, `--l2-comments`); only the number of clean rounds differs, and it has nothing to do with the one-pass trivial run of 2.0b. The line does not count clean rounds: count them from the per-pass comments by hand.
 
 ```bash
 # run with bash: the comparison below uses process substitution
-D=.prp-output/reviews; mkdir -p "$D" 2>/dev/null; INV_F="$D/pr-{NUMBER}-round-invariants"; RI={ROUND_IMPORTANT}; RC={ROUND_CRITICAL}
+D=.prp-output/reviews; mkdir -p "$D" 2>/dev/null || echo "WARNING: cannot create $D — the Round Check files below may be missing, so it will say check by hand" >&2; INV_F="$D/pr-{NUMBER}-round-invariants"; RI={ROUND_IMPORTANT}; RC={ROUND_CRITICAL}
 H=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || H=""
 trim() { sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vix 'unstated' | sort -u; }
 byhand() { echo "Re-route: check by hand ($1)"; }
@@ -1366,7 +1388,9 @@ else
     byhand "no Important invariant tag shared with run $PREV; compare the finding families"
   fi
 fi
-if printf '%s' "$RC" | grep -qxE '[0-9]+' && [ "$RC" -gt 0 ]; then
+if ! printf '%s' "$RC" | grep -qxE '[0-9]+'; then
+  echo "Re-route note: check by hand (this round's Critical count was not filled in; Criticals are not compared)"
+elif [ "$RC" -gt 0 ]; then
   echo "Re-route note: this round has $RC Critical (Criticals are not compared)"
 fi
 N=2; WHY="gate tier"
