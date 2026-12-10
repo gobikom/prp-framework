@@ -395,9 +395,9 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 
 @test "prompts use consistent {name} variable for artifacts" {
     # All output paths should use {name} not {feature} or {kebab-case-name} or {plan-name}
-    ! grep -q '{kebab-case-name}' "$PROMPTS_DIR/prd.md" || false
-    ! grep -q '{feature}-design' "$PROMPTS_DIR/design.md" || false
-    ! grep -q '{kebab-case-feature-name}' "$PROMPTS_DIR/plan.md" || false
+    ! grep -q '{kebab-case-name}' "$PROMPTS_DIR/prd.md"
+    ! grep -q '{feature}-design' "$PROMPTS_DIR/design.md"
+    ! grep -q '{kebab-case-feature-name}' "$PROMPTS_DIR/plan.md"
     ! grep -q '{plan-name}' "$PROMPTS_DIR/implement.md"
 }
 
