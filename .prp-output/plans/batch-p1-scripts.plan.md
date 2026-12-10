@@ -82,3 +82,39 @@ difference among labels that WERE scanned). No failed scan → behaviour identic
 - This plan's earlier "`--check` reports STALE / sets stale=1" wording is superseded by this section.
 
 Out of scope (unchanged): jq stderr capture at :137/:184/:186; unreadable PROJECT.md message.
+
+
+## Re-plan 2 2026-12-10 — simplify the #248 verdict rule (after #365 R1)
+
+The set comparison of the first re-plan produced two new boundary defects in #365 R1 (stored
+`Unknown` vs empty current set → STALE; the `do_check` temp file fails under a read-only
+TMPDIR). Both come from the comparison machinery itself, so it is removed rather than patched.
+This section supersedes the "Rule" and matrix of the first re-plan.
+
+**Rule (final):** `do_check` keeps origin/main's shape: `current_stack=$(detect_stack) ||
+stack_failed=1` (the exit code survives `$(...)`; no temp file, no `STACK_FAILED_LABELS`
+comparison). If `stack_failed=1`, the Stack comparison is skipped entirely: print
+"Stack not compared: a stack scan failed (see warnings above)" via `log_warn_always`, and do
+not set `stale`. Otherwise the comparison is exactly origin/main's. Accepted trade-off: while a
+scan is failing, a real Stack difference is not reported (this is less strict than origin/main,
+which the operator rule allows; the failure is always visible on stderr).
+
+**Invariant S (final):** a stack-detection grep that errors (exit >= 2) is never read as "not
+found", always prints a warning (also under `--quiet`), and never makes `--check` STALE;
+with no scan error, `--check` behaves exactly as on origin/main.
+
+**Boundary matrix (one bats arm each; replace B1–B5):**
+
+| Arm | Stored Stack | Scan failure | Expected `--check` |
+|---|---|---|---|
+| C1 | includes Flask | Flask site fails | rc 0, no STALE, "Stack not compared", warning names Flask (also `--quiet`) |
+| C2 | `Unknown` (repo with no stack) | any site fails | rc 0, no STALE |
+| C3 | `Flask` (Flask-only repo, no package.json) | Flask site fails | rc 0, no STALE |
+| C4 | includes Flask + Node.js, Node.js removed | Flask site fails | rc 0, no STALE (accepted trade-off) |
+| C5 | matches | none | "up-to-date", rc 0 |
+| C6 | Node.js only, Django added | none | STALE, rc 1 |
+| C7 | matches | none, `TMPDIR` read-only | same verdict as C5 |
+
+**Also in this commit:** the FastAPI/Express route-scan warnings use `log_warn_inert` (control
+bytes stripped, `printf %s`); `E-NPM-INJECT` gets a key and a value carrying U+200B, U+202E and
+U+FEFF, asserting each becomes a space and none remain. Remove now-unused helpers/vars.

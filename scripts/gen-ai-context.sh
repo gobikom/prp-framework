@@ -116,7 +116,7 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
 # stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
-# scan_failed, STACK_FAILED_LABELS and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
+# scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
 # (unconditionally, with grep's own first stderr line) and sets scan_failed,
 # never reads as "not found" (#248).
 stack_scan() {
@@ -128,17 +128,14 @@ stack_scan() {
         *) first=${err%%$'\n'*}
            first=$(printf '%s' "$first" | tr -d '\000-\037\177')
            log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
-           scan_failed=1; STACK_FAILED_LABELS+=("$1") ;;
+           scan_failed=1 ;;
     esac
 }
 
 # Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
-# Callers: --update keeps the stored Stack line, --check never turns STALE on it alone.
-# STACK_FAILED_LABELS (global; reset on entry) lists the labels whose scan failed;
-# read it only when detect_stack ran in the current shell (not in $(...)).
+# Callers: --update keeps the stored Stack line; --check skips the Stack comparison.
 detect_stack() {
     local stack=() scan_failed=0
-    STACK_FAILED_LABELS=()
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
@@ -357,8 +354,8 @@ detect_exports() {
     gerr=$(mktemp) || return 1
     rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>"$gerr") || rc=$?
     if [ "$rc" -ge 2 ]; then
-        first=$(sed -n '1p' "$gerr")
-        log_warn_always "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
+        first=$(sed -n '1p' "$gerr" | tr -d '\000-\037\177')
+        log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
     fi
     fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
@@ -377,8 +374,8 @@ detect_exports() {
     local express_routes
     rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>"$gerr") || rc=$?
     if [ "$rc" -ge 2 ]; then
-        first=$(sed -n '1p' "$gerr")
-        log_warn_always "could not scan for Express routes (grep exit $rc)${first:+: $first}"
+        first=$(sed -n '1p' "$gerr" | tr -d '\000-\037\177')
+        log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
     fi
     rm -f "$gerr"
     express_routes=$(sed -n '1,20p' <<< "$express_routes")
@@ -615,12 +612,9 @@ do_check() {
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
         local stack_failed=0
-        # A failed scan warns (never silent) but is not a STALE trigger: only a
-        # real content difference below can make --check red (#248).
-        local stack_tmp
-        stack_tmp=$(mktemp) || { log_fatal "cannot create a temp file for the stack check"; exit 1; }
-        detect_stack > "$stack_tmp" || stack_failed=1   # current shell: keeps STACK_FAILED_LABELS
-        current_stack=$(cat "$stack_tmp"); rm -f "$stack_tmp"
+        # A failed scan already warned on stderr (#248); the Stack comparison is
+        # skipped below, never read as a difference.
+        current_stack=$(detect_stack) || stack_failed=1
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
@@ -632,21 +626,7 @@ do_check() {
             read -r begin end <<< "$span"
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
             if [ "$stack_failed" -eq 1 ]; then
-                # Invariant S (#248): compare only the labels that WERE scanned.
-                # stored-minus-failed vs current, as sets; equal never turns stale.
-                local stored_line stored_set cur_set failed_list
-                stored_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$autogen_block") || stored_line=""
-                stored_line=${stored_line#- **Stack:** }
-                failed_list=$(printf '%s\n' "${STACK_FAILED_LABELS[@]}")
-                stored_set=$(tr ',' '\n' <<< "$stored_line" | sed 's/^ *//;s/ *$//' | grep -vxF -f <(printf '%s\n' "$failed_list") | sed '/^$/d' | sort -u) || true
-                cur_set=$(tr ',' '\n' <<< "$current_stack" | sed 's/^ *//;s/ *$//' | sed '/^Unknown$/d;/^$/d' | sort -u)
-                failed_list=${failed_list//$'\n'/, }
-                if [ "$stored_set" = "$cur_set" ]; then
-                    log_warn "Stack could not be fully checked (scan failed for: $failed_list)"
-                else
-                    log_warn "Stack may be outdated (current: $current_stack; not compared, scan failed for: $failed_list)"
-                    stale=1
-                fi
+                log_warn_always "Stack not compared: a stack scan failed (see warnings above)"
             elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else

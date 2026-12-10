@@ -684,7 +684,7 @@ SH
     [ -z "$(grep 'STALE' stdout.log || true)" ] || { echo "site $label: STALE" >&2; return 1; }
     # no contradictory up-to-date line when a scan failed
     [ -z "$(grep 'Stack is up-to-date' stdout.log stderr.log || true)" ] || { echo "site $label: up-to-date" >&2; return 1; }
-    grep -q 'could not be fully checked' stderr.log || { echo "site $label: no not-fully-checked note" >&2; return 1; }
+    grep -q 'Stack not compared' stderr.log || { echo "site $label: no not-compared note" >&2; return 1; }
     # --quiet does not suppress the scan warning
     SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
     [ "$rc" -eq 0 ] || { echo "site $label quiet: rc=$rc" >&2; return 1; }
@@ -692,61 +692,85 @@ SH
   done
 }
 
-# B-matrix (#248 re-plan): a failed scan is excluded from the Stack comparison;
-# only a real difference among the labels that WERE scanned makes --check STALE.
+# C-matrix (#248 re-plan 2): a failed stack scan skips the Stack comparison (warning,
+# never STALE); with no scan failure --check is origin/main's exact comparison.
 flask_init() {
   echo 'from flask import Flask' > src/app.py
   init_ok
   grep -qxF -- '- **Stack:** Node.js, Flask' PROJECT.md
 }
 
-@test "B1: stored Flask, Flask scan fails, Flask still present: not stale, not fully checked, warning names Flask (also --quiet)" {
+@test "C1: stored Flask, Flask scan fails: rc 0, no STALE, Stack not compared, warning names Flask (also --quiet)" {
   flask_init
   grep_shim
   SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
-  [ -z "$(grep 'STALE' stdout.log stderr.log || true)" ]
-  [ -z "$(grep 'may be outdated' stdout.log stderr.log || true)" ]
-  grep -q 'could not be fully checked' stderr.log
+  [ -z "$(grep 'STALE\|may be outdated' stdout.log stderr.log || true)" ]
+  grep -q 'Stack not compared' stderr.log
   grep -q 'could not scan for Flask' stderr.log
   SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
   grep -q 'could not scan for Flask' stderr.log
 }
 
-@test "B2: stored without Flask, Flask scan fails, no Flask: not stale, warns" {
+@test "C2: stored Unknown (repo with no stack), a scan fails: rc 0, no STALE" {
+  rm package.json
   init_ok
+  grep -qxF -- '- **Stack:** Unknown' PROJECT.md
   grep_shim
   SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
-  [ -z "$(grep 'STALE' stdout.log stderr.log || true)" ]
+  [ -z "$(grep 'STALE\|may be outdated' stdout.log stderr.log || true)" ]
+  grep -q 'Stack not compared' stderr.log
   grep -q 'could not scan for Flask' stderr.log
 }
 
-@test "B3: stored Flask + Node.js, Flask scan fails, Node.js really removed: a real difference in a scanned label is STALE (rc 1), the failed label is named as not compared" {
+@test "C3: Flask-only repo (no package.json), Flask scan fails: rc 0, no STALE" {
+  rm package.json
+  echo 'from flask import Flask' > src/app.py
+  init_ok
+  grep -qxF -- '- **Stack:** Flask' PROJECT.md
+  grep_shim
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  [ -z "$(grep 'STALE\|may be outdated' stdout.log stderr.log || true)" ]
+  grep -q 'Stack not compared' stderr.log
+}
+
+@test "C4: stored Flask + Node.js, Node.js removed, Flask scan fails: rc 0, no STALE (accepted trade-off), failure visible" {
   flask_init
   rm package.json
   grep_shim
   SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
-  [ "$rc" -eq 1 ]
-  grep -q 'Stack may be outdated' stdout.log stderr.log
-  grep -q 'not compared, scan failed for: Flask' stdout.log stderr.log
+  [ "$rc" -eq 0 ]
+  [ -z "$(grep 'STALE\|may be outdated' stdout.log stderr.log || true)" ]
+  grep -q 'Stack not compared' stderr.log
   grep -q 'could not scan for Flask' stderr.log
 }
 
-@test "B4: matching stack, no scan failure: up-to-date, rc 0" {
+@test "C5: matching stack, no scan failure: up-to-date, rc 0" {
   flask_init
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
   grep -q 'Stack is up-to-date' <<< "$output"
 }
 
-@test "B5: stored Node.js only, Django added, no scan failure: STALE, rc 1" {
+@test "C6: stored Node.js only, Django added, no scan failure: STALE, rc 1" {
   init_ok
   echo 'from django import x' > src/d.py
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'Stack may be outdated' <<< "$output"
+}
+
+@test "C7: matching stack with a read-only TMPDIR gives the same verdict as C5 (no temp file in --check)" {
+  flask_init
+  mkdir ro-tmp
+  chmod 555 ro-tmp
+  if [ -w ro-tmp ]; then skip "TMPDIR is writable (running as root)"; fi
+  TMPDIR="$PWD/ro-tmp" run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 0 ]
+  grep -q 'Stack is up-to-date' <<< "$output"
 }
 
 @test "B-INERT: a grep error line carrying escape text prints inert (no ESC from the path, control bytes stripped)" {
@@ -832,7 +856,7 @@ SH
 }
 
 @test "E-NPM-INJECT: an npm script key or value cannot add a marker, heading, fence or line break" {
-  printf '%s\n' '{"scripts":{"x":"a\n<!-- AUTO-GEN:END -->\n## Injected\r","y\nz":"b","t\tu\u001b":"c\td\u001be","n":42,"p":"q r s","b`c":"k"}}' > package.json
+  printf '%s\n' '{"scripts":{"x":"a\n<!-- AUTO-GEN:END -->\n## Injected\r","y\nz":"b","t\tu\u001b":"c\td\u001be","n":42,"p":"q r s","b`c":"k","v​w‮x﻿y":"m​n‮o﻿p"}}' > package.json
   init_ok
   [ -z "$(grep '^## Injected' PROJECT.md || true)" ]
   [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
@@ -847,6 +871,9 @@ SH
   # a backtick in a key cannot close the code span
   grep -qF -- "- \`npm run b'c\` → k" PROJECT.md
   [ -z "$(grep -P '\x1b' PROJECT.md || true)" ]
+  # U+200B, U+202E, U+FEFF (Cf) in key and value each become a space; none remain
+  grep -qF -- '- `npm run v w x y` → m n o p' PROJECT.md
+  [ -z "$(grep -F -e "$(printf '\xe2\x80\x8b')" -e "$(printf '\xe2\x80\xae')" -e "$(printf '\xef\xbb\xbf')" PROJECT.md || true)" ]
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 0 ]
   [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
