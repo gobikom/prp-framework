@@ -928,8 +928,10 @@ if [ -z "$_GITIGNORE_WARN" ]; then
         fi
     fi
     # A tracked .gitignore outranks the exclude: prove the rules take effect on every run, not
-    # only when this run wrote them. Exit 1 = not ignored; any other exit (e.g. 128, a path
-    # beyond a symlink) is "cannot verify", never "overridden".
+    # only when this run wrote them. Exit 1 = not ignored (overridden); any other non-zero exit
+    # (e.g. 128, a path beyond a symlink) is a "cannot verify" ledger entry. A symlinked .prp is
+    # skipped on purpose: it cannot be checked by pathspec and the .prp/ rule does not match a
+    # symlink (pre-existing, out of scope).
     if $_gi_tracked && ! $_gi_v1_tracked && [ -z "$_GITIGNORE_WARN" ]; then
         _gi_sentinels=".prp-output/state/x .prp-output/reviews/pr-1-round"
         if [ ! -L "$PROJECT_DIR/.prp" ] &&
@@ -941,6 +943,8 @@ if [ -z "$_GITIGNORE_WARN" ]; then
             git -C "$PROJECT_DIR" check-ignore -q -- "$_gi_s" 2>/dev/null || _gi_rc=$?
             if [ "$_gi_rc" -eq 1 ]; then
                 _gitignore_fail "tracked $GITIGNORE_FILE overrides $_gi_s — rule in $EXCLUDE_FILE has no effect"
+            elif [ "$_gi_rc" -ne 0 ]; then
+                _gitignore_fail "cannot verify $_gi_s is ignored: git check-ignore exit $_gi_rc"
             fi
         done
     fi
