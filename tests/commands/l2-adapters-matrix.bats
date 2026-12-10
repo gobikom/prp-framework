@@ -53,7 +53,7 @@ run_matrix() {
   fi
   if ! printf '%s\n' "$out" | grep -qx '1\.\.128'; then
     echo "expected TAP plan '1..128' for $file, got:" >&2
-    printf '%s\n' "$out" | head -5 >&2
+    printf '%s\n' "$out" >&2
     return 1
   fi
   if printf '%s\n' "$out" | grep -q '^not ok'; then
@@ -104,7 +104,7 @@ run_matrix() {
     prev_file=""
     for f in $EXPECTED_FILES; do
       [ -z "$f" ] && continue
-      cur="$(fence "$ROOT/$f" "$section")"
+      cur="$(fence "$ROOT/$f" "$section")" || return 1
       if [ -n "$prev_file" ] && [ "$cur" != "$prev" ]; then
         echo "fence mismatch for '$section': $f differs from $prev_file" >&2
         return 1
