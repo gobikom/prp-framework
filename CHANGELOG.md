@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+
+- Sandbox harness mounts (#337, #343): symlink hops of a staged install are walked the way the kernel resolves them, and every containment decision goes through one boundary-aware `_hop_under` (`/a/bc` is not under `/a/b`; trailing slashes normalised; relative input refused). A trailing-slash `--extra-ro-bind` destination now collides like the plain one. Pinned by a table unit test and a naive-prefix mutation test.
+
 ## [2.16.0] — 2026-12-10
 
 **Minimal-code ladder in prp-implement** — before writing code for each task, the implementer goes down a ladder (is it needed, is it already in the codebase, does stdlib or an existing dependency cover it, then the smallest change). The ladder shrinks only code the plan did not ask for: a planned task, AC or test is never silently dropped (one not implemented is reported as a deviation that reaches the reviewer), and security and robustness controls always count as needed, so they are never omitted to shrink a change. Review, gate, merger and safe-merge behaviour is unchanged. A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.

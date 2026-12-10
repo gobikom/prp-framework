@@ -23,8 +23,22 @@ _hop_view() {
   esac
 }
 
-# True when $1 == $2 or $1 is under $2.
-_hop_under() { [[ "$1" == "$2" || "$1" == "$2"/* ]]; }
+# Strip trailing slashes; the root "/" stays "/".
+_hop_norm() {
+  local p="$1"
+  while [[ "$p" == */ && "$p" != / ]]; do p=${p%/}; done
+  printf '%s' "$p"
+}
+
+# True when $1 == $2 or $1 is under $2. Boundary-aware (/a/bc is not under /a/b); both
+# arguments are normalised first; a relative argument is never "under" anything.
+_hop_under() {
+  local a b
+  a=$(_hop_norm "$1"); b=$(_hop_norm "$2")
+  [[ "$a" == /* && "$b" == /* ]] || return 1
+  [[ "$b" == / ]] && return 0
+  [[ "$a" == "$b" || "$a" == "$b"/* ]]
+}
 
 walk_harness_hops() {
   local cmd="$1" bin_path="$2" bin_dir="$3" pkg_root="$4"

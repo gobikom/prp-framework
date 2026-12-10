@@ -15,6 +15,8 @@ HARNESS="" BUNDLE="" AUTH_FILE="" PROBE=false TIMEOUT=300 NICE=10
 DEFAULT_NPROC=256
 ULIMIT_NPROC=""
 EXTRA_RO_BINDS=()
+# _hop_norm / _hop_under: the one containment helper (also used to normalise --extra-ro-bind dst).
+source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,7 +25,7 @@ while [[ $# -gt 0 ]]; do
     --timeout)      TIMEOUT="$2"; shift 2 ;; --nice) NICE="$2"; shift 2 ;;
     --ulimit-nproc) ULIMIT_NPROC="$2"; shift 2 ;;
     --extra-ro-bind) # src:dst — dst must be under $HOME/.claude/
-      local_src="${2%%:*}"; local_dst="${2#*:}"
+      local_src="${2%%:*}"; local_dst=$(_hop_norm "${2#*:}")
       [[ "$local_dst" == "$HOME/.claude/"* ]] || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
       EXTRA_RO_BINDS+=("$local_src" "$local_dst"); shift 2 ;;
     --) shift; break ;;
@@ -64,8 +66,6 @@ else
   bwrap_args+=(--ro-bind "$BUNDLE" /bundle)
 
   source "$(dirname "${BASH_SOURCE[0]}")/resolve-pkg-root.sh"
-  # Staged installs reach the binary through symlink hops outside the mounts (#337).
-  source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
 
   _mount_harness() {
     local cmd="$1"

@@ -3,7 +3,7 @@
 # boundary case B1-B12 of the plan. B13 (sibling invisible) is e2e in sandbox.bats.
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-HOPS="$REPO_ROOT/scripts/review/harness-hops.sh"
+HOPS="${HOPS:-$REPO_ROOT/scripts/review/harness-hops.sh}"
 
 setup() {
   TEST_TMPDIR="$(mktemp -d)"
@@ -198,8 +198,41 @@ $HOST/stage/X/bin/claude" ]
 $HOST/stage/X/bin/claude" ]
 }
 
-@test "HOPS-B16: no unbounded string-prefix glob decides containment in sandbox/hops scripts" {
-  run grep -nE '[!=]= "\$[a-z_]+"\*' "$REPO_ROOT/scripts/review/sandbox.sh" "$HOPS"
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
+@test "HOPS-B15p: _hop_under table (equal, child, name-prefix sibling, trailing slash, root, relative)" {
+  local row a b want
+  while IFS='|' read -r a b want; do
+    run bash -c 'source "$1"; _hop_under "$2" "$3"' _ "$HOPS" "$a" "$b"
+    if [ "$want" = 1 ]; then [ "$status" -eq 0 ] || { echo "want under: $a $b"; return 1; }
+    else [ "$status" -ne 0 ] || { echo "want not under: $a $b"; return 1; }; fi
+  done <<'T'
+/a/b|/a/b|1
+/a/b/c|/a/b|1
+/a/bc|/a/b|0
+/a/b|/a/bc|0
+/a/b/|/a/b|1
+/a/b|/a/b/|1
+/a/b//|/a/b/|1
+/a/b|/|1
+/|/|1
+/|/a|0
+a/b|/a|0
+/a/b|a|0
+T
+}
+
+@test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p and B14" {
+  local m="$TEST_TMPDIR/mut"; mkdir -p "$m"
+  cp "$REPO_ROOT/scripts/review/harness-hops.sh" "$m/harness-hops.sh"
+  python3 - "$m/harness-hops.sh" <<'P'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s2=re.sub(r'(?s)_hop_under\(\) \{.*?\n\}\n', '_hop_under() { [[ "$1" == "$2"* ]]; }\n', s, count=1)
+assert s2!=s; open(p,'w').write(s2)
+P
+  run env HOPS="$m/harness-hops.sh" bats -f 'HOPS-B15p' "$REPO_ROOT/tests/scripts/harness-hops.bats"
+  [ "$status" -ne 0 ]
+  # B14 (sandbox e2e) against the mutant
+  mkdir -p "$m/review"; cp "$REPO_ROOT"/scripts/review/*.sh "$m/review/"; cp "$m/harness-hops.sh" "$m/review/harness-hops.sh"
+  run env SANDBOX="$m/review/sandbox.sh" bats -f 'B14' "$REPO_ROOT/tests/scripts/sandbox.bats"
+  [ "$status" -ne 0 ]
 }

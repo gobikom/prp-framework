@@ -3,7 +3,7 @@
 # Tests Invariant 4: pass confinement.
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-SANDBOX="$REPO_ROOT/scripts/review/sandbox.sh"
+SANDBOX="${SANDBOX:-$REPO_ROOT/scripts/review/sandbox.sh}"
 
 setup() {
   TEST_TMPDIR="$(mktemp -d)"
@@ -473,6 +473,17 @@ _chain_refused() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"read-only or special mount"* ]]
   [[ "$output" != *FAKE-HARNESS-OK* ]]
+}
+@test "I4-chain: trailing-slash --extra-ro-bind destination still collides (B18)" {
+  _chain_host
+  export HOME="$TEST_TMPDIR/home"
+  mkdir -p "$HOME/.claude/extra" "$TEST_TMPDIR/x"
+  ln -s "$HOME/.claude/extra/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude.sh" "$HOME/.claude/extra/claude"
+  run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" \
+    --extra-ro-bind "$TEST_TMPDIR/x:$HOME/.claude/extra/" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"read-only or special mount"* ]]
 }
 @test "I4-chain: dangling intermediate hop fails closed at the not-found guard (B10)" {
   _chain_host
