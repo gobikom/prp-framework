@@ -662,8 +662,14 @@ SH
   export PATH="$PWD/.shim-bin:$PATH"
 }
 
-@test "G-STACK-SCAN-FAIL: each stack grep that errors warns and makes --check STALE (one arm per site)" {
+@test "G-STACK-SCAN-FAIL: a stack grep that errors warns (even under --quiet) but never changes the --check verdict (one arm per site)" {
   init_ok
+  # baseline: no failing scan
+  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
+  [ "$status" -eq 0 ]
+  grep -q 'Stack is up-to-date' <<< "$output"
+  [ -z "$(grep 'STALE' <<< "$output" || true)" ]
+  [ -z "$(grep 'could not scan for' <<< "$output" || true)" ]
   grep_shim
   local site label pattern
   for site in 'FastAPI|from fastapi' 'Flask|from flask' 'Django|from django' \
@@ -671,32 +677,69 @@ SH
     label=${site%%|*}
     pattern=${site#*|}
     SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
-    [ "$rc" -eq 1 ] || { echo "site $label: rc=$rc" >&2; return 1; }
+    # verdict is the baseline's: exit 0, not STALE
+    [ "$rc" -eq 0 ] || { echo "site $label: rc=$rc" >&2; return 1; }
     grep -q "could not scan for $label" stderr.log || { echo "site $label: no warning" >&2; return 1; }
-    grep -q 'PROJECT.md is STALE' stdout.log || { echo "site $label: not STALE" >&2; return 1; }
+    grep -q 'Permission denied' stderr.log || { echo "site $label: grep message dropped" >&2; return 1; }
+    [ -z "$(grep 'STALE' stdout.log || true)" ] || { echo "site $label: STALE" >&2; return 1; }
+    # no contradictory up-to-date line when a scan failed
+    [ -z "$(grep 'Stack is up-to-date' stdout.log stderr.log || true)" ] || { echo "site $label: up-to-date" >&2; return 1; }
+    grep -q 'could not be fully checked' stderr.log || { echo "site $label: no not-fully-checked note" >&2; return 1; }
+    # --quiet does not suppress the scan warning
+    SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "site $label quiet: rc=$rc" >&2; return 1; }
+    grep -q "could not scan for $label" stderr.log || { echo "site $label quiet: no warning" >&2; return 1; }
   done
-  # control: no failing scan -> Stack up-to-date, not STALE, no warning
-  run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
-  [ "$status" -eq 0 ]
-  grep -q 'Stack is up-to-date' <<< "$output"
-  ! grep -q 'STALE' <<< "$output"
-  ! grep -q 'could not scan for' <<< "$output"
 }
 
-@test "G-STACK-SCAN-FAIL-UPDATE: --update warns on stderr and still writes PROJECT.md" {
+@test "G-STACK-SCAN-FAIL-UPDATE: --update keeps the existing Stack line, exits 0, warns unconditionally" {
   init_ok
+  sed -i '/<!-- AUTO-GEN:BEGIN/,/<!-- AUTO-GEN:END -->/{s/^- \*\*Stack:\*\* .*/- **Stack:** Custom-Stack, Flask/}' PROJECT.md
   grep_shim
-  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >stdout.log 2>stderr.log
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -qxF -- '- **Stack:** Custom-Stack, Flask' PROJECT.md
+  [ "$(grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
   grep -q 'could not scan for Flask' stderr.log
-  ! grep -q 'could not scan for Flask' stdout.log
+  [ -z "$(grep 'could not scan for Flask' stdout.log || true)" ]
+  # under --quiet the warning still reaches stderr and the line is still kept
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Flask' stderr.log
+  grep -qxF -- '- **Stack:** Custom-Stack, Flask' PROJECT.md
 }
 
-@test "E-ROUTES-FAIL: a route scan that errors warns instead of reading as no routes" {
+@test "G-STACK-SCAN-FAIL-INIT: --init with a failed scan exits 0, writes the detected Stack and markers, warns" {
   grep_shim
-  SHIM_PATTERN='app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' \
-    bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
+  SHIM_PATTERN='from flask' bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
   [ -f PROJECT.md ]
-  grep -q 'could not scan for Express routes' stderr.log
+  grep -q '^- \*\*Stack:\*\* Node\.js' PROJECT.md
+  [ -z "$(grep 'auto-detected' PROJECT.md || true)" ]
+  [ "$(grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
+  grep -q 'could not scan for Flask' stderr.log
+}
+
+@test "E-ROUTES-FAIL: a route scan that errors warns (even under --quiet) instead of reading as no routes (Express and FastAPI)" {
+  grep_shim
+  local site label pattern
+  for site in 'Express|app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' \
+              'FastAPI|@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)'; do
+    label=${site%%|*}
+    pattern=${site#*|}
+    rm -f PROJECT.md
+    SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "site $label: rc=$rc" >&2; return 1; }
+    [ -f PROJECT.md ] || { echo "site $label: no PROJECT.md" >&2; return 1; }
+    grep -q "could not scan for $label routes" stderr.log || { echo "site $label: no warning" >&2; return 1; }
+    grep -q 'Permission denied' stderr.log || { echo "site $label: grep message dropped" >&2; return 1; }
+    rm -f PROJECT.md
+    SHIM_PATTERN="$pattern" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "site $label quiet: rc=$rc" >&2; return 1; }
+    grep -q "could not scan for $label routes" stderr.log || { echo "site $label quiet: no warning" >&2; return 1; }
+  done
 }
 
 @test "E-ROUTES-BIG: more route lines than a pipe buffer keep the first 20, no warning" {
@@ -704,17 +747,26 @@ SH
   for i in $(seq 1 3000); do printf 'app.get("/route-%s-padding-padding-padding", handler)\n' "$i"; done > api/routes.js
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
-  ! grep -q 'could not scan' <<< "$output"
+  [ -z "$(grep 'could not scan' <<< "$output" || true)" ]
   [ "$(grep -c 'app.get("/route-' PROJECT.md)" -eq 20 ]
 }
 
-@test "E-NPM-INJECT: an npm script value cannot add a marker or heading line" {
-  printf '%s\n' '{"scripts":{"x":"a\n<!-- AUTO-GEN:END -->\n## Injected\r","y\nz":"b"}}' > package.json
+@test "E-NPM-INJECT: an npm script key or value cannot add a marker, heading, fence or line break" {
+  printf '%s\n' '{"scripts":{"x":"a\n<!-- AUTO-GEN:END -->\n## Injected\r","y\nz":"b","t\tu\u001b":"c\td\u001be","n":42,"p":"q r s","b`c":"k"}}' > package.json
   init_ok
-  ! grep -q '^## Injected' PROJECT.md
+  [ -z "$(grep '^## Injected' PROJECT.md || true)" ]
   [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]
   grep -qF -- '- `npm run x` → a <!-- AUTO-GEN:END --> ## Injected' PROJECT.md
   grep -qF -- '- `npm run y z` → b' PROJECT.md
+  # tab and ESC become spaces, in key and value
+  grep -qF -- '- `npm run t u ` → c d e' PROJECT.md
+  # a non-string value is rendered on one line
+  grep -qF -- '- `npm run n` → 42' PROJECT.md
+  # U+2028/U+2029 become spaces
+  grep -qF -- '- `npm run p` → q r s' PROJECT.md
+  # a backtick in a key cannot close the code span
+  grep -qF -- "- \`npm run b'c\` → k" PROJECT.md
+  [ -z "$(grep -P '\x1b' PROJECT.md || true)" ]
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 0 ]
   [ "$(grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md)" -eq 1 ]

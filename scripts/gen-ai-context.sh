@@ -51,6 +51,9 @@ log_ok() { log "  ${GREEN}✓${NC} $1"; }
 # writes there — no call site adds its own redirect. Fatal refusals (log_fatal)
 # write stderr unconditionally: a refusal stays visible under --quiet too.
 log_warn() { $QUIET || echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
+# A scan error (stack, routes, npm scripts) is shown even under --quiet: it never
+# changes the --check verdict, so the warning is the only signal (#247, #248).
+log_warn_always() { echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
 log_err() { log "  ${RED}✗${NC} $1"; }
 log_fatal() { echo -e "  ${RED}✗${NC} $1" >&2; }
 
@@ -111,18 +114,21 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
 # ─────────────────────────────────────────────────
 # stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
 # scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
-# and sets scan_failed, never reads as "not found" (#248).
+# (unconditionally, with grep's own first stderr line) and sets scan_failed,
+# never reads as "not found" (#248).
 stack_scan() {
-    local rc=0
-    grep -rql $EXCL "$2" . --include="*.py" -m1 2>/dev/null || rc=$?
+    local rc=0 err first
+    err=$(grep -rql $EXCL "$2" . --include="*.py" -m1 2>&1 >/dev/null) || rc=$?
     case "$rc" in
         0) stack+=("$1") ;;
         1) ;;
-        *) log_warn "could not scan for $1 (grep exit $rc)"; scan_failed=1 ;;
+        *) first=${err%%$'\n'*}
+           log_warn_always "could not scan for $1 (grep exit $rc)${first:+: $first}"; scan_failed=1 ;;
     esac
 }
 
 # Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
+# Callers: --update keeps the stored Stack line, --check never turns STALE on it alone.
 detect_stack() {
     local stack=() scan_failed=0
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
@@ -339,8 +345,13 @@ detect_exports() {
 
     # FastAPI routes
     local fastapi_routes
-    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
-    [ "$rc" -ge 2 ] && log_warn "could not scan for FastAPI routes (grep exit $rc)"
+    local gerr first
+    gerr=$(mktemp) || return 1
+    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>"$gerr") || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        first=$(sed -n '1p' "$gerr")
+        log_warn_always "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
+    fi
     fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
         echo "### API Endpoints"
@@ -356,8 +367,12 @@ detect_exports() {
 
     # Express routes
     local express_routes
-    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
-    [ "$rc" -ge 2 ] && log_warn "could not scan for Express routes (grep exit $rc)"
+    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>"$gerr") || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        first=$(sed -n '1p' "$gerr")
+        log_warn_always "could not scan for Express routes (grep exit $rc)${first:+: $first}"
+    fi
+    rm -f "$gerr"
     express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
         echo "### API Endpoints"
@@ -383,10 +398,12 @@ detect_exports() {
     # Package.json scripts
     if [ -f "package.json" ]; then
         local scripts
-        # Control characters in a key or value become a space, so a script
-        # can never add its own line (marker, heading, fence) to PROJECT.md.
-        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[[:cntrl:]]"; " "))` → \(.value | tostring | gsub("[[:cntrl:]]"; " "))"' package.json 2>/dev/null) || rc=$?
-        [ "$rc" -ne 0 ] && log_warn "could not read package.json scripts (jq exit $rc)"
+        # Control characters and Unicode line/paragraph separators in a key or
+        # value become a space, so a script can never add its own line (marker,
+        # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
+        # cannot close the inline code span.
+        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
+        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             echo "### npm Scripts"
@@ -480,8 +497,22 @@ do_update() {
     after=$(sed -n "$((end + 1)),\$p" "$PROJECT_MD")
 
     # Generate new AUTO-GEN content
-    local stack entry_points context_map exports
-    stack=$(detect_stack) || true   # a failed scan already warned on stderr (#248)
+    local stack entry_points context_map exports stack_failed=0
+    stack=$(detect_stack) || stack_failed=1   # a failed scan already warned on stderr (#248)
+    if [ "$stack_failed" -eq 1 ]; then
+        # The partial result could drop a correct entry: keep the stored line
+        # (the template placeholder is not a stored line); exit stays 0.
+        local old_block old_line stack_prefix='- **Stack:** '
+        old_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
+        old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
+        case "$old_line" in
+            "$stack_prefix"*)
+                if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
+                    stack=${old_line#"$stack_prefix"}
+                    log_warn_always "Stack scan failed — kept the existing Stack line unchanged"
+                fi ;;
+        esac
+    fi
     entry_points=$(detect_entry_points)
     context_map=$(generate_context_map)
     exports=$(detect_exports)
@@ -575,7 +606,10 @@ do_check() {
     # actually reachable: marker text in prose cannot satisfy any of this.)
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
-        current_stack=$(detect_stack) || stale=1   # a failed stack scan is never fresh (#248)
+        local stack_failed=0
+        # A failed scan warns (never silent) but is not a STALE trigger: only a
+        # real content difference below can make --check red (#248).
+        current_stack=$(detect_stack) || stack_failed=1
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
@@ -587,7 +621,11 @@ do_check() {
             read -r begin end <<< "$span"
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
             if grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
-                log_ok "Stack is up-to-date"
+                if [ "$stack_failed" -eq 1 ]; then
+                    log_warn "Stack could not be fully checked (scan error — see warning above)"
+                else
+                    log_ok "Stack is up-to-date"
+                fi
             else
                 log_warn "Stack may be outdated (current: $current_stack)"
                 stale=1
