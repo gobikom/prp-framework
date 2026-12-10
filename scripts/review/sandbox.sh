@@ -15,24 +15,32 @@ HARNESS="" BUNDLE="" AUTH_FILE="" PROBE=false TIMEOUT=300 NICE=10
 DEFAULT_NPROC=256
 ULIMIT_NPROC=""
 EXTRA_RO_BINDS=()
-# _hop_norm / _hop_under: the one containment helper (also used to normalise --extra-ro-bind dst).
+# _hop_abs / _hop_under: path inputs (HOME, --extra-ro-bind dst, --auth-file) pass _hop_abs once,
+# here at parse time; containment decisions call _hop_under.
 source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
+
+HOME_ABS=$(_hop_abs "HOME" "${HOME-}") || exit 1
+CLAUDE_HOME="${HOME_ABS%/}/.claude"   # HOME=/ gives /.claude, allowed and tested
+
+# Every value-taking flag needs a value: an error: line, not bash's unbound-variable abort.
+_need_val() { [[ $2 -ge 2 ]] || { echo "error: $1 needs a value" >&2; exit 1; }; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --harness)      HARNESS="$2"; shift 2 ;; --bundle) BUNDLE="$2"; shift 2 ;;
-    --auth-file)    AUTH_FILE="$2"; shift 2 ;; --probe) PROBE=true; shift ;;
-    --timeout)      TIMEOUT="$2"; shift 2 ;; --nice) NICE="$2"; shift 2 ;;
-    --ulimit-nproc) ULIMIT_NPROC="$2"; shift 2 ;;
+    --harness)      _need_val "$1" $#; HARNESS="$2"; shift 2 ;;
+    --bundle)       _need_val "$1" $#; BUNDLE="$2"; shift 2 ;;
+    --auth-file)    _need_val "$1" $#; AUTH_FILE=$(_hop_abs "--auth-file" "$2") || exit 1; shift 2 ;;
+    --probe) PROBE=true; shift ;;
+    --timeout)      _need_val "$1" $#; TIMEOUT="$2"; shift 2 ;;
+    --nice)         _need_val "$1" $#; NICE="$2"; shift 2 ;;
+    --ulimit-nproc) _need_val "$1" $#; ULIMIT_NPROC="$2"; shift 2 ;;
     --extra-ro-bind) # src:dst — dst must be under $HOME/.claude/
-      local_src="${2%%:*}"; local_dst=$(_hop_norm "${2#*:}")
+      _need_val "$1" $#
+      local_src="${2%%:*}"
       # Non-canonical dst (//, /./, /../, trailing /. or /..) is refused: bwrap would resolve it
       # elsewhere than the string check sees (#337).
-      if [[ "$local_dst" == *'//'* || "$local_dst" == *'/./'* || "$local_dst" == *'/../'* \
-            || "$local_dst" == */. || "$local_dst" == */.. ]]; then
-        echo "error: --extra-ro-bind dst must be a canonical path (no //, /./ or /../)" >&2; exit 1
-      fi
-      { _hop_under "$local_dst" "$HOME/.claude" && [[ "$local_dst" != "$HOME/.claude" ]]; } \
+      local_dst=$(_hop_abs "--extra-ro-bind dst" "${2#*:}") || exit 1
+      { _hop_under "$local_dst" "$CLAUDE_HOME" && [[ "$local_dst" != "$CLAUDE_HOME" ]]; } \
         || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
       EXTRA_RO_BINDS+=("$local_src" "$local_dst"); shift 2 ;;
     --) shift; break ;;
