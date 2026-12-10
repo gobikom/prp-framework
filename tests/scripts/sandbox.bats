@@ -3,7 +3,7 @@
 # Tests Invariant 4: pass confinement.
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-SANDBOX="${SANDBOX:-$REPO_ROOT/scripts/review/sandbox.sh}"
+SANDBOX="${PRP_TEST_SANDBOX:-$REPO_ROOT/scripts/review/sandbox.sh}"
 
 setup() {
   TEST_TMPDIR="$(mktemp -d)"
@@ -484,6 +484,17 @@ _chain_refused() {
     --extra-ro-bind "$TEST_TMPDIR/x:$HOME/.claude/extra/" -- claude
   [ "$status" -eq 1 ]
   [[ "$output" == *"read-only or special mount"* ]]
+}
+@test "I4-chain: non-canonical or out-of-tree --extra-ro-bind destinations are refused (B19)" {
+  _chain_host
+  export HOME="$TEST_TMPDIR/home"
+  mkdir -p "$HOME/.claude/extra" "$TEST_TMPDIR/x"
+  local d
+  for d in "$HOME/.claude/../../etc" "$HOME/.claude/./x" "$HOME/.claude//x" "$HOME/.claude/x/.." "$HOME/.claude/" "$HOME/.claudex/x"; do
+    run "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$d" -- claude
+    [ "$status" -eq 1 ] || { echo "accepted: $d"; return 1; }
+    [[ "$output" == *"--extra-ro-bind dst must be"* ]] || { echo "wrong error for $d: $output"; return 1; }
+  done
 }
 @test "I4-chain: dangling intermediate hop fails closed at the not-found guard (B10)" {
   _chain_host

@@ -26,7 +26,14 @@ while [[ $# -gt 0 ]]; do
     --ulimit-nproc) ULIMIT_NPROC="$2"; shift 2 ;;
     --extra-ro-bind) # src:dst — dst must be under $HOME/.claude/
       local_src="${2%%:*}"; local_dst=$(_hop_norm "${2#*:}")
-      [[ "$local_dst" == "$HOME/.claude/"* ]] || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
+      # Non-canonical dst (//, /./, /../, trailing /. or /..) is refused: bwrap would resolve it
+      # elsewhere than the string check sees (#337).
+      if [[ "$local_dst" == *'//'* || "$local_dst" == *'/./'* || "$local_dst" == *'/../'* \
+            || "$local_dst" == */. || "$local_dst" == */.. ]]; then
+        echo "error: --extra-ro-bind dst must be a canonical path (no //, /./ or /../)" >&2; exit 1
+      fi
+      { _hop_under "$local_dst" "$HOME/.claude" && [[ "$local_dst" != "$HOME/.claude" ]]; } \
+        || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
       EXTRA_RO_BINDS+=("$local_src" "$local_dst"); shift 2 ;;
     --) shift; break ;;
     *) echo "error: unknown flag $1" >&2; exit 1 ;;

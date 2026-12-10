@@ -3,7 +3,7 @@
 # boundary case B1-B12 of the plan. B13 (sibling invisible) is e2e in sandbox.bats.
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-HOPS="${HOPS:-$REPO_ROOT/scripts/review/harness-hops.sh}"
+HOPS="${PRP_TEST_HOPS:-$REPO_ROOT/scripts/review/harness-hops.sh}"
 
 setup() {
   TEST_TMPDIR="$(mktemp -d)"
@@ -199,9 +199,11 @@ $HOST/stage/X/bin/claude" ]
 }
 
 @test "HOPS-B15p: _hop_under table (equal, child, name-prefix sibling, trailing slash, root, relative)" {
-  local row a b want
+  local a b want n=0
   while IFS='|' read -r a b want; do
-    run bash -c 'source "$1"; _hop_under "$2" "$3"' _ "$HOPS" "$a" "$b"
+    [[ "$want" == [01] ]] || { echo "bad row: $a|$b|$want"; return 1; }
+    n=$((n+1))
+    run bash -c 'source "$1"; _hop_under "$2" "$3"' _ "$HOPS" "$a" "$b" </dev/null
     if [ "$want" = 1 ]; then [ "$status" -eq 0 ] || { echo "want under: $a $b"; return 1; }
     else [ "$status" -ne 0 ] || { echo "want not under: $a $b"; return 1; }; fi
   done <<'T'
@@ -218,6 +220,7 @@ $HOST/stage/X/bin/claude" ]
 a/b|/a|0
 /a/b|a|0
 T
+  [ "$n" -eq 12 ]
 }
 
 @test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p and B14" {
@@ -229,10 +232,12 @@ p=sys.argv[1]; s=open(p).read()
 s2=re.sub(r'(?s)_hop_under\(\) \{.*?\n\}\n', '_hop_under() { [[ "$1" == "$2"* ]]; }\n', s, count=1)
 assert s2!=s; open(p,'w').write(s2)
 P
-  run env HOPS="$m/harness-hops.sh" bats -f 'HOPS-B15p' "$REPO_ROOT/tests/scripts/harness-hops.bats"
-  [ "$status" -ne 0 ]
+  run env PRP_TEST_HOPS="$m/harness-hops.sh" bats -f 'HOPS-B15p' "$REPO_ROOT/tests/scripts/harness-hops.bats"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"want not under: /a/bc /a/b"* ]]
   # B14 (sandbox e2e) against the mutant
   mkdir -p "$m/review"; cp "$REPO_ROOT"/scripts/review/*.sh "$m/review/"; cp "$m/harness-hops.sh" "$m/review/harness-hops.sh"
-  run env SANDBOX="$m/review/sandbox.sh" bats -f 'B14' "$REPO_ROOT/tests/scripts/sandbox.bats"
-  [ "$status" -ne 0 ]
+  run env PRP_TEST_SANDBOX="$m/review/sandbox.sh" bats -f 'B14' "$REPO_ROOT/tests/scripts/sandbox.bats"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not ok 1"* ]]
 }

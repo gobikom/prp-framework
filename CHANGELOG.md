@@ -35,7 +35,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 
-- Sandbox harness mounts (#337, #343): symlink hops of a staged install are walked the way the kernel resolves them, and every containment decision goes through one boundary-aware `_hop_under` (`/a/bc` is not under `/a/b`; trailing slashes normalised; relative input refused). A trailing-slash `--extra-ro-bind` destination now collides like the plain one. Pinned by a table unit test and a naive-prefix mutation test.
+- Sandbox harness mounts (#337, #343): symlink hops of a staged install are walked the way the kernel resolves them, and every containment decision goes through one boundary-aware `_hop_under` (`/a/bc` is not under `/a/b`; trailing slashes normalised; relative input refused). A trailing-slash `--extra-ro-bind` destination now collides like the plain one, and a non-canonical destination (`//`, `/./`, `/../`) or one outside `$HOME/.claude` is refused. Pinned by a table unit test and a naive-prefix mutation test.
 
 ## [2.16.0] — 2026-12-10
 
