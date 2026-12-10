@@ -38,6 +38,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 
+- Sandbox harness mounts (#337, #343): symlink hops of a staged install are walked the way the kernel resolves them, and every containment decision goes through one boundary-aware `_hop_under` (`/a/bc` is not under `/a/b`; trailing slashes normalised; relative input refused). A trailing-slash `--extra-ro-bind` destination now collides like the plain one, and a non-canonical destination (`//`, `/./`, `/../`) or one outside `$HOME/.claude` is refused. Pinned by a table unit test and a naive-prefix mutation test.
 - `install.sh` no longer edits a git-tracked `.gitignore`: the PRP rules go to the repo-local exclude (`<git-common-dir>/info/exclude`) and are verified with `git check-ignore` on every run (a check that cannot run is reported as "cannot verify"; a symlinked `.prp` is skipped on purpose, as pathspec cannot reach through it). A tracked file that overrides them, or holds v1 rules, is reported in the ledger instead of being rewritten. Whether the target is inside a repo is decided by walking up the physical path for a `.git` entry, never by a failing `git rev-parse` alone: a repo git cannot read (corrupt HEAD, dubious ownership) is reported as "cannot resolve the repo" and nothing is written. With a tracked `.gitignore` the rules are written only when installing from the repo root; a subdirectory target is refused with "run install from <toplevel>" (agent-devops#1521).
 
 ## [2.16.0] — 2026-12-10

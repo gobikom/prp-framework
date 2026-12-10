@@ -15,6 +15,8 @@ HARNESS="" BUNDLE="" AUTH_FILE="" PROBE=false TIMEOUT=300 NICE=10
 DEFAULT_NPROC=256
 ULIMIT_NPROC=""
 EXTRA_RO_BINDS=()
+# _hop_norm / _hop_under: the one containment helper (also used to normalise --extra-ro-bind dst).
+source "$(dirname "${BASH_SOURCE[0]}")/harness-hops.sh"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,8 +25,15 @@ while [[ $# -gt 0 ]]; do
     --timeout)      TIMEOUT="$2"; shift 2 ;; --nice) NICE="$2"; shift 2 ;;
     --ulimit-nproc) ULIMIT_NPROC="$2"; shift 2 ;;
     --extra-ro-bind) # src:dst — dst must be under $HOME/.claude/
-      local_src="${2%%:*}"; local_dst="${2#*:}"
-      [[ "$local_dst" == "$HOME/.claude/"* ]] || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
+      local_src="${2%%:*}"; local_dst=$(_hop_norm "${2#*:}")
+      # Non-canonical dst (//, /./, /../, trailing /. or /..) is refused: bwrap would resolve it
+      # elsewhere than the string check sees (#337).
+      if [[ "$local_dst" == *'//'* || "$local_dst" == *'/./'* || "$local_dst" == *'/../'* \
+            || "$local_dst" == */. || "$local_dst" == */.. ]]; then
+        echo "error: --extra-ro-bind dst must be a canonical path (no //, /./ or /../)" >&2; exit 1
+      fi
+      { _hop_under "$local_dst" "$HOME/.claude" && [[ "$local_dst" != "$HOME/.claude" ]]; } \
+        || { echo "error: --extra-ro-bind dst must be under \$HOME/.claude/" >&2; exit 1; }
       EXTRA_RO_BINDS+=("$local_src" "$local_dst"); shift 2 ;;
     --) shift; break ;;
     *) echo "error: unknown flag $1" >&2; exit 1 ;;
@@ -70,13 +79,23 @@ else
     local bin_path resolved bin_dir pkg_root
     bin_path="$(command -v "$cmd" 2>/dev/null)" || { echo "error: $cmd not found" >&2; exit 1; }
     [[ -x "$bin_path" ]] || { echo "error: $cmd not executable: $bin_path" >&2; exit 1; }
-    resolved="$(readlink -f "$bin_path")"
+    resolved="$(readlink -f "$bin_path")" \
+      || { echo "error: cannot resolve $bin_path" >&2; exit 1; }
     bin_dir="$(dirname "$bin_path")"
     pkg_root="$(resolve_pkg_root "$(dirname "$resolved")")" \
       || { echo "error: cannot resolve package root from $(dirname "$resolved")" >&2; exit 1; }
     bwrap_args+=(--ro-bind "$pkg_root" "$pkg_root")
     # Also bind the symlink's directory if different, so PATH entry works
-    [[ "$bin_dir" != "$pkg_root"* ]] && bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+    # Boundary-aware (_hop_under): a bare "$pkg_root"* glob would treat a name-prefix
+    # sibling (pkg/bin2 vs pkg/bin) as covered and leave it unmounted.
+    _hop_under "$bin_dir" "$pkg_root" || bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+    local dests=(/bundle /etc /run/systemd/resolve /proc /dev)
+    [[ -n "$AUTH_FILE" && -f "$AUTH_FILE" ]] && dests+=("$AUTH_FILE")
+    local j; for ((j=1; j<${#EXTRA_RO_BINDS[@]}; j+=2)); do dests+=("${EXTRA_RO_BINDS[$j]}"); done
+    walk_harness_hops "$cmd" "$bin_path" "$bin_dir" "$pkg_root" -- "${dests[@]}" || exit 1
+    for ((j=0; j<${#HOP_SYMLINKS[@]}; j+=2)); do
+      bwrap_args+=(--symlink "${HOP_SYMLINKS[$j]}" "${HOP_SYMLINKS[$((j+1))]}")
+    done
     bwrap_args+=(--setenv PATH "$bin_dir:/usr/bin:/usr/local/bin")
     if [[ -n "$AUTH_FILE" ]] && [[ -f "$AUTH_FILE" ]]; then
       bwrap_args+=(--ro-bind "$AUTH_FILE" "$AUTH_FILE")
