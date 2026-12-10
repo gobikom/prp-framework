@@ -51,12 +51,8 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     [ -d "$FRAMEWORK_DIR/adapters/claude-code-skills" ]
 }
 
-@test "claude-code-hooks adapter directory exists" {
-    [ -d "$FRAMEWORK_DIR/adapters/claude-code-hooks" ]
-}
-
-@test "ralph stop hook exists and is executable" {
-    [ -x "$FRAMEWORK_DIR/adapters/claude-code-hooks/prp-ralph-stop.sh" ]
+@test "no claude-code-hooks adapter directory or ralph stop hook remains" {
+    [ ! -e "$FRAMEWORK_DIR/adapters/claude-code-hooks/prp-ralph-stop.sh" ]
 }
 
 # ─────────────────────────────────────────────
@@ -134,11 +130,13 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
 }
 
 # ─────────────────────────────────────────────
-# 7. Install script registers ralph hook
+# 7. Install script removes the retired ralph hook (see ralph-cleanup.bats)
 # ─────────────────────────────────────────────
-@test "install.sh registers ralph stop hook" {
-    grep -q "ralph" "$INSTALL_SCRIPT"
+@test "install.sh cleans up the retired ralph hook and no longer registers it" {
+    grep -q "Removing retired prp-ralph artefacts" "$INSTALL_SCRIPT"
     grep -q "settings.local.json" "$INSTALL_SCRIPT"
+    run grep -E 'Registering Ralph|prp-ralph prp-ralph-cancel|ralph stop hook not registered' "$INSTALL_SCRIPT"
+    [ "$status" -ne 0 ]
 }
 
 @test "install.sh handles missing jq gracefully" {
@@ -167,8 +165,9 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     grep -q "install_files_into_dir.*claude-code-agents" "$INSTALL_SCRIPT"
 }
 
-@test "install.sh uses per-file install for hooks directory" {
-    grep -q "install_files_into_dir.*claude-code-hooks" "$INSTALL_SCRIPT"
+@test "install.sh no longer installs a hooks directory" {
+    run grep -q "claude-code-hooks" "$INSTALL_SCRIPT"
+    [ "$status" -ne 0 ]
 }
 
 @test "install.sh skips already-correct symlinks" {

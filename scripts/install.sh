@@ -76,7 +76,7 @@ echo ""
 # Auto-recover: restore agent/hook files if a previous buggy install converted
 # them from blobs to self-referencing symlinks (bash || && precedence bug).
 # Safe to run always — no-op if files are clean.
-for _dir in "adapters/claude-code-agents" "adapters/claude-code-hooks"; do
+for _dir in "adapters/claude-code-agents"; do
     if git -C "$FRAMEWORK_DIR" status --short "$_dir" 2>/dev/null | grep -q " T "; then
         echo -e "${YELLOW}⚠️  Restoring damaged files in $_dir (typechange detected)...${NC}"
         git -C "$FRAMEWORK_DIR" checkout -- "$_dir"
@@ -359,7 +359,7 @@ USED_COPY=false
 
 # Preset command definitions
 MINIMAL_CMDS="prp-plan prp-implement prp-review prp-review-agents prp-review-fix prp-commit prp-pr prp-run-all prp-cleanup"
-STANDARD_EXTRA="prp-debug prp-ralph prp-ralph-cancel prp-rollback prp-verify prp-done prp-prd prp-design prp-issue-investigate prp-issue-fix prp-qa prp-feature-review prp-feature-review-agents prp-project-context"
+STANDARD_EXTRA="prp-debug prp-rollback prp-verify prp-done prp-prd prp-design prp-issue-investigate prp-issue-fix prp-qa prp-feature-review prp-feature-review-agents prp-project-context"
 
 # Build install list based on preset
 CORE_CMDS="$MINIMAL_CMDS"
@@ -466,77 +466,71 @@ for skill_dir in "$FRAMEWORK_DIR/adapters/claude-code-skills"/*; do
     fi
 done
 
-# Install Claude Code Hooks (per-file install to preserve custom hooks)
-echo "→ Claude Code Hooks (.claude/hooks/)"
-if _ensure_dir "$PROJECT_DIR/.claude/hooks" "Claude Code Hooks not installed" allow-link-dir; then
-    _deliver install_files_into_dir "$FRAMEWORK_DIR/adapters/claude-code-hooks" "$PROJECT_DIR/.claude/hooks" "Claude Code Hooks"
-fi
-
-# Make ralph stop hook executable
-RALPH_HOOK="$PROJECT_DIR/.claude/hooks/prp-ralph-stop.sh"
-if [ -f "$RALPH_HOOK" ]; then
-    if _err=$(chmod +x "$RALPH_HOOK" 2>&1); then
-        echo -e "${GREEN}  ✅ Made prp-ralph-stop.sh executable${NC}"
-    else
-        echo -e "${YELLOW}  ⚠️  Could not set executable permission on prp-ralph-stop.sh${_err:+ ($_err)}${NC}" >&2
+# Remove the retired prp-ralph artefacts from an earlier install (prp-framework#209).
+# Only these exact paths are touched; every other hook, settings key and file is left as is.
+# Each action is logged; a failure is a ledger entry (never silent).
+echo "→ Removing retired prp-ralph artefacts"
+_RALPH_HOOK_REL=".claude/hooks/prp-ralph-stop.sh"
+_ralph_removed=false
+for _rp in \
+    "$PROJECT_DIR/$_RALPH_HOOK_REL" \
+    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph.md" \
+    "$PROJECT_DIR/.claude/commands/prp-core/prp-ralph-cancel.md" \
+    "$PROJECT_DIR/.codex/skills/prp-ralph" \
+    "$PROJECT_DIR/.codex/skills/prp-ralph-cancel" \
+    "$PROJECT_DIR/.thclaws/skills/prp-ralph" \
+    "$PROJECT_DIR/.thclaws/skills/prp-ralph-cancel"; do
+    if [ -e "$_rp" ] || [ -L "$_rp" ]; then
+        if _remove_path "$_rp" "retired ralph artefact not removed" dir; then
+            echo -e "${YELLOW}  🧹 Removed retired ralph artefact: ${_rp#"$PROJECT_DIR"/}${NC}"
+            _ralph_removed=true
+        fi
     fi
-fi
+done
 
-# Register ralph stop hook in settings.local.json
-echo "→ Registering Ralph stop hook in .claude/settings.local.json"
+# Drop the ralph Stop-hook entry from settings.local.json (exact command match only)
 SETTINGS_FILE="$PROJECT_DIR/.claude/settings.local.json"
-HOOK_CMD=".claude/hooks/prp-ralph-stop.sh"
-
-if ! command -v jq &>/dev/null; then
-    echo -e "${YELLOW}  ⚠️  jq not found — add ralph hook manually to .claude/settings.local.json:${NC}"
-    echo '     {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ".claude/hooks/prp-ralph-stop.sh"}]}]}}'
-else
-    if [ -L "$SETTINGS_FILE" ] || { [ -e "$SETTINGS_FILE" ] && [ ! -f "$SETTINGS_FILE" ]; }; then
+if [ -L "$SETTINGS_FILE" ] || { [ -e "$SETTINGS_FILE" ] && [ ! -f "$SETTINGS_FILE" ]; }; then
+    if grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then
         # A link (live or dangling) or non-regular file is never written through or replaced
-        _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE")" "ralph stop hook not registered"
-    elif [ -f "$SETTINGS_FILE" ]; then
-        # Check if hook already registered; a parse failure is a ledger entry, never an abort
+        _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE")" "ralph stop hook entry not removed"
+    fi
+elif [ -f "$SETTINGS_FILE" ] && grep -qF "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then
+    if ! command -v jq &>/dev/null; then
+        echo -e "${YELLOW}  ⚠️  jq not found — remove the ${_RALPH_HOOK_REL} Stop hook from .claude/settings.local.json by hand${NC}" >&2
+        _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (jq not found)" "ralph stop hook entry not removed"
+    else
         _jq_ok=true
-        EXISTING=$(jq -r '
-            .hooks.Stop[]?.hooks[]?
-            | select(.command == "'"$HOOK_CMD"'")
-            | .command
+        _has=$(jq -r --arg cmd "$_RALPH_HOOK_REL" '
+            if type == "object" and (.hooks | type) == "object" and (.hooks.Stop | type) == "array"
+               and any(.hooks.Stop[]; type == "object" and (.hooks | type) == "array"
+                       and any(.hooks[]; type == "object" and .command == $cmd))
+            then "yes" else "no" end
         ' "$SETTINGS_FILE" 2>&1) || _jq_ok=false
         if ! $_jq_ok; then
-            _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (not valid JSON: ${EXISTING})" "ralph stop hook not registered"
-        elif [ -n "$EXISTING" ]; then
-            echo -e "${GREEN}  ✅ Ralph stop hook already registered${NC}"
-        else
-            # Merge into existing settings
-            _jq_ok=true
-            _merged=$(jq --arg cmd "$HOOK_CMD" '
-                .hooks.Stop = ((.hooks.Stop // []) + [
-                    {"hooks": [{"type": "command", "command": $cmd}]}
-                ])
+            _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (not valid JSON: ${_has})" "ralph stop hook entry not removed"
+        elif [ "$_has" = "yes" ]; then
+            _merged=$(jq --arg cmd "$_RALPH_HOOK_REL" '
+                .hooks.Stop |= [ .[]
+                    | if type == "object" and (.hooks | type) == "array"
+                         and any(.hooks[]; type == "object" and .command == $cmd)
+                      then (.hooks |= map(select((type == "object" and .command == $cmd) | not)))
+                           | select((.hooks | length) > 0)
+                      else . end ]
+                | if (.hooks.Stop | length) == 0 then del(.hooks.Stop) else . end
+                | if (.hooks | length) == 0 then del(.hooks) else . end
             ' "$SETTINGS_FILE" 2>&1) || _jq_ok=false
             jq -e 'type == "object"' >/dev/null 2>&1 <<<"$_merged" || _jq_ok=false
             if ! $_jq_ok; then
-                _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (jq: ${_merged})" "ralph stop hook not registered"
-            elif _write_file "$SETTINGS_FILE" "ralph stop hook" <<<"$_merged"; then
-                echo -e "${GREEN}  ✅ Registered ralph stop hook in settings.local.json${NC}"
+                _ledger_add "$SETTINGS_FILE" "$(_path_state "$SETTINGS_FILE") (jq: ${_merged})" "ralph stop hook entry not removed"
+            elif _write_file "$SETTINGS_FILE" "ralph stop hook removal" <<<"$_merged"; then
+                echo -e "${YELLOW}  🧹 Removed ralph Stop hook entry from .claude/settings.local.json${NC}"
+                _ralph_removed=true
             fi
-        fi
-    else
-        # Create new settings file
-        _jq_ok=true
-        _merged=$(jq -n --arg cmd "$HOOK_CMD" '{
-            "hooks": {
-                "Stop": [{"hooks": [{"type": "command", "command": $cmd}]}]
-            }
-        }' 2>&1) || _jq_ok=false
-        jq -e 'type == "object"' >/dev/null 2>&1 <<<"$_merged" || _jq_ok=false
-        if ! $_jq_ok; then
-            _ledger_add "$SETTINGS_FILE" "absent (jq: ${_merged})" "ralph stop hook not registered"
-        elif _write_file "$SETTINGS_FILE" "ralph stop hook" <<<"$_merged"; then
-            echo -e "${GREEN}  ✅ Created settings.local.json with ralph stop hook${NC}"
         fi
     fi
 fi
+$_ralph_removed || echo -e "${GREEN}  ✅ No retired ralph artefacts found${NC}"
 
 # Install Claude Code Plugin metadata
 echo "→ Claude Code Plugin (.claude-plugin/)"
@@ -665,7 +659,7 @@ fi
 echo ""
 echo "📁 Creating runtime artifact directories..."
 _n0=$LEDGER_N
-for _d in prds/drafts designs plans/completed reports reviews debug issues/completed ralph-archives; do
+for _d in prds/drafts designs plans/completed reports reviews debug issues/completed; do
     _ensure_dir "$PROJECT_DIR/.prp-output/$_d" ".prp-output/$_d not created" || true
 done
 if [ "$LEDGER_N" -eq "$_n0" ]; then
@@ -1072,16 +1066,16 @@ echo "  Claude Code (/prp-core:*):"
 printf "    %-14s %s\n" "Development:" "prd, design, plan, implement, commit, pr"
 printf "    %-14s %s\n" "Review:" "review, review-fix, review-agents, feature-review, feature-review-agents"
 printf "    %-14s %s\n" "Debug/Issue:" "debug, issue-investigate, issue-fix"
-printf "    %-14s %s\n" "Automation:" "ralph, ralph-cancel, rollback, cleanup, run-all"
+printf "    %-14s %s\n" "Automation:" "rollback, cleanup, run-all"
 echo ""
 echo "  Claude Code Marketing (/prp-mkt:*): landing, demo, pitch, competitor"
 echo "  Claude Code Bot (/prp-bot:*): intent, flow, prompt-eng, voice-ux, integration"
 echo ""
 echo "  Other tools:"
-printf "    %-14s %s\n" "Codex:" "\$prp-plan, \$prp-implement, \$prp-debug, \$prp-ralph, etc."
-printf "    %-14s %s\n" "OpenCode:" "/prp:plan, /prp:implement, /prp:debug, /prp:ralph, etc."
-printf "    %-14s %s\n" "Gemini:" "/prp:plan, /prp:implement, /prp:debug, /prp:ralph, etc."
-printf "    %-14s %s\n" "Antigravity:" "/prp-plan, /prp-implement, /prp-debug, /prp-ralph, etc."
+printf "    %-14s %s\n" "Codex:" "\$prp-plan, \$prp-implement, \$prp-debug, etc."
+printf "    %-14s %s\n" "OpenCode:" "/prp:plan, /prp:implement, /prp:debug, etc."
+printf "    %-14s %s\n" "Gemini:" "/prp:plan, /prp:implement, /prp:debug, etc."
+printf "    %-14s %s\n" "Antigravity:" "/prp-plan, /prp-implement, /prp-debug, etc."
 printf "    %-14s %s\n" "Kimi/Generic:" "Use natural language (see AGENTS.md)"
 echo ""
 echo "Documentation: $FRAMEWORK_DIR/docs/"

@@ -7,7 +7,8 @@
 # Usage: prp-run-all-state.sh <command> [args]
 #
 # Commands:
-#   create <feature> [use_ralph] [ralph_max_iter] [fix_severity] [skip_review] [no_pr]
+#   create <feature> [ignored] [ignored] [fix_severity] [skip_review] [no_pr]
+#          (args 3-4 are kept for older callers and ignored; ralph was removed, prp-framework#209)
 #          (state also initializes: pending_skipped=false, all_skipped=false, skipped_count=0)
 #   update-step <step_number> <step_name> <result>
 #   get-step        — prints current step number
@@ -53,8 +54,6 @@ set_frontmatter_value() {
 case "$1" in
     create)
         local_feature="${2:-unnamed}"
-        local_use_ralph="${3:-false}"
-        local_ralph_max_iter="${4:-10}"
         local_fix_severity="${5:-critical,high,medium,suggestion}"
         local_skip_review="${6:-false}"
         local_no_pr="${7:-false}"
@@ -70,8 +69,6 @@ plan_path: ""
 branch: ""
 pr_number: ""
 review_artifact: ""
-use_ralph: ${local_use_ralph}
-ralph_max_iter: ${local_ralph_max_iter}
 fix_severity: "${local_fix_severity}"
 skip_review: ${local_skip_review}
 no_pr: ${local_no_pr}

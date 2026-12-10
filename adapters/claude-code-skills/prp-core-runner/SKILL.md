@@ -16,7 +16,7 @@ When the user requests to implement a feature using the PRP workflow or wants en
    - Fetch issue context (if `--issue` provided) with smart plan detection
    - Create a conventional git branch
    - Generate implementation plan (or skip for small issues)
-   - Execute the implementation (or ralph loop with `--ralph` flag)
+   - Execute the implementation
    - Create atomic git commit
    - Create pull request (skip with `--no-pr`)
    - Run multi-agent review with fix loop until 0 issues (skip with `--skip-review`)
@@ -38,8 +38,6 @@ When the user requests to implement a feature using the PRP workflow or wants en
 | `--prp-path <path>` | Skip plan creation, use existing plan |
 | `--skip-plan` | Select from available plans instead of creating new one |
 | `--fast` | Fast-track plan (lighter codebase analysis) |
-| `--ralph` | Use autonomous ralph loop for implementation |
-| `--ralph-max-iter N` | Set max ralph iterations (default: 10) |
 | `--skip-review` | Skip review step |
 | `--no-pr` | Skip PR and review steps |
 | `--resume` | Resume from last failed step |
@@ -77,21 +75,14 @@ Assistant: I'll run the full autonomous PRP lifecycle.
 [Invokes: /prp-core:prp-run-all --issue 42 --merge --no-interact]
 ```
 
-**Example 4: Using ralph mode**
-```
-User: "Implement payment processing with PRP, use ralph mode"
-Assistant: I'll run the full PRP workflow with ralph mode for autonomous implementation.
-[Invokes: /prp-core:prp-run-all Implement payment processing --ralph]
-```
-
-**Example 5: Resuming interrupted workflow**
+**Example 4: Resuming interrupted workflow**
 ```
 User: "Resume the PRP workflow that was interrupted"
 Assistant: I'll resume the PRP workflow from where it left off.
 [Invokes: /prp-core:prp-run-all --resume]
 ```
 
-**Example 6: Dry run preview**
+**Example 5: Dry run preview**
 ```
 User: "Show me what PRP would do for adding dark mode"
 Assistant: I'll preview the PRP workflow without executing.

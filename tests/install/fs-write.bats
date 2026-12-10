@@ -40,7 +40,7 @@ assert_ledger() {
     run install_prp
     [ "$status" -eq 0 ]
     [[ "$output" != *'not installed'* ]]
-    for d in .claude/agents .claude/skills .claude/hooks .claude-plugin .codex/skills .opencode/commands \
+    for d in .claude/agents .claude/skills .claude-plugin .codex/skills .opencode/commands \
              .gemini/commands .agents/workflows .thclaws/skills scripts .prp-output/prds/drafts \
              .prp-output/plans/completed .prp-output/issues/completed .prp/scripts; do
         [ -d "$project/$d" ] || return 1
@@ -94,10 +94,10 @@ assert_ledger() {
 }
 
 @test "B3-mk-all a dangling link at EACH mkdir parent: exit 1, path named, later steps ran, stamp unchanged" {
-    local blocked=(.claude/agents .claude/skills .claude/hooks .claude-plugin .codex/skills .opencode/commands
+    local blocked=(.claude/agents .claude/skills .claude-plugin .codex/skills .opencode/commands
         .gemini/commands .agents/workflows .thclaws/skills scripts .prp-output/prds/drafts .prp-output/designs
         .prp-output/plans/completed .prp-output/reports .prp-output/reviews .prp-output/debug
-        .prp-output/issues/completed .prp-output/ralph-archives .prp/scripts .claude)
+        .prp-output/issues/completed .prp/scripts .claude)
     local p stamp
     for p in "${blocked[@]}"; do
         rm -rf "$project"; mkdir -p "$project"
@@ -226,32 +226,41 @@ assert_content_ledger() {
     [ "$(cat "$project/.claude/prp-version")" = "$version" ]
 }
 
-@test "B10a invalid settings.local.json: byte-unchanged, one ledger line, every later step still runs" {
+@test "B10a invalid settings.local.json that names the ralph hook: byte-unchanged, one ledger line, every later step still runs" {
     command -v jq >/dev/null || skip "jq not installed"
-    mkdir -p "$project/.claude"; printf '{bad' > "$project/.claude/settings.local.json"
+    mkdir -p "$project/.claude"; printf '{bad .claude/hooks/prp-ralph-stop.sh' > "$project/.claude/settings.local.json"
     run install_inject
     assert_content_ledger "$project/.claude/settings.local.json"
     [[ "$output" == *'not valid JSON'* ]]
-    [ "$(cat "$project/.claude/settings.local.json")" = '{bad' ]
+    [ "$(cat "$project/.claude/settings.local.json")" = '{bad .claude/hooks/prp-ralph-stop.sh' ]
     grep -q 'PRP' "$project/CLAUDE.md"
     [ "$(cat "$project/.claude/prp-version")" = "$version" ]
     [ -z "$(find "$project/.claude" -name '.prp-tmp.*' 2>/dev/null)" ]
 }
 
-@test "B10b a dangling settings.local.json link is refused; nothing is created at its target" {
+@test "B10a2 invalid settings.local.json without the ralph hook is not touched and not a failure" {
+    command -v jq >/dev/null || skip "jq not installed"
+    mkdir -p "$project/.claude"; printf '{bad' > "$project/.claude/settings.local.json"
+    run install_prp
+    [ "$status" -eq 0 ]
+    [ "$(cat "$project/.claude/settings.local.json")" = '{bad' ]
+}
+
+@test "B10b a dangling settings.local.json link is left alone; nothing is created at its target" {
     command -v jq >/dev/null || skip "jq not installed"
     mkdir -p "$project/.claude" "$BATS_TEST_TMPDIR/outside"
     ln -s "$BATS_TEST_TMPDIR/outside/s.json" "$project/.claude/settings.local.json"
     run install_prp
-    assert_content_ledger "$project/.claude/settings.local.json"
+    [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/outside/s.json" ]
     [ -L "$project/.claude/settings.local.json" ]
 }
 
-@test "B10c a settings.local.json link to an outside JSON file is refused; the outside file is unchanged" {
+@test "B10c a settings.local.json link to an outside file holding the ralph entry is refused; the outside file is unchanged" {
     command -v jq >/dev/null || skip "jq not installed"
     mkdir -p "$project/.claude" "$BATS_TEST_TMPDIR/outside"
-    printf '{"a":1}\n' > "$BATS_TEST_TMPDIR/outside/s.json"; cp "$BATS_TEST_TMPDIR/outside/s.json" "$BATS_TEST_TMPDIR/s.orig"
+    printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":".claude/hooks/prp-ralph-stop.sh"}]}]}}\n' > "$BATS_TEST_TMPDIR/outside/s.json"
+    cp "$BATS_TEST_TMPDIR/outside/s.json" "$BATS_TEST_TMPDIR/s.orig"
     ln -s "$BATS_TEST_TMPDIR/outside/s.json" "$project/.claude/settings.local.json"
     run install_prp
     assert_content_ledger "$project/.claude/settings.local.json"
@@ -283,16 +292,15 @@ assert_content_ledger() {
     [ "$(cat "$project/.claude/prp-preset")" = minimal ]
 }
 
-@test "B13 happy path: settings created and merged through _write_file, no temp left, mode kept, exit 0" {
-    command -v jq >/dev/null || skip "jq not installed"
+@test "B13 install creates no settings.local.json and leaves an existing one byte- and mode-identical, exit 0" {
     run install_prp
     [ "$status" -eq 0 ]
-    jq -e '.hooks.Stop[0].hooks[0].command == ".claude/hooks/prp-ralph-stop.sh"' "$project/.claude/settings.local.json" >/dev/null
-    [ -z "$(find "$project" -name '.prp-tmp.*' 2>/dev/null)" ]
+    [ ! -e "$project/.claude/settings.local.json" ]
     printf '{"keep":true}\n' > "$project/.claude/settings.local.json"; chmod 640 "$project/.claude/settings.local.json"
+    cp "$project/.claude/settings.local.json" "$BATS_TEST_TMPDIR/s.orig"
     run install_prp
     [ "$status" -eq 0 ]
-    jq -e '.keep == true and (.hooks.Stop | length) == 1' "$project/.claude/settings.local.json" >/dev/null
+    cmp "$project/.claude/settings.local.json" "$BATS_TEST_TMPDIR/s.orig"
     [ "$(stat -c %a "$project/.claude/settings.local.json")" = 640 ]
     [ -z "$(find "$project" -name '.prp-tmp.*' 2>/dev/null)" ]
 }

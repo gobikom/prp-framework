@@ -33,8 +33,6 @@ $prp-{command} args    # พร้อม arguments
 | `$prp-design` | Technical design document |
 | `$prp-plan` | Implementation plan (`--fast` for simple changes) |
 | `$prp-implement` | Execute plan (one-shot) |
-| `$prp-ralph` | Autonomous loop จนกว่า validations จะผ่าน |
-| `$prp-ralph-cancel` | Cancel active ralph loop |
 | `$prp-commit` | Smart staging + conventional commit |
 | `$prp-pr` | Create pull request |
 
@@ -76,7 +74,7 @@ $prp-pr
 ### Full Auto: run-all
 
 ```bash
-$prp-run-all Add JWT auth --ralph
+$prp-run-all Add JWT auth
 ```
 
 ### Debug: Investigate -> Fix
@@ -107,11 +105,10 @@ $prp-review-fix 25
 
 | Feature | Claude Code | Codex |
 |---------|------------|-------|
-| Commands | 19 | 17 |
+| Commands | 17 | 15 |
 | Review architecture | Multi-agent (dispatch via Task tool) | Multi-pass (sequential, same quality) |
 | Command format | `/prp-core:command` | `$prp-command` |
 | Storage | `.claude/commands/` | `.codex/skills/` |
-| Hooks | Ralph stop hook | ไม่มี |
 | Namespaces | 3 (core, mkt, bot) | 1 (prp) |
 
 ## Cross-Adapter Comparison

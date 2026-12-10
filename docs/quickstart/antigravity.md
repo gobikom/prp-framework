@@ -33,8 +33,6 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-design` | Technical design document |
 | `/prp-plan` | Implementation plan (`--fast` for simple changes) |
 | `/prp-implement` | Execute plan (one-shot) |
-| `/prp-ralph` | Autonomous loop จนกว่า validations จะผ่าน |
-| `/prp-ralph-cancel` | Cancel active ralph loop |
 | `/prp-commit` | Smart staging + conventional commit |
 | `/prp-pr` | Create pull request |
 
@@ -76,7 +74,7 @@ cd .prp && ./scripts/install.sh && cd ..
 ### Full Auto: run-all
 
 ```bash
-/prp-run-all Add JWT auth --ralph
+/prp-run-all Add JWT auth
 ```
 
 ### Debug: Investigate -> Fix
@@ -108,12 +106,11 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Feature | Claude Code | Antigravity |
 |---------|------------|-------------|
-| Commands | 19 | 17 |
+| Commands | 17 | 15 |
 | Parallel agents | review-agents, feature-review-agents | review-agents, feature-review-agents (if Agent tool supported) |
 | Command format | `/prp-core:command` | `/prp-command` |
 | Storage | `.claude/commands/` | `.agents/workflows/prp/` |
 | File format | `.md` | `.md` |
-| Hooks | Ralph stop hook | ไม่มี |
 | Namespaces | 3 (core, mkt, bot) | 1 (prp) |
 
 ## Differences from Other Adapters

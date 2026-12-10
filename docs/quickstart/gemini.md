@@ -33,8 +33,6 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp:design` | Technical design document |
 | `/prp:plan` | Implementation plan (`--fast` for simple changes) |
 | `/prp:implement` | Execute plan (one-shot) |
-| `/prp:ralph` | Autonomous loop จนกว่า validations จะผ่าน |
-| `/prp:ralph-cancel` | Cancel active ralph loop |
 | `/prp:commit` | Smart staging + conventional commit |
 | `/prp:pr` | Create pull request |
 
@@ -92,7 +90,7 @@ content = "..."   # Canonical prompt content
 ### Full Auto: run-all
 
 ```bash
-/prp:run-all Add JWT auth --ralph
+/prp:run-all Add JWT auth
 ```
 
 ### Debug: Investigate -> Fix
@@ -124,12 +122,11 @@ content = "..."   # Canonical prompt content
 
 | Feature | Claude Code | Gemini CLI |
 |---------|------------|------------|
-| Commands | 19 | 17 |
+| Commands | 17 | 15 |
 | Parallel agents | review-agents, feature-review-agents | review-agents, feature-review-agents (if Agent tool supported) |
 | Command format | `/prp-core:command` | `/prp:command` |
 | Storage | `.claude/commands/` | `.gemini/commands/prp/` |
 | File format | `.md` | `.toml` |
-| Hooks | Ralph stop hook | ไม่มี |
 | Namespaces | 3 (core, mkt, bot) | 1 (prp) |
 
 ## Cross-Adapter Comparison
