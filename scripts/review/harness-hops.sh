@@ -8,26 +8,35 @@
 # Returns 1 with one "error: <cmd> ..." line on stderr when the chain cannot resolve inside
 # the sandbox exactly as it does on the host.
 #
+# Invariant: every path that reaches a containment decision passes through _hop_abs once, at
+# parse/setup time; every containment decision (_hop_view's mapping test included) is _hop_under
+# on such values; no case glob or == prefix test decides containment.
 # Invariant: every symlink the kernel follows inside the sandbox resolves to the same physical
 # file as on the host. A hop under an existing mount keeps its original target and must have
 # lexical == physical resolution (the kernel resolves ".." physically, after following a
 # symlinked directory); any other hop is recreated pointing at its canonical physical target.
-
-# Map a lexical path through the sandbox's own top-level symlinks (mirrors _common_mounts).
-_hop_view() {
-  case "$1" in
-    /bin|/bin/*) echo "/usr$1" ;;
-    /lib|/lib/*) echo "/usr$1" ;;
-    /lib64|/lib64/*) if [[ -d /usr/lib64 ]]; then echo "/usr$1"; else echo "$1"; fi ;;
-    *) echo "$1" ;;
-  esac
-}
 
 # Strip trailing slashes; the root "/" stays "/".
 _hop_norm() {
   local p="$1"
   while [[ "$p" == */ && "$p" != / ]]; do p=${p%/}; done
   printf '%s' "$p"
+}
+
+# The ONE entry point for a path that will reach a containment decision (HOME, --extra-ro-bind
+# dst, --auth-file, a hop's physical target). Refuses an empty, relative or non-canonical path
+# (no //, /./, /../, trailing /. or /.., no newline) with an "error:" line and rc 1; otherwise
+# prints _hop_norm of it. Call it once, at parse or setup time: _hop_under then only ever sees
+# values that have passed here (or realpath -m -s output).
+_hop_abs() {
+  local what="$1" p="${2-}" n
+  n=$(_hop_norm "$p")
+  if [[ -z "$p" || "$p" != /* || "$p" == *$'\n'* || "$n" == *'//'* || "$n" == *'/./'* \
+        || "$n" == *'/../'* || "$n" == */. || "$n" == */.. ]]; then
+    printf 'error: %s must be a canonical absolute path (no empty, relative, //, /./, /../ or newline): %q\n' "$what" "$p" >&2
+    return 1
+  fi
+  printf '%s' "$n"
 }
 
 # True when $1 == $2 or $1 is under $2. Boundary-aware (/a/bc is not under /a/b); both
@@ -40,6 +49,14 @@ _hop_under() {
   [[ "$a" == "$b" || "$a" == "$b"/* ]]
 }
 
+# Map a lexical path through the sandbox's own top-level symlinks (mirrors _common_mounts).
+# Containment goes through _hop_under, never a glob (/binx is not under /bin).
+_hop_view() {
+  if _hop_under "$1" /bin || _hop_under "$1" /lib; then echo "/usr$1"
+  elif _hop_under "$1" /lib64 && [[ -d /usr/lib64 ]]; then echo "/usr$1"
+  else echo "$1"; fi
+}
+
 walk_harness_hops() {
   local cmd="$1" bin_path="$2" bin_dir="$3" pkg_root="$4"
   shift 4
@@ -47,7 +64,7 @@ walk_harness_hops() {
   local dests=("$@")
   HOP_SYMLINKS=()
   local covered=(/usr "$pkg_root" "$bin_dir")
-  local loc="$bin_path" n=0 target dir next lex pdir phys c d hit
+  local loc="$bin_path" n=0 target dir next lex lv pdir phys c d hit
   while [[ -L "$loc" ]]; do
     if (( ++n > 40 )); then
       echo "error: $cmd symlink chain too long" >&2; return 1
@@ -61,8 +78,10 @@ walk_harness_hops() {
       || { echo "error: $cmd cannot resolve $(dirname -- "$next")" >&2; return 1; }
     phys="$pdir/$(basename -- "$next")"
     [[ "$pdir" == / ]] && phys="/$(basename -- "$next")"
+    phys=$(_hop_abs "$cmd hop target" "$phys") || return 1
+    lv=$(_hop_view "$loc")
     hit=false
-    for c in "${covered[@]}"; do _hop_under "$loc" "$c" && { hit=true; break; }; done
+    for c in "${covered[@]}"; do _hop_under "$lv" "$c" && { hit=true; break; }; done
     if $hit; then
       if [[ "$lex" != "$phys" ]]; then
         echo "error: $cmd symlink hop $loc targets $target, which resolves differently inside the sandbox (symlinked directory or .. in path); not mounted" >&2
@@ -79,8 +98,9 @@ walk_harness_hops() {
     fi
     loc="$phys"
   done
+  lv=$(_hop_view "$loc")
   hit=false
-  for c in "${covered[@]}"; do _hop_under "$loc" "$c" && { hit=true; break; }; done
+  for c in "${covered[@]}"; do _hop_under "$lv" "$c" && { hit=true; break; }; done
   if ! $hit; then
     echo "error: $cmd resolves outside the mounted package ($loc)" >&2
     return 1

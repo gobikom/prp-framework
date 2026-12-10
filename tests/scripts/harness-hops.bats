@@ -198,7 +198,7 @@ $HOST/stage/X/bin/claude" ]
 $HOST/stage/X/bin/claude" ]
 }
 
-@test "HOPS-B15p: _hop_under table (equal, child, name-prefix sibling, trailing slash, root, relative)" {
+@test "HOPS-B15p: _hop_under table (equal, child, name-prefix sibling, trailing slash, root, relative, empty)" {
   local a b want n=0
   while IFS='|' read -r a b want; do
     [[ "$want" == [01] ]] || { echo "bad row: $a|$b|$want"; return 1; }
@@ -219,11 +219,80 @@ $HOST/stage/X/bin/claude" ]
 /|/a|0
 a/b|/a|0
 /a/b|a|0
+|/a|0
+/a|(empty)|0
 T
-  [ "$n" -eq 12 ]
+  [ "$n" -eq 14 ]
 }
 
-@test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p and B14" {
+@test "HOPS-B15a: _hop_abs refuses empty, relative, non-canonical and newline paths with error: and rc 1" {
+  local a want n=0
+  while IFS='|' read -r a want; do
+    n=$((n+1))
+    [ "$a" = "(empty)" ] && a=""
+    run bash -c 'source "$1"; _hop_abs T "$2"' _ "$HOPS" "$a" </dev/null
+    if [ "$want" = ok ]; then
+      [ "$status" -eq 0 ] || { echo "refused: $a"; return 1; }
+      [[ "$output" != *error:* ]] || { echo "error on accept: $a"; return 1; }
+    else
+      [ "$status" -eq 1 ] || { echo "rc=$status for: $a"; return 1; }
+      [[ "$output" == "error: T must be"* ]] || { echo "no error line for: $a: $output"; return 1; }
+    fi
+  done <<'T'
+/a/b|ok
+/a/b/|ok
+/|ok
+(empty)|bad
+rel/x|bad
+./x|bad
+/a/./b|bad
+/a/../b|bad
+/a/b/..|bad
+/a/b/.|bad
+/a//b|bad
+T
+  [ "$n" -eq 11 ]
+  # trailing slashes are stripped on accept
+  run bash -c 'source "$1"; _hop_abs T /a/b/' _ "$HOPS"
+  [ "$status" -eq 0 ]; [ "$output" = "/a/b" ]
+  # a newline inside the path (not only at the end)
+  run bash -c 'source "$1"; _hop_abs T "$2"' _ "$HOPS" $'/a\nb'
+  [ "$status" -eq 1 ]; [[ "$output" == "error: T must be"* ]]
+  run bash -c 'source "$1"; _hop_abs T "$2"' _ "$HOPS" $'/a/b\n'
+  [ "$status" -eq 1 ]; [[ "$output" == "error: T must be"* ]]
+}
+
+@test "HOPS-B20: _hop_view is boundary-aware (/bin, /bin/x, /binx, /lib, /libx, /lib64/x)" {
+  local p want n=0 l64=/lib64/x
+  [[ -d /usr/lib64 ]] && l64=/usr/lib64/x
+  while IFS='|' read -r p want; do
+    n=$((n+1))
+    [ "$want" = "(l64)" ] && want="$l64"
+    run bash -c 'source "$1"; _hop_view "$2"' _ "$HOPS" "$p" </dev/null
+    [ "$status" -eq 0 ] && [ "$output" = "$want" ] || { echo "view $p: got '$output' want '$want'"; return 1; }
+  done <<'T'
+/bin|/usr/bin
+/bin/x|/usr/bin/x
+/binx|/binx
+/binx/y|/binx/y
+/lib|/usr/lib
+/lib/x|/usr/lib/x
+/libx|/libx
+/lib64/x|(l64)
+/usr/bin/x|/usr/bin/x
+/opt/bin/x|/opt/bin/x
+T
+  [ "$n" -eq 10 ]
+}
+
+@test "HOPS-B20w: a hop location under /bin counts as covered by /usr (merged-usr hosts)" {
+  [ -L /bin ] || skip "/bin is not a symlink on this host"
+  [ -x /usr/bin/true ] || skip "no /usr/bin/true"
+  _walk /bin/true "$HOST/pathbin" "$PKGROOT"
+  [ "$status" -eq 0 ]
+}
+
+@test "HOPS-B17: a naive-prefix _hop_under mutant fails B15p, B20, B14 and B19h" {
   local m="$TEST_TMPDIR/mut"; mkdir -p "$m"
   cp "$REPO_ROOT/scripts/review/harness-hops.sh" "$m/harness-hops.sh"
   python3 - "$m/harness-hops.sh" <<'P'
@@ -232,12 +301,14 @@ p=sys.argv[1]; s=open(p).read()
 s2=re.sub(r'(?s)_hop_under\(\) \{.*?\n\}\n', '_hop_under() { [[ "$1" == "$2"* ]]; }\n', s, count=1)
 assert s2!=s; open(p,'w').write(s2)
 P
-  run env PRP_TEST_HOPS="$m/harness-hops.sh" bats -f 'HOPS-B15p' "$REPO_ROOT/tests/scripts/harness-hops.bats"
+  run env PRP_TEST_HOPS="$m/harness-hops.sh" bats -f 'HOPS-B15p|HOPS-B20: ' "$REPO_ROOT/tests/scripts/harness-hops.bats"
   [ "$status" -eq 1 ]
   [[ "$output" == *"want not under: /a/bc /a/b"* ]]
-  # B14 (sandbox e2e) against the mutant
+  [[ "$output" == *"view /binx: got '/usr/binx' want '/binx'"* ]]
+  # B14 and B19h (sandbox e2e) against the mutant
   mkdir -p "$m/review"; cp "$REPO_ROOT"/scripts/review/*.sh "$m/review/"; cp "$m/harness-hops.sh" "$m/review/harness-hops.sh"
-  run env PRP_TEST_SANDBOX="$m/review/sandbox.sh" bats -f 'B14' "$REPO_ROOT/tests/scripts/sandbox.bats"
+  run env PRP_TEST_SANDBOX="$m/review/sandbox.sh" bats -f 'B14|B19h' "$REPO_ROOT/tests/scripts/sandbox.bats"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not ok 1"* ]]
+  [[ "$output" == *"not ok 1 I4-chain: name-prefix sibling bin_dir"* ]]
+  [[ "$output" == *"not ok 2 I4-chain: HOME table"* ]]
 }

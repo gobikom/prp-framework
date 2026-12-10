@@ -470,7 +470,7 @@ _chain_refused() {
   ln -s "$PKG/claude.sh" "$HOME/.claude/extra/claude"
   run env PATH="$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" \
     --extra-ro-bind "$TEST_TMPDIR/x:$HOME/.claude/extra" -- claude
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
   [[ "$output" == *"read-only or special mount"* ]]
   [[ "$output" != *FAKE-HARNESS-OK* ]]
 }
@@ -502,9 +502,56 @@ _chain_refused() {
   ln -s ../nowhere "$HOST/stage/bin/claude"
   # PATH without the host claude: a dangling link is skipped by command -v.
   run env PATH="$HOST/pathbin:/usr/bin:/bin" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
   [[ "$output" != *FAKE-HARNESS-OK* ]]
-  [[ "$output" == *"error: claude not found"* ]]
+  [[ "$output" == "error: claude not found" ]]
+}
+@test "I4-chain: HOME table for --extra-ro-bind (B19h): accepted, refused, HOME=/ recorded" {
+  _chain_host
+  mkdir -p "$TEST_TMPDIR/x"
+  local h dst want n=0 out rc
+  while IFS='|' read -r h dst want; do
+    n=$((n+1))
+    [ "$h" = "(empty)" ] && h=""
+    [ "$dst" = "(empty)" ] && dst=""
+    rc=0; out=$(env HOME="$h" "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$dst" -- true 2>&1) || rc=$?
+    case "$want" in
+      accept) [[ "$out" != *"error: --extra-ro-bind"* && "$out" != *"error: HOME"* ]] \
+                || { echo "refused ($h, $dst): $out"; return 1; } ;;
+      home)   [ "$rc" -eq 1 ] && [[ "$out" == "error: HOME must be"* ]] || { echo "($h, $dst) rc=$rc: $out"; return 1; } ;;
+      dst)    [ "$rc" -eq 1 ] && [[ "$out" == "error: --extra-ro-bind dst must be"* ]] || { echo "($h, $dst) rc=$rc: $out"; return 1; } ;;
+    esac
+  done <<'T'
+/home/x|/home/x/.claude/e|accept
+/home/x/|/home/x/.claude/e|accept
+(empty)|/.claude/e|home
+rel|rel/.claude/e|home
+/home/./x|/home/./x/.claude/e|home
+/home/x|/home/x/.claude|dst
+/home/x|/home/x/.claudex/e|dst
+/home/x|/.claude/e|dst
+/home/x|(empty)|dst
+/|/.claude/e|accept
+/|/x|dst
+T
+  [ "$n" -eq 11 ]
+}
+@test "I4-chain: --auth-file must be a canonical absolute path (B19a)" {
+  _chain_host
+  local a
+  for a in "rel/creds.json" "" "$TEST_TMPDIR/./creds.json" "$TEST_TMPDIR/../creds.json"; do
+    run "$SANDBOX" --probe --bundle "$TEST_TMPDIR/bundle" --auth-file "$a" -- true
+    [ "$status" -eq 1 ] || { echo "accepted: '$a'"; return 1; }
+    [[ "$output" == "error: --auth-file must be"* ]] || { echo "wrong error for '$a': $output"; return 1; }
+  done
+}
+@test "I4-chain: a flag with no value gives an error: line, not an unbound-variable abort (B19v)" {
+  run "$SANDBOX" --probe --bundle
+  [ "$status" -eq 1 ]
+  [ "$output" = "error: --bundle needs a value" ]
+  run "$SANDBOX" --extra-ro-bind
+  [ "$status" -eq 1 ]
+  [ "$output" = "error: --extra-ro-bind needs a value" ]
 }
 
 # --- I5: conformance no-live ---
