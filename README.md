@@ -4,7 +4,7 @@
 
 > **Prompt** your intent. **Run** it with any AI tool. **Perfect** the results through automated review loops.
 
-**Latest release:** v2.15.3 — see [CHANGELOG](CHANGELOG.md)
+**Latest release:** v2.16.0 — see [CHANGELOG](CHANGELOG.md)
 
 ## Overview
 
