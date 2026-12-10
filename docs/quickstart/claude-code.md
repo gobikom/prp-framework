@@ -17,12 +17,12 @@ cd .prp && ./scripts/install.sh && cd ..
 # ดู docs/USER-GUIDE.md#permissions--unattended-mode-claude-code
 ```
 
-> `install.sh` จะสร้าง symlinks ไปยัง `.claude/commands/`, `.claude/agents/`, `.claude/hooks/` อัตโนมัติ
+> `install.sh` จะสร้าง symlinks ไปยัง `.claude/commands/`, `.claude/agents/` อัตโนมัติ
 
 ## Command Format
 
 ```bash
-/prp-core:{command}    # Core development commands (19)
+/prp-core:{command}    # Core development commands (17)
 /prp-mkt:{command}     # Marketing commands (4)
 /prp-bot:{command}     # AI Bot commands (5)
 ```
@@ -37,8 +37,6 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-core:design` | Technical design document (optional) |
 | `/prp-core:plan` | Implementation plan (`--fast` for simple changes) |
 | `/prp-core:implement` | Execute plan (one-shot) |
-| `/prp-core:ralph` | Autonomous loop จนกว่า validations จะผ่าน |
-| `/prp-core:ralph-cancel` | Cancel active ralph loop |
 | `/prp-core:commit` | Smart staging + conventional commit |
 | `/prp-core:pr` | Create pull request |
 
@@ -64,7 +62,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:run-all` | Full workflow end-to-end (supports `--fast`, `--ralph`, `--resume`, `--no-interact`, `--dry-run`) |
+| `/prp-core:run-all` | Full workflow end-to-end (supports `--fast`, `--resume`, `--no-interact`, `--dry-run`) |
 | `/prp-core:rollback` | Undo changes (`--soft` / `--hard` / `--restore`) |
 | `/prp-core:cleanup` | Post-merge branch cleanup (`--all` / `--dry-run`) |
 
@@ -79,11 +77,11 @@ cd .prp && ./scripts/install.sh && cd ..
 /prp-core:pr
 ```
 
-### Full Auto: run-all with --ralph
+### Full Auto: run-all
 
 ```bash
-# Fully automated -- plan, ralph loop, commit, PR, review, fix
-/prp-core:run-all Add JWT auth --ralph --no-interact
+# Fully automated -- plan, implement, commit, PR, review, fix
+/prp-core:run-all Add JWT auth --no-interact
 ```
 
 ### Debug: Investigate -> Fix
@@ -126,9 +124,8 @@ cd .prp && ./scripts/install.sh && cd ..
 
 - **30 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
 - **Skills Support** -- `.claude/skills/` for reusable prompt patterns
-- **Hooks** -- Ralph stop hook auto-registered โดย `install.sh` (ต้องมี `jq`)
 - **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review-agents` รัน agents พร้อมกัน
-- **3 Command Namespaces** -- `/prp-core:` (19), `/prp-mkt:` (4), `/prp-bot:` (5) — total 28 commands
+- **3 Command Namespaces** -- `/prp-core:` (17), `/prp-mkt:` (4), `/prp-bot:` (5) — total 26 commands
 
 ## Permissions Config
 
@@ -165,5 +162,4 @@ cd .prp && ./scripts/install.sh && cd ..
 - ใช้ `--no-interact` สำหรับ unattended mode (ไม่ถามคำถาม)
 - ใช้ `--resume` เมื่อ run-all fail กลางทาง -- กลับมาต่อจาก step ที่ค้าง
 - ใช้ `--dry-run` เพื่อ preview steps + token estimate ก่อนรัน
-- Ralph hook auto-registered -- ไม่ต้อง config เอง
 - Artifacts ทั้งหมดอยู่ใน `.prp-output/` -- ใช้ `ls -t` หา latest

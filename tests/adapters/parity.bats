@@ -464,8 +464,8 @@ check_all_6() {
     check_all_6 "since-last-review\|incremental.*re-verify\|INCREMENTAL_REVIEW" "run-all"
 }
 
-@test "all run-all files mention ralph mode" {
-    check_all_6 "ralph\|RALPH" "run-all"
+@test "all run-all files carry the --ralph removal warning (warn and run implement, never an error)" {
+    check_all_6 "ralph was removed (prp-framework#209); running implement" "run-all"
 }
 
 # ─────────────────────────────────────────────
@@ -843,16 +843,3 @@ with open('$f', 'rb') as fh:
     [ "$count" -eq 6 ]
 }
 
-@test "all ralph files carry the blocked-design gate" {
-    for f in \
-        "$FRAMEWORK_DIR/prompts/ralph.md" \
-        "$FRAMEWORK_DIR/adapters/antigravity/prp-ralph.md" \
-        "$FRAMEWORK_DIR/adapters/claude-code/prp-ralph.md" \
-        "$FRAMEWORK_DIR/adapters/codex/prp-ralph/SKILL.md" \
-        "$FRAMEWORK_DIR/adapters/gemini/ralph.toml" \
-        "$FRAMEWORK_DIR/adapters/opencode/ralph.md" \
-        "$FRAMEWORK_DIR/adapters/thclaws/prp-ralph/SKILL.md"; do
-        grep -q "status: blocked-design" "$f"
-        grep -q "STOPPED: blocked-design" "$f"
-    done
-}

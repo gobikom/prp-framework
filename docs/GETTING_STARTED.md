@@ -98,27 +98,6 @@ ls -la .claude/commands/    # Should have prp-core/
 ls -la .codex/skills/       # Should have prp-*/
 ```
 
-### Verify Ralph Hook (Claude Code)
-
-`install.sh` automatically registers the Ralph stop hook. Verify it worked:
-
-```bash
-# Check hook is registered
-cat .claude/settings.local.json | jq '.hooks.Stop'
-# Expected: [{"hooks": [{"type": "command", "command": ".claude/hooks/prp-ralph-stop.sh"}]}]
-
-# Check hook is executable
-ls -la .claude/hooks/prp-ralph-stop.sh
-# Expected: -rwxr-xr-x
-```
-
-If hook registration was skipped (e.g. `jq` was not installed), install jq and re-run:
-
-```bash
-brew install jq        # macOS
-cd .prp && ./scripts/install.sh
-```
-
 ### Configure Permissions (Claude Code — แนะนำ)
 
 เพื่อลด permission prompts ระหว่าง workflow ให้เพิ่ม allowlist ใน `.claude/settings.json`:
@@ -149,7 +128,7 @@ PRP Framework มี 19 core commands ใน 4 หมวดหมู่:
 Development:  prd, design, plan, implement, commit, pr
 Review:       review, review-fix, review-agents*, feature-review, feature-review-agents*
 Debug/Issue:  debug, issue-investigate, issue-fix
-Automation:   ralph, ralph-cancel, rollback, cleanup, run-all
+Automation:   rollback, cleanup, run-all
 ```
 
 > \* `review-agents` และ `feature-review-agents` spawn parallel Agent subprocesses สำหรับ deep review — available across all 5 adapters (v2.3.0+). ใช้ `review` หรือ `feature-review` สำหรับ single-session sequential แทนได้
@@ -158,7 +137,7 @@ Automation:   ralph, ralph-cancel, rollback, cleanup, run-all
 ```bash
 claude
 # Type: /prp-core:
-# Should see all 19 commands listed above
+# Should see all 17 commands listed above
 ```
 
 **Codex:**
@@ -183,7 +162,7 @@ Available commands (19 core commands):
 - Development: prd, design, plan, implement, commit, pr
 - Review: review, review-fix, review-agents, feature-review, feature-review-agents
 - Debug/Issue: debug, issue-investigate, issue-fix
-- Automation: ralph, ralph-cancel, rollback, cleanup, run-all
+- Automation: rollback, cleanup, run-all
 - Claude Code prefix: /prp-core:  |  Codex prefix: $prp-
 - Other tools: See AGENTS.md
 
@@ -267,10 +246,10 @@ Plan will be saved to:
 รัน workflow ทั้งหมดแบบอัตโนมัติ (Plan → Implement → Commit → PR → Review/Fix):
 
 ```
-/prp-core:run-all "Add dark mode toggle" --ralph --no-interact
+/prp-core:run-all "Add dark mode toggle" --no-interact
 ```
 
-`--ralph` เปิด autonomous implementation loop ที่จะ iterate จนกว่า validations จะผ่านทั้งหมด `--no-interact` ข้ามการถามยืนยันทุกขั้นตอน
+`--no-interact` ข้ามการถามยืนยันทุกขั้นตอน
 
 ## Updating Framework
 

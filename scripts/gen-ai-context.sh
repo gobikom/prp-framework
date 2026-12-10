@@ -51,6 +51,12 @@ log_ok() { log "  ${GREEN}✓${NC} $1"; }
 # writes there — no call site adds its own redirect. Fatal refusals (log_fatal)
 # write stderr unconditionally: a refusal stays visible under --quiet too.
 log_warn() { $QUIET || echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
+# A scan error (stack, routes, npm scripts) is shown even under --quiet: it never
+# changes the --check verdict, so the warning is the only signal (#247, #248).
+log_warn_always() { echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
+# Same, but $1 is data (e.g. grep's error text carrying a scanned path): printed
+# verbatim with %s, never through echo -e, so a path cannot inject escapes (#248).
+log_warn_inert() { printf '  %b⚠%b %s\n' "$YELLOW" "$NC" "$1" >&2; }
 log_err() { log "  ${RED}✗${NC} $1"; }
 log_fatal() { echo -e "  ${RED}✗${NC} $1" >&2; }
 
@@ -109,8 +115,27 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
 # ─────────────────────────────────────────────────
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
+# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
+# scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
+# (unconditionally, with grep's own first stderr line) and sets scan_failed,
+# never reads as "not found" (#248).
+stack_scan() {
+    local rc=0 err first
+    err=$(grep -rql $EXCL "$2" . --include="*.py" -m1 2>&1 >/dev/null) || rc=$?
+    case "$rc" in
+        0) stack+=("$1") ;;
+        1) ;;
+        *) first=${err%%$'\n'*}
+           first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+           log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
+           scan_failed=1 ;;
+    esac
+}
+
+# Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
+# Callers: --update keeps the stored Stack line; --check skips the Stack comparison.
 detect_stack() {
-    local stack=()
+    local stack=() scan_failed=0
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
@@ -132,9 +157,9 @@ detect_stack() {
     [ -f "package.json" ] && grep -q '"vue"' package.json 2>/dev/null && stack+=("Vue")
     [ -f "package.json" ] && grep -q '"fastify"' package.json 2>/dev/null && stack+=("Fastify")
     [ -f "package.json" ] && grep -q '"express"' package.json 2>/dev/null && stack+=("Express")
-    grep -rql $EXCL "from fastapi" . --include="*.py" -m1 2>/dev/null && stack+=("FastAPI")
-    grep -rql $EXCL "from flask" . --include="*.py" -m1 2>/dev/null && stack+=("Flask")
-    grep -rql $EXCL "from django" . --include="*.py" -m1 2>/dev/null && stack+=("Django")
+    stack_scan FastAPI "from fastapi"
+    stack_scan Flask "from flask"
+    stack_scan Django "from django"
 
     # Build tools
     [ -f "package.json" ] && grep -q '"vite"' package.json 2>/dev/null && stack+=("Vite")
@@ -142,8 +167,8 @@ detect_stack() {
 
     # DB
     [ -d "prisma" ] && stack+=("Prisma")
-    grep -rql $EXCL "chromadb\|from chromadb" . --include="*.py" -m1 2>/dev/null && stack+=("ChromaDB")
-    grep -rql $EXCL "sqlite3\|aiosqlite" . --include="*.py" -m1 2>/dev/null && stack+=("SQLite")
+    stack_scan ChromaDB "chromadb\|from chromadb"
+    stack_scan SQLite "sqlite3\|aiosqlite"
 
     # Clean up empty entries and join
     local result=""
@@ -152,6 +177,7 @@ detect_stack() {
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
     echo "${result:-Unknown}"
+    return "$scan_failed"
 }
 
 # ─────────────────────────────────────────────────
@@ -318,9 +344,22 @@ detect_exports() {
     local found=false
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
+    # Scans capture full output, then keep the first lines with sed on a
+    # here-string: no `| head` pipe, so no SIGPIPE; a scan error warns (#247).
+    local rc
+
     # FastAPI routes
     local fastapi_routes
-    fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null | head -20)
+    local err first
+    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        # second read for grep's own message (as stack_scan); no temp file
+        err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || true
+        first=${err%%$'\n'*}
+        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+        log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
+    fi
+    fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
         echo "### API Endpoints"
         echo ""
@@ -335,7 +374,14 @@ detect_exports() {
 
     # Express routes
     local express_routes
-    express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null | head -20)
+    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || true
+        first=${err%%$'\n'*}
+        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+        log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
+    fi
+    express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
         echo "### API Endpoints"
         echo ""
@@ -360,7 +406,13 @@ detect_exports() {
     # Package.json scripts
     if [ -f "package.json" ]; then
         local scripts
-        scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key)` → \(.value)"' package.json 2>/dev/null | head -10)
+        # Control characters and Unicode line/paragraph separators in a key or
+        # value become a space, so a script can never add its own line (marker,
+        # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
+        # cannot close the inline code span.
+        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
+        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
+        scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             echo "### npm Scripts"
             echo ""
@@ -453,8 +505,22 @@ do_update() {
     after=$(sed -n "$((end + 1)),\$p" "$PROJECT_MD")
 
     # Generate new AUTO-GEN content
-    local stack entry_points context_map exports
-    stack=$(detect_stack)
+    local stack entry_points context_map exports stack_failed=0
+    stack=$(detect_stack) || stack_failed=1   # a failed scan already warned on stderr (#248)
+    if [ "$stack_failed" -eq 1 ]; then
+        # The partial result could drop a correct entry: keep the stored line
+        # (the template placeholder is not a stored line); exit stays 0.
+        local old_block old_line stack_prefix='- **Stack:** '
+        old_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
+        old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
+        case "$old_line" in
+            "$stack_prefix"*)
+                if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
+                    stack=${old_line#"$stack_prefix"}
+                    log_warn_always "Stack scan failed — kept the existing Stack line unchanged"
+                fi ;;
+        esac
+    fi
     entry_points=$(detect_entry_points)
     context_map=$(generate_context_map)
     exports=$(detect_exports)
@@ -548,7 +614,10 @@ do_check() {
     # actually reachable: marker text in prose cannot satisfy any of this.)
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
-        current_stack=$(detect_stack)
+        local stack_failed=0
+        # A failed scan already warned on stderr (#248); the Stack comparison is
+        # skipped below, never read as a difference.
+        current_stack=$(detect_stack) || stack_failed=1
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
@@ -559,7 +628,9 @@ do_check() {
         else
             read -r begin end <<< "$span"
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
-            if grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
+            if [ "$stack_failed" -eq 1 ]; then
+                log_warn_always "Stack not compared: a stack scan failed (see warnings above)"
+            elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else
                 log_warn "Stack may be outdated (current: $current_stack)"
@@ -586,7 +657,8 @@ do_check() {
                 stale=1
                 continue
             fi
-            if [ -n "$dir_scan" ] && ! grep -q "\`${dir}/\`\|${dir}/" "$PROJECT_MD" 2>/dev/null; then
+            # Fixed-string match: a dir name is data, never a regex (#247)
+            if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
                 log_warn "Directory '$dir/' not in Context Map"
                 stale=1
             fi

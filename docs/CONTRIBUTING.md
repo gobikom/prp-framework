@@ -41,7 +41,7 @@ cd .prp && ./scripts/install.sh
 
 ```bash
 # Run every test suite
-bats tests/install/install.bats tests/run-all/state-file.bats tests/ralph/ralph-stop.bats \
+bats tests/install/install.bats tests/run-all/state-file.bats \
      tests/scripts/scripts.bats tests/commands/structure.bats tests/adapters/parity.bats \
      tests/bench/review-cost.bats tests/bench/review-rounds.bats \
      tests/e2e/install-sandbox.bats tests/e2e/state-lifecycle.bats tests/e2e/scripts-sandbox.bats
@@ -52,7 +52,6 @@ bats tests/install/install.bats tests/run-all/state-file.bats tests/ralph/ralph-
 ```bash
 bats tests/install/install.bats    # install script integrity (32 tests)
 bats tests/run-all/state-file.bats # state management helper (20 tests)
-bats tests/ralph/ralph-stop.bats   # ralph stop hook (23 tests)
 bats tests/scripts/scripts.bats    # helper scripts (8 tests)
 bats tests/commands/structure.bats # command markdown structure (89 tests)
 bats tests/adapters/parity.bats    # cross-adapter parity (28 tests)
@@ -71,18 +70,6 @@ bats tests/e2e/scripts-sandbox.bats  # cleanup-artifacts.sh with real files (5 t
 E2E tests cover the **shell/infrastructure layer** only (~40% of workflow). AI prompt logic requires Claude running and is not testable in CI.
 
 See `tests/e2e/README.md` for details on the sandbox strategy.
-
-### Ralph Stop Hook Tests
-
-```bash
-# Verbose output
-bats --verbose-run tests/ralph/ralph-stop.bats
-
-# TAP format (for CI)
-bats --formatter tap tests/ralph/ralph-stop.bats
-```
-
-Tests cover: no state file, COMPLETE detection, iteration increment, max iterations, false positive prevention, corrupt state handling, missing transcript, JSON output format.
 
 > **Note:** `bats-core` and `jq` are dev dependencies for testing the framework itself. Consumer projects do not need them.
 
@@ -195,7 +182,7 @@ Then run `install.sh` to create symlinks.
 | File | Purpose |
 | ------ | ------- |
 | `scripts/generate-adapters.py` | Auto-generate all 5 adapters from prompts/ |
-| `scripts/install.sh` | Main installation script (auto-registers ralph hook) |
+| `scripts/install.sh` | Main installation script |
 | `scripts/sync.sh` | Sync updates for hard-copy (non-symlink) installs |
 | `scripts/cleanup-artifacts.sh` | Artifact cleanup utility |
 | `scripts/migrate-artifacts.sh` | Migration from old artifact paths |
@@ -205,11 +192,7 @@ Then run `install.sh` to create symlinks.
 | `docs/SCRIPTS-REFERENCE.md` | Detailed documentation for all scripts |
 | `docs/USER-GUIDE.md` | Complete command reference (Thai) |
 | `README.md` | Project overview (English) |
-| `adapters/claude-code/prp-ralph.md` | Ralph autonomous loop command |
-| `adapters/claude-code/prp-run-all.md` | End-to-end workflow orchestrator (supports --ralph) |
-| `adapters/claude-code-hooks/prp-ralph-stop.sh` | Stop hook — core mechanism for ralph loop |
-| `adapters/claude-code-hooks/README.md` | Hook setup documentation |
-| `tests/ralph/ralph-stop.bats` | bats tests for stop hook (23 test cases) |
+| `adapters/claude-code/prp-run-all.md` | End-to-end workflow orchestrator |
 | `tests/e2e/install-sandbox.bats` | E2E install tests in real sandbox (11 test cases) |
 | `tests/e2e/state-lifecycle.bats` | E2E state machine lifecycle tests (8 test cases) |
 | `tests/e2e/scripts-sandbox.bats` | E2E cleanup-artifacts.sh tests (5 test cases) |

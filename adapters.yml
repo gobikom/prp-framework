@@ -212,22 +212,6 @@ commands:
     codex-short-description: "Fix from investigation"
     opencode-agent: "plan"
 
-  ralph:
-    description:
-      claude-code: "Start autonomous Ralph loop to execute PRP plan until all validations pass"
-      default: "Start autonomous Ralph loop to execute PRP plan until all validations pass. Self-referential feedback loop with iteration tracking."
-    argument-hint: "<plan.md|prd.md> [--max-iterations N]"
-    codex-short-description: "Autonomous implementation loop"
-    opencode-agent: "plan"
-
-  ralph-cancel:
-    description:
-      claude-code: "Cancel active PRP Ralph loop"
-      default: "Cancel an active PRP Ralph loop and preserve work done so far."
-    argument-hint: ""
-    codex-short-description: "Cancel Ralph loop"
-    opencode-agent: "plan"
-
   rollback:
     description:
       claude-code: "Safely roll back implementation changes with git stash backup and restore"
@@ -257,8 +241,8 @@ commands:
   run-all:
     description:
       claude-code: "Orchestrate complete PRP workflow from feature request to pull request. Run branch, plan, implement, commit, PR, review with fix loop, and summary in sequence. Use when implementing features using PRP methodology or when user requests full PRP workflow."
-      default: "Execute the complete PRP lifecycle end-to-end — issue context, smart plan, implement, commit, PR, review-fix loop (until 0 issues), merge, and cleanup. Supports --issue, --merge, --max-review-rounds, --fast, --ralph, --skip-plan, --skip-review, --no-pr, --resume, --no-interact, --dry-run, --fix-severity, --verify, --qa-delegate=<agent>, --done options."
-    argument-hint: "\"<feature-description>\" or --issue <N> [--merge] [--max-review-rounds N] [--prp-path <path>] [--skip-plan] [--fast] [--ralph] [--ralph-max-iter N] [--skip-review] [--no-pr] [--fix-severity <levels>] [--resume] [--no-interact] [--dry-run] [--verify] [--qa-delegate=<agent>] [--done]"
+      default: "Execute the complete PRP lifecycle end-to-end — issue context, smart plan, implement, commit, PR, review-fix loop (until 0 issues), merge, and cleanup. Supports --issue, --merge, --max-review-rounds, --fast, --skip-plan, --skip-review, --no-pr, --resume, --no-interact, --dry-run, --fix-severity, --verify, --qa-delegate=<agent>, --done options."
+    argument-hint: "\"<feature-description>\" or --issue <N> [--merge] [--max-review-rounds N] [--prp-path <path>] [--skip-plan] [--fast] [--skip-review] [--no-pr] [--fix-severity <levels>] [--resume] [--no-interact] [--dry-run] [--verify] [--qa-delegate=<agent>] [--done]"
     codex-short-description: "Full PRP workflow"
     opencode-agent: "plan"
 

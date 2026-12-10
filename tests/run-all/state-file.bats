@@ -39,11 +39,11 @@ teardown() {
     [ "$output" = "1" ]
 }
 
-@test "create: state file includes custom ralph settings" {
+@test "create: args 3-4 are accepted and ignored, later args keep their positions, no ralph keys written" {
     bash "$HELPER" create "Test feature" true 15 "critical,high,medium" true false
-    run grep 'use_ralph: true' .prp-output/state/run-all.state.md
-    [ "$status" -eq 0 ]
-    run grep 'ralph_max_iter: 15' .prp-output/state/run-all.state.md
+    run grep -i 'ralph' .prp-output/state/run-all.state.md
+    [ "$status" -ne 0 ]
+    run grep 'skip_review: true' .prp-output/state/run-all.state.md
     [ "$status" -eq 0 ]
     run grep 'fix_severity: "critical,high,medium"' .prp-output/state/run-all.state.md
     [ "$status" -eq 0 ]
@@ -82,11 +82,17 @@ teardown() {
     [ "$output" = "My Feature" ]
 }
 
-@test "get-var: retrieves use_ralph" {
-    bash "$HELPER" create "Test" true
+@test "get-var: an old state file with ralph keys still reads, other keys unaffected" {
+    bash "$HELPER" create "Test"
+    sed -i.bak 's/^fix_severity:/use_ralph: true\nralph_max_iter: 3\nfix_severity:/' .prp-output/state/run-all.state.md
+    rm -f .prp-output/state/run-all.state.md.bak
     run bash "$HELPER" get-var use_ralph
     [ "$status" -eq 0 ]
     [ "$output" = "true" ]
+    run bash "$HELPER" update-step 2 "Plan" "OK"
+    [ "$status" -eq 0 ]
+    run bash "$HELPER" get-var feature
+    [ "$output" = "Test" ]
 }
 
 @test "get-var: fails for missing variable" {

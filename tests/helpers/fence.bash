@@ -15,8 +15,17 @@ prompt_text() { # <file> -> the file's markdown prompt text on stdout
 }
 
 fence() { # <file> <heading> -> the bash fence after <heading>, {NUMBER} filled in with 7
-  local out
-  out="$(prompt_text "$1" | awk -v want="$2" 'index($0, want) == 1 {f=1} f && /^```bash$/ {b=1; next} b && /^```$/ {exit} b' | sed 's/{NUMBER}/7/g')"
+  # Decode the whole prompt first (#219): a read/decode failure gets its own
+  # message, and awk's early exit can no longer break python's pipe.
+  local text out
+  if ! text="$(prompt_text "$1")"; then
+    echo "fence: cannot read prompt text from $1" >&2
+    return 1
+  fi
+  if ! out="$(set -o pipefail; awk -v want="$2" 'index($0, want) == 1 {f=1} f && /^```bash$/ {b=1; next} b && /^```$/ {exit} b' <<< "$text" | sed 's/{NUMBER}/7/g')"; then
+    echo "fence: extraction failed for heading '$2' in $1" >&2
+    return 1
+  fi
   if [ -z "$out" ]; then
     echo "fence: empty extraction for heading '$2' in $1" >&2
     return 1

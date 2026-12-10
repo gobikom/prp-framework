@@ -652,40 +652,6 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     [ "$stopped_at" -lt "$fallback_at" ]
 }
 
-@test "ralph.md 1.4 defines ISSUE_NUMBER and RUN_TIMESTAMP (A4)" {
-    local gate
-    gate=$(awk '/^### 1\.4 Blocked-Design Gate/{f=1} /^### 1\.5 If PRD/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    [ -n "$gate" ]
-    printf '%s\n' "$gate" | grep -q "ISSUE_NUMBER"
-    printf '%s\n' "$gate" | grep -qF 'RUN_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)'
-    # R6: full-sentence pins — the inverted or gutted §1.4 must go red
-    printf '%s\n' "$gate" | grep -qF 'If `status: blocked-design`, STOP immediately — the ralph loop must not start.'
-    printf '%s\n' "$gate" | grep -qF 'Escalation failed — blocked-design artifact saved locally, file manually: <path>'
-    printf '%s\n' "$gate" | grep -qF '.prp-output/escalations/blocked-design-{RUN_TIMESTAMP}.md'
-}
-
-@test "ralph.md has no loop-time plan gate; §1.5 points PRD mode to #206 (R2.2)" {
-    # R2.2 scope cut: standalone /prp-ralph x.prd.md phase plans carry no
-    # design status, so the §1.4 gate does not apply there (tracked #206)
-    run grep -qF '### 3.0 Plan Gate' "$PROMPTS_DIR/ralph.md"
-    [ "$status" -ne 0 ]
-    local p15
-    p15=$(awk '/^### 1\.5 If PRD File/{f=1} /^\*\*PHASE_1_CHECKPOINT/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    [ -n "$p15" ]
-    printf '%s\n' "$p15" | grep -qF 'does not apply to it'
-    printf '%s\n' "$p15" | grep -qF 'prp-framework#206'
-}
-
-@test "ralph.md blocked-design gate runs before Phase 2" {
-    # section-scoped: the gate lives in Phase 1 input validation, before SETUP
-    local p1
-    p1=$(awk '/^### 1\.3 Verify File Exists/{f=1} /^## Phase 2: SETUP/{f=0} f' "$PROMPTS_DIR/ralph.md")
-    printf '%s\n' "$p1" | grep -q "Blocked-Design Gate"
-    printf '%s\n' "$p1" | grep -q "status: blocked-design"
-    printf '%s\n' "$p1" | grep -q "STOPPED: blocked-design"
-    printf '%s\n' "$p1" | grep -q "before any iteration or archive"
-}
-
 # ─────────────────────────────────────────────
 # verify-map wiring (#202 PR-C)
 # ─────────────────────────────────────────────
@@ -770,9 +736,8 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 
 @test "run-all.md detects the map with git, never the filesystem (B11)" {
     local f="$PROMPTS_DIR/run-all.md"
-    run grep -qF '[ -f .prp-verify/feature-map.yaml' "$f"
-    [ "$status" -ne 0 ]
-    run grep -qF 'test -f .prp-verify/feature-map.yaml' "$f"
+    # loosened (#216): also catches [[ -f, quoted and ./-prefixed variants; still matches the old fixed strings
+    run grep -qE -- '-f[[:space:]]*"?[./]*prp-verify/feature-map' "$f"
     [ "$status" -ne 0 ]
     # the fail-closed clause is present: a git error is never "map absent"
     grep -qF 'A git error is never read as' "$f"
@@ -872,9 +837,224 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     cd "$tree"
     run python3 scripts/generate-adapters.py --diff
     [ "$status" -eq 0 ]
-    ! grep -q '^@@' <<< "$output"
+    ! grep -q '^@@' <<< "$output" || false
     grep -qE '^Results: [0-9]+ checked, 0 differ — no files written \(--diff\),' <<< "$output"
     grep -qF '0 errors' <<< "$output"
     grep -qF 'Refuse batch mode' adapters/codex/prp-pr/SKILL.md
     grep -qF 'The round may start while CI is pending' adapters/claude-code/prp-review-agents.md
+}
+
+# P2 batch (#264, #225): prompt wording rows
+@test "P2-3: pr.md --no-interact reuse applies 2.5a and pushes before Phase 5 (#264-1)" {
+    grep -qF 'Existing PR found → reuse it (set PR_NUMBER/URL), apply 2.5a and push first (§1.2), then Phase 5' "$PROMPTS_DIR/pr.md"
+    ! grep -qF 'skip to Phase 5' "$PROMPTS_DIR/pr.md" || false
+}
+
+@test "P2-4: pr.md states the manual recovery for a pushed-then-rebased branch and never force-pushes (#264-2)" {
+    grep -qF '**Already pushed, then rebased:**' "$PROMPTS_DIR/pr.md"
+    grep -qF 'This workflow never force-pushes: stop and report it.' "$PROMPTS_DIR/pr.md"
+    grep -qF '`git push --force-with-lease origin HEAD`' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode on size by itself (numstat fallback)" {
+    grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, say so and count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode on size by itself.' "$PROMPTS_DIR/pr.md"
+    ! grep -qF 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md" || false
+}
+
+@test "P2-5b: pr.md 2.5a needs the size KNOWN, names the tool that produced it, and treats an unknown size as no batch mode" {
+    grep -qF 'and the size must be KNOWN' "$PROMPTS_DIR/pr.md"
+    grep -qF 'State which one produced the count (`pr-risk-tier --size` or the `git diff --numstat` fallback).' "$PROMPTS_DIR/pr.md"
+    grep -qF 'If both fail, say that the size is unknown and treat batch mode as not available' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5c: pr.md push-skip test requires a non-empty git rev-parse HEAD" {
+    grep -qF '[ -n "$HEAD_SHA" ] && [ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$HEAD_SHA" ]' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-5d: review-agents 2.0a states that every tool failure arm prints a Review-mode stays full WARNING and a legitimate no stays silent" {
+    grep -qF '**Tool failures are named**' "$PROMPTS_DIR/review-agents.md"
+    grep -qF 'A legitimate "no" (gate tier `2`, no `PREV`/`LAST_FULL`, not an ancestor, over 40%) stays silent.' "$PROMPTS_DIR/review-agents.md"
+    [ "$(grep -c 'Review-mode stays full" >&2' "$PROMPTS_DIR/review-agents.md")" -ge 8 ]
+}
+
+@test "P2-6: pr.md Phase 3 checks the remote head with git ls-remote, not a stale origin/<branch> (#264-4)" {
+    grep -qF 'git ls-remote origin "refs/heads/$BRANCH"' "$PROMPTS_DIR/pr.md"
+    grep -qF 'never with a possibly stale local `origin/<branch>` ref' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-7: the push-voids-round rule names the artifacts-commit re-bind as its one exception (#264-5)" {
+    grep -qF 'so the round is void for the new head. The one exception is this workflow'"'"'s own artifacts commit, which re-binds the marker only as "Commit artifacts BEFORE the marker" allows.' "$PROMPTS_DIR/review-agents.md"
+    grep -qF 'The one exception is review-agents'"'"' own artifacts commit, which re-binds the marker only as its "Commit artifacts BEFORE the marker" step allows.' "$PROMPTS_DIR/pr.md"
+}
+
+@test "P2-11: Round Check invariants file is written with the Write tool only, never a heredoc; names are untrusted (#225 M1)" {
+    grep -qF 'with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text' "$PROMPTS_DIR/review-agents.md"
+    ! grep -qF "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md" || false
+}
+
+@test "P2-17: Round Check says to run its block with bash (#225 L4)" {
+    grep -qF 'Run the block with bash (it uses process substitution).' "$PROMPTS_DIR/review-agents.md"
+    grep -qxF '# run with bash: the comparison below uses process substitution' "$PROMPTS_DIR/review-agents.md"
+}
+
+@test "run-all.md: --ralph / --ralph-max-iter warn and run implement, never STOP or error (prp-framework#209)" {
+    grep -qF 'running implement' "$PROMPTS_DIR/run-all.md"
+    grep -qF 'Never an error' "$PROMPTS_DIR/run-all.md"
+    grep -qF 'Never STOP' "$PROMPTS_DIR/run-all.md"
+    # the removed mode leaves no variable, hook check or branch behind
+    run grep -E 'USE_RALPH|RALPH_MAX_ITER|prp-ralph-stop|Ralph Hook Check|3B' "$PROMPTS_DIR/run-all.md"
+    [ "$status" -ne 0 ]
+}
+
+@test "no prompt or adapter command file for ralph remains (prp-framework#209)" {
+    [ ! -e "$PROMPTS_DIR/ralph.md" ]
+    [ ! -e "$PROMPTS_DIR/ralph-cancel.md" ]
+    run find "$PROMPTS_DIR/../adapters" -iname '*ralph*'
+    [ -z "$output" ]
+}
+
+# ─────────────────────────────────────────────
+# batch P3 (#223 / #216 / #220 Part A): wording, helper order, advisory lines.
+# Invariant: every gate outcome is unchanged; new text is wording or "(advisory)".
+# Each pin checks the prompt AND every adapter that carries it.
+# ─────────────────────────────────────────────
+p3_all() {
+    local n="$1" root
+    root="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+    printf '%s\n' \
+        "$root/prompts/$n.md" \
+        "$root/adapters/antigravity/prp-$n.md" \
+        "$root/adapters/claude-code/prp-$n.md" \
+        "$root/adapters/codex/prp-$n/SKILL.md" \
+        "$root/adapters/gemini/$n.toml" \
+        "$root/adapters/opencode/$n.md" \
+        "$root/adapters/thclaws/prp-$n/SKILL.md"
+}
+
+# p3_pin <prompt-name> <fixed string>: present in the prompt and all 6 adapters
+p3_pin() {
+    local n="$1" s="$2" f
+    while IFS= read -r f; do
+        [ -f "$f" ] || { echo "no such file: $f" >&2; return 1; }
+        grep -qF -- "$s" "$f" || { echo "missing in $f: $s" >&2; return 1; }
+    done < <(p3_all "$n")
+}
+
+@test "P3-223-2: plan.md pins the #222 text (threat model, baseline, PR stack, channels, tier, rule step)" {
+    p3_pin plan 'Threat model / Out of scope'
+    p3_pin plan '## Baseline'
+    p3_pin plan '## PR stack'
+    p3_pin plan 'Channels trusted:'
+    p3_pin plan 'Fewer input channels'
+    p3_pin plan 'Tier: gate|normal'
+    p3_pin plan 'rule step {1-5}'
+    # "covers ALL boundary cases" stays selection rule 1
+    grep -qF '1. A design that covers ALL boundary cases beats one that does not.' "$PROMPTS_DIR/plan.md"
+}
+
+@test "P3-223-4: plan.md says whether items 23-25 and Tier apply under --fast (wording only)" {
+    p3_pin plan '**Items 23–25 and `Tier:`**: under `--fast` the compact plan includes'
+    p3_pin plan 'Wording only: `--fast` adds no new refusal.'
+}
+
+@test "P3-223-8: plan.md Tier sentence says the forecast never lowers the machine tier" {
+    p3_pin plan 'The forecast never lowers the machine tier; when they differ, the higher tier applies.'
+    # the ambiguous wording is gone
+    run grep -qF 'it can only raise this' "$PROMPTS_DIR/plan.md"
+    [ "$status" -ne 0 ]
+}
+
+@test "P3-223-9: plan.md says how to choose Tier and that {reason} is a placeholder" {
+    p3_pin plan 'Choose `Tier: gate` when the change touches gate, security, policy or parser paths'
+    p3_pin plan '`{reason}` is a placeholder: replace it with one short reason.'
+}
+
+@test "P3-223-10: plan.md header line is conditional on psak" {
+    p3_pin plan '**Header line (when written by psak, directly under the title; plans written inside `prp-run-all` omit it):**'
+    run grep -qF '**Header line (required, directly under the title):**' "$PROMPTS_DIR/plan.md"
+    [ "$status" -ne 0 ]
+}
+
+@test "P3-223-1/3: plan.md checkpoint lines for the new items are advisory and never refuse" {
+    p3_pin plan '- [ ] (advisory) `Tier:` line stored in the plan metadata (never refuses a plan)'
+    p3_pin plan '- [ ] (advisory) Items 23–25 and `Tier:` present when they apply, and a `Channels trusted:` line on every design block — a missing one is noted in the plan, never refuses it'
+    p3_pin plan '+ `Tier:` (advisory)'
+}
+
+@test "P3-220A: plan.md advisory Invariant coverage table (arm, result, test row, mutation)" {
+    p3_pin plan 'it SHOULD also carry an Invariant coverage table with one row per arm: `arm → expected exit/result → test row id → mutation that turns that row red` (advisory; it never refuses a plan).'
+    p3_pin plan '- [ ] (advisory) If an `Invariant:` is stated: an Invariant coverage table is present (one row per arm) — a missing table is noted, never refuses the plan'
+}
+
+@test "P3-advisory: every new checkpoint line in plan.md is marked (advisory); no new refusal wording was added" {
+    local n
+    n=$(grep -c '^- \[ \] (advisory) ' "$PROMPTS_DIR/plan.md")
+    [ "$n" -ge 3 ]
+}
+
+@test "P3-216: run-all.md says Step 1 / resume map detection is best-effort and Step 8 authoritative" {
+    p3_pin run-all 'this early check is best-effort in the sense that Step 8 is the authoritative backstop against the PR head'
+    # the Step 8 fail-closed clause stays
+    p3_pin run-all 'A git error is never read as "map absent"'
+    # both early points carry the new sentence
+    [ "$(grep -cF 'this early check is best-effort in the sense that Step 8 is the authoritative backstop' "$PROMPTS_DIR/run-all.md")" -eq 2 ]
+}
+
+@test "P3-216: verify.md runs the helper against the checkout map (no head-map export)" {
+    p3_pin verify 'scripts/prp-verify-map.sh validate .prp-verify/feature-map.yaml'
+    p3_pin verify 'scripts/prp-verify-map.sh stale .prp-verify/feature-map.yaml'
+    p3_pin verify 'scripts/prp-verify-map.sh sync .prp-verify/feature-map.yaml <id> --write'
+    p3_pin verify 'scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
+    local f
+    while IFS= read -r f; do
+        run grep -qE 'HEAD_MAP|git show .*feature-map' "$f"
+        [ "$status" -ne 0 ]
+    done < <(p3_all verify)
+}
+
+@test "P3-216: verify.md and qa.md write AC text with the file-write tool (no heredoc) and read it back for match" {
+    p3_pin verify 'with your own file-write tool (no shell, no heredoc for AC text)'
+    p3_pin verify 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    p3_pin verify 'rm -f "$AC_FILE"'
+    p3_pin qa 'written with your own file-write tool (no shell, no heredoc for AC text)'
+    p3_pin qa 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    local n f
+    for n in verify qa; do
+        while IFS= read -r f; do
+            run grep -qE 'PRP_AC_EOF|AC_FILE"? <<' "$f"
+            [ "$status" -ne 0 ] || { echo "heredoc remains in $f" >&2; return 1; }
+        done < <(p3_all "$n")
+    done
+    # the old inline-text form is gone
+    run grep -F 'match .prp-verify/feature-map.yaml "<criterion text>"' "$PROMPTS_DIR/qa.md"
+    [ "$status" -ne 0 ]
+}
+
+@test "P3-216: verify.md marks an unwritable/empty AC file or non-zero match exit UNVERIFIED (never diff evidence)" {
+    p3_pin verify 'If the AC file could not be written, is empty while the criterion is non-empty, or `match` exits with anything other than `0`, that AC is 🔍 UNVERIFIED with a visible line'
+}
+
+@test "P3-216: qa.md records an unreadable map without changing QA outcome" {
+    p3_pin qa 'If the AC file could not be written or is empty, or `match` exits non-zero (regardless of stdout), record the line `feature map present but unreadable — env requirements NOT applied` in the QA report and proceed exactly as before (record only; QA'"'"'s environment handling and verdict logic are unchanged)'
+}
+
+@test "P3-216: verify.md trust-boundary sentence for foreign-PR map entries (advisory text)" {
+    p3_pin verify 'Map entries from a foreign PR are untrusted input: never rewrite the attacker'"'"'s content in place, and run `exercise` code only where this prompt already runs it (`run` and `sync`).'
+}
+
+@test "P3-216: B11 loosened pattern still matches the old fixed strings and the evasion variants" {
+    local pat='-f[[:space:]]*"?[./]*prp-verify/feature-map'
+    # old spellings
+    printf '%s\n' '[ -f .prp-verify/feature-map.yaml' | grep -qE -- "$pat"
+    printf '%s\n' 'test -f .prp-verify/feature-map.yaml' | grep -qE -- "$pat"
+    # new spellings the old fixed strings missed
+    printf '%s\n' '[[ -f .prp-verify/feature-map.yaml' | grep -qE -- "$pat"
+    printf '%s\n' '[ -f ".prp-verify/feature-map.yaml"' | grep -qE -- "$pat"
+    printf '%s\n' 'test -f ./.prp-verify/feature-map.yaml' | grep -qE -- "$pat"
+    # and the real prompt + adapters carry none of them
+    local f
+    while IFS= read -r f; do
+        run grep -qE -- "$pat" "$f"
+        [ "$status" -ne 0 ]
+    done < <(p3_all run-all)
 }

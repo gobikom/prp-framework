@@ -421,13 +421,11 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Feature Review (single/multi) | Yes | - | - | - | - | - |
 | Debug (root cause analysis) | Yes | - | - | - | - | - |
 | Issue Investigate / Fix | Yes | - | - | - | - | - |
-| Ralph (autonomous loop) | Yes | - | - | - | - | - |
 | Marketing (4 commands) | Yes | - | - | - | - | - |
 | AI Bot (5 commands) | Yes | - | - | - | - | - |
 | 31 Specialized Agents | Yes | - | - | - | - | - |
 | **Run-All Flags** | | | | | | |
 | --prp-path | Yes | Yes | Yes | Yes | Yes | - |
-| --ralph / --ralph-max-iter | Yes | - | - | - | - | - |
 | --resume | Yes | Yes | Yes | Yes | Yes | - |
 | --fix-severity | Yes | Yes | Yes | Yes | Yes | - |
 | --skip-review / --no-pr | Yes | Yes | Yes | Yes | Yes | Yes |

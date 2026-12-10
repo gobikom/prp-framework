@@ -18,10 +18,10 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Portable Design** - Use as Git submodule or template
 ✅ **Tool-Specific Naming** - Parallel artifact creation for comparison
 ✅ **Complete Workflows** - PRD → Design → Plan → Implement → Review → Commit → PR
-✅ **Iterative Perfection** - Ralph autonomous loop, review-fix cycles, and multi-agent validation until all quality gates pass
+✅ **Iterative Perfection** - review-fix cycles, and multi-agent validation until all quality gates pass
 ✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and Phase 2.0c only prints a fixed disabled line (agent-devops#1467)
 ✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
-✅ **100% Workflow Parity** - 32 commands across all 6 adapters (22 core + 4 marketing + 5 bot + 1 meta), auto-generated from canonical prompts to guarantee zero drift
+✅ **100% Workflow Parity** - 30 commands across all 6 adapters (20 core + 4 marketing + 5 bot + 1 meta), auto-generated from canonical prompts to guarantee zero drift
 ✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 6 adapters with `scripts/generate-adapters.py`
 ✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
 ✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
@@ -100,7 +100,6 @@ cp -r prp-framework/* my-project/
 | **Design** | Technical design doc (optional) | Complex features needing architecture blueprint |
 | **Plan** | Implementation plan with validation | Starting a new feature |
 | **Implement** | Execute plan with validation loops | Have a plan, ready to code |
-| **Ralph** | Autonomous loop until all validations pass | Complex features where first-pass impl may fail |
 | **Review** | Multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify); the R1 advisory interrogate pass is retired (agent-devops#1467) | PR created, need review |
 | **Review Fix** | Auto-fix all review issues to PR branch | After review, fix critical/high/medium/suggestions |
 | **Commit** | Smart staging + conventional commit | Code ready to commit |
@@ -110,7 +109,7 @@ cp -r prp-framework/* my-project/
 | **Cleanup** | Post-merge cleanup (delete branches, verify merge, auto-update PROJECT.md, `--all` / `--dry-run`) | After PR merged |
 | **Verify** | Requirements traceability — checks PR diff against acceptance criteria from issue or plan; runs mapped behavioural checks when a `.prp-verify/feature-map.yaml` exists (`--init` builds one, `--sync` re-proves stale entries; env-limited criteria report UNVERIFIED, never PASS) | Before merge to confirm all criteria are implemented |
 | **Done** | Issue closure gate — verifies PR merged, review artifact, verify artifact, and Vera QA before closing | After QA to formally close the issue |
-| **Run All** | Full workflow end-to-end (supports `--fast`, `--skip-plan`, `--ralph`, `--review-single-agent`, `--resume`, `--fix-severity`, `--no-interact`, `--dry-run`, `--verify`, `--qa-delegate=<agent>`, `--done`) | Complete automation |
+| **Run All** | Full workflow end-to-end (supports `--fast`, `--skip-plan`, `--review-single-agent`, `--resume`, `--fix-severity`, `--no-interact`, `--dry-run`, `--verify`, `--qa-delegate=<agent>`, `--done`) | Complete automation |
 
 ### Feature map
 
@@ -131,9 +130,6 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:plan Add JWT authentication                      # Create plan (full)
 /prp-core:plan "simple bug fix" --fast                     # Create plan (fast-track)
 /prp-core:implement plan.md                                # Execute plan (one-shot)
-/prp-core:ralph plan.md                                    # Execute plan (autonomous loop until pass)
-/prp-core:ralph plan.md --max-iterations 10                # Ralph with custom iterations
-/prp-core:ralph-cancel                                     # Cancel active ralph loop
 /prp-core:rollback                                         # Undo changes (interactive)
 /prp-core:rollback --hard                                  # Revert to origin/main (stash backup first)
 /prp-core:rollback --restore                               # Restore from rollback stash
@@ -146,7 +142,6 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:run-all --issue 42 --merge --no-interact         # Fully autonomous issue lifecycle
 /prp-core:run-all Add JWT auth --fast                      # Full workflow with fast-track plan
 /prp-core:run-all --skip-plan                              # Select existing plan, then implement
-/prp-core:run-all Add JWT auth --ralph                     # Full workflow using ralph loop
 /prp-core:run-all Add JWT auth --resume                    # Resume from last failed step
 /prp-core:run-all Add JWT auth --review-single-agent        # Single-agent review (saves tokens)
 /prp-core:run-all Add JWT auth --fix-severity critical     # Override review-fix severity
@@ -245,7 +240,6 @@ prp-framework/
 │   ├── pr.md
 │   ├── cleanup.md
 │   ├── run-all.md
-│   ├── ralph.md
 │   ├── debug.md
 │   ├── rollback.md
 │   ├── issue-investigate.md
@@ -255,18 +249,17 @@ prp-framework/
 │   ├── done.md
 │   └── qa.md
 ├── adapters/                   # Tool-specific adapters
-│   ├── claude-code/            # Claude Code core commands (22 commands, auto-generated)
+│   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
 │   ├── claude-code-marketing/  # Marketing commands (4 commands)
 │   ├── claude-code-bot/        # AI Bot commands (5 commands)
 │   ├── claude-code-agents/     # Claude Code agents (30 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
-│   ├── claude-code-hooks/      # Claude Code hooks (Ralph stop)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
 │   ├── codex/                  # Codex skills (16 skills)
 │   ├── opencode/               # OpenCode commands (16 commands)
 │   ├── gemini/                 # Gemini commands (16 commands)
 │   ├── antigravity/            # Antigravity workflows (16 workflows)
-│   ├── thclaws/                # thClaws skills (32 skills)
+│   ├── thclaws/                # thClaws skills (30 skills)
 │   └── generic/                # AGENTS.md for Kimi and other AI tools (natural language)
 ├── docs/                       # Documentation
 │   └── SCRIPTS-REFERENCE.md   # Detailed script docs
@@ -362,7 +355,7 @@ cd .prp && git config pull.rebase true && cd ..
 ## Documentation
 
 - [Getting Started Guide](docs/GETTING_STARTED.md) - Step-by-step setup
-- [User Guide](docs/USER-GUIDE.md) - Complete command reference (31 commands)
+- [User Guide](docs/USER-GUIDE.md) - Complete command reference (29 commands)
 - [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 30 specialized agents with strategy workflows
 - [Workflows Documentation](docs/WORKFLOWS.md) - Detailed workflow descriptions
 - [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
