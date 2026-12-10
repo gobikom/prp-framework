@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+
+- `install.sh` no longer edits a git-tracked `.gitignore`: the PRP rules go to the repo-local exclude (`git rev-parse --git-path info/exclude`) and are verified with `git check-ignore`. A tracked file that overrides them, or holds v1 rules, is reported in the ledger instead of being rewritten (agent-devops#1521).
+
 ## [2.16.0] — 2026-12-10
 
 **Minimal-code ladder in prp-implement** — before writing code for each task, the implementer goes down a ladder (is it needed, is it already in the codebase, does stdlib or an existing dependency cover it, then the smallest change). The ladder shrinks only code the plan did not ask for: a planned task, AC or test is never silently dropped (one not implemented is reported as a deviation that reaches the reviewer), and security and robustness controls always count as needed, so they are never omitted to shrink a change. Review, gate, merger and safe-merge behaviour is unchanged. A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.

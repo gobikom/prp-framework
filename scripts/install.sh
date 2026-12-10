@@ -725,27 +725,30 @@ _gitignore_fail() {
     _ledger_add "$GITIGNORE_FILE" "$(_path_state "$GITIGNORE_FILE")" ".gitignore PRP rules not added"
     echo -e "${YELLOW}  ⚠️  .gitignore not updated: $1${NC}" >&2
 }
-_gi_size() { wc -c < "$GITIGNORE_FILE"; }
+# Where the rules are written. A tracked .gitignore is never edited (agent-devops#1521):
+# its rules go to the repo-local exclude instead.
+_GI_TARGET="$GITIGNORE_FILE"
+_gi_size() { wc -c < "$_GI_TARGET"; }
 _gi_append() {
     local LC_ALL=C before=0 after expected
-    if [ -f "$GITIGNORE_FILE" ]; then
-        before=$(_gi_size) || { _gitignore_fail "cannot measure $GITIGNORE_FILE before appending"; return 1; }
+    if [ -f "$_GI_TARGET" ]; then
+        before=$(_gi_size) || { _gitignore_fail "cannot measure $_GI_TARGET before appending"; return 1; }
     fi
     expected=$((before + ${#1}))
     # Turn a file-size signal into a write error without changing the installer's traps.
     # the one .gitignore append: leaf checked above, size verified after, rolled back below
-    if (trap '' XFSZ; printf '%s' "$1" >> "$GITIGNORE_FILE") 2>/dev/null && # fs-ok: the .gitignore append with rollback
+    if (trap '' XFSZ; printf '%s' "$1" >> "$_GI_TARGET") 2>/dev/null && # fs-ok: the .gitignore append with rollback
         after=$(_gi_size) && [ "$after" -eq "$expected" ]; then
         return 0
     fi
-    if { [ ! -e "$GITIGNORE_FILE" ] && [ "$before" -eq 0 ]; } ||
+    if { [ ! -e "$_GI_TARGET" ] && [ "$before" -eq 0 ]; } ||
         { after=$(_gi_size) && [ "$after" -eq "$before" ]; } ||
-        { truncate -s "$before" -- "$GITIGNORE_FILE" 2>/dev/null && after=$(_gi_size) && [ "$after" -eq "$before" ]; } || # fs-ok: rollback to the original byte count
-        { perl -e 'truncate($ARGV[0], $ARGV[1]) or exit 1' -- "$GITIGNORE_FILE" "$before" 2>/dev/null &&
+        { truncate -s "$before" -- "$_GI_TARGET" 2>/dev/null && after=$(_gi_size) && [ "$after" -eq "$before" ]; } || # fs-ok: rollback to the original byte count
+        { perl -e 'truncate($ARGV[0], $ARGV[1]) or exit 1' -- "$_GI_TARGET" "$before" 2>/dev/null &&
             after=$(_gi_size) && [ "$after" -eq "$before" ]; }; then
-        _gitignore_fail "could not append the PRP rules to $GITIGNORE_FILE — original bytes preserved"
+        _gitignore_fail "could not append the PRP rules to $_GI_TARGET — original bytes preserved"
     else
-        _gitignore_fail "could not append the PRP rules to $GITIGNORE_FILE and could not roll back — partial block starts at byte offset $((before))"
+        _gitignore_fail "could not append the PRP rules to $_GI_TARGET and could not roll back — partial block starts at byte offset $((before))"
     fi
     return 1
 }
@@ -753,14 +756,16 @@ _gi_append() {
 _gi_block=''
 _gi_flags=''
 _gi_migrating=false
-if [ -L "$GITIGNORE_FILE" ]; then
-    _gitignore_fail "$GITIGNORE_FILE is a symlink — no PRP rules checked or added"
-elif [ -e "$GITIGNORE_FILE" ]; then
-    if [ ! -f "$GITIGNORE_FILE" ]; then
-        _gitignore_fail "$GITIGNORE_FILE is not a regular file — no PRP rules checked or added"
-    elif [ ! -r "$GITIGNORE_FILE" ] || [ ! -w "$GITIGNORE_FILE" ]; then
-        _gitignore_fail "$GITIGNORE_FILE is not readable and writable — no PRP rules checked or added"
-    elif ! _gi_flags=$(awk '
+_gi_tracked=false
+_gi_v1_tracked=false
+_gi_sentinels=''
+_gi_unresolved=false
+EXCLUDE_FILE=""
+
+# _gi_scan <file>: print the PRP rule flags found in one file (2 = v2, 1 = v1, 3 = complete
+# v3 scratch block, ! = truncated scratch block, p = local clone rule)
+_gi_scan() {
+    awk '
         /# PRP artifacts/ { v2 = 1 }
         /# PRP Framework/ { v1 = 1 }
         $0 == "# PRP review scratch (v3)" { scratch = 1; complete = 0 }
@@ -770,11 +775,84 @@ elif [ -e "$GITIGNORE_FILE" ]; then
             printf "%s%s%s", (v2 ? "2" : v1 ? "1" : ""),
                 (scratch ? (complete ? "3" : "!") : ""), (local_clone ? "p" : "")
         }
-    ' "$GITIGNORE_FILE"); then
+    ' "$1"
+}
+
+# Is the .gitignore tracked? If git cannot answer inside a repo, fail closed.
+if [ -e "$GITIGNORE_FILE" ] || [ -L "$GITIGNORE_FILE" ]; then
+    if git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        if git -C "$PROJECT_DIR" ls-files --error-unmatch -- .gitignore >/dev/null 2>&1; then
+            _gi_tracked=true
+        fi
+    elif [ -e "$PROJECT_DIR/.git" ] || [ -L "$PROJECT_DIR/.git" ]; then
+        _gi_unresolved=true
+    fi
+fi
+
+if $_gi_unresolved; then
+    _gitignore_fail "cannot resolve the repo-local exclude — git cannot tell whether $GITIGNORE_FILE is tracked, so it was left unchanged"
+elif $_gi_tracked; then
+    # Resolve the exclude (inside a linked worktree this is the common dir's info/exclude).
+    EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) ||
+        EXCLUDE_FILE=$(git -C "$PROJECT_DIR" rev-parse --git-path info/exclude 2>/dev/null) || EXCLUDE_FILE=""
+    case $EXCLUDE_FILE in
+        '') ;;
+        /*) ;;
+        *) EXCLUDE_FILE="$PROJECT_DIR/$EXCLUDE_FILE" ;;
+    esac
+    if [ -z "$EXCLUDE_FILE" ]; then
+        _gitignore_fail "cannot resolve the repo-local exclude — tracked $GITIGNORE_FILE left unchanged"
+    else
+        _GI_TARGET="$EXCLUDE_FILE"
+    fi
+fi
+
+if [ -n "$_GITIGNORE_WARN" ]; then
+    :
+elif [ -L "$GITIGNORE_FILE" ]; then
+    _gitignore_fail "$GITIGNORE_FILE is a symlink — no PRP rules checked or added"
+elif [ -e "$GITIGNORE_FILE" ]; then
+    if [ ! -f "$GITIGNORE_FILE" ]; then
+        _gitignore_fail "$GITIGNORE_FILE is not a regular file — no PRP rules checked or added"
+    elif ! $_gi_tracked && { [ ! -r "$GITIGNORE_FILE" ] || [ ! -w "$GITIGNORE_FILE" ]; }; then
+        _gitignore_fail "$GITIGNORE_FILE is not readable and writable — no PRP rules checked or added"
+    elif $_gi_tracked && [ ! -r "$GITIGNORE_FILE" ]; then
+        _gitignore_fail "$GITIGNORE_FILE is not readable — no PRP rules checked or added"
+    elif ! _gi_flags=$(_gi_scan "$GITIGNORE_FILE"); then
         _gitignore_fail "cannot read $GITIGNORE_FILE — no PRP rules added"
     fi
 elif [ ! -w "$PROJECT_DIR" ]; then
     _gitignore_fail "cannot create $GITIGNORE_FILE ($PROJECT_DIR is not writable)"
+fi
+
+# Tracked: the exclude is the write target. Same leaf checks; its flags join the tracked file's.
+if [ -z "$_GITIGNORE_WARN" ] && $_gi_tracked; then
+    _gi_xdir=$(dirname "$EXCLUDE_FILE")
+    if [ -L "$_gi_xdir" ]; then
+        _gitignore_fail "exclude directory $_gi_xdir is a symlink — no PRP rules checked or added"
+    elif [ -e "$_gi_xdir" ] && [ ! -d "$_gi_xdir" ]; then
+        _gitignore_fail "exclude directory $_gi_xdir is not a directory — no PRP rules checked or added"
+    elif [ ! -d "$_gi_xdir" ] && ! mkdir -p "$_gi_xdir" 2>/dev/null; then # fs-ok: creates info/ in the git dir for the exclude
+        _gitignore_fail "cannot create exclude directory $_gi_xdir — no PRP rules added"
+    elif [ -L "$EXCLUDE_FILE" ]; then
+        _gitignore_fail "exclude file $EXCLUDE_FILE is a symlink — no PRP rules checked or added"
+    elif [ -e "$EXCLUDE_FILE" ] && [ ! -f "$EXCLUDE_FILE" ]; then
+        _gitignore_fail "exclude file $EXCLUDE_FILE is not a regular file — no PRP rules checked or added"
+    elif [ -e "$EXCLUDE_FILE" ] && { [ ! -r "$EXCLUDE_FILE" ] || [ ! -w "$EXCLUDE_FILE" ]; }; then
+        _gitignore_fail "exclude file $EXCLUDE_FILE is not readable and writable — no PRP rules checked or added"
+    elif [ ! -e "$EXCLUDE_FILE" ] && [ ! -w "$_gi_xdir" ]; then
+        _gitignore_fail "cannot create exclude file $EXCLUDE_FILE — no PRP rules added"
+    elif [ -e "$EXCLUDE_FILE" ]; then
+        if ! _gi_xflags=$(_gi_scan "$EXCLUDE_FILE"); then
+            _gitignore_fail "cannot read exclude file $EXCLUDE_FILE — no PRP rules added"
+        else
+            # Union of both files: v2 beats v1, ! beats 3
+            case $_gi_flags$_gi_xflags in *2*) _gi_u=2 ;; *1*) _gi_u=1 ;; *) _gi_u='' ;; esac
+            case $_gi_flags$_gi_xflags in *'!'*) _gi_u+='!' ;; *3*) _gi_u+='3' ;; esac
+            case $_gi_flags$_gi_xflags in *p*) _gi_u+=p ;; esac
+            _gi_flags=$_gi_u
+        fi
+    fi
 fi
 
 if [[ $_gi_flags == *'!'* ]]; then
@@ -784,13 +862,18 @@ if [ -z "$_GITIGNORE_WARN" ]; then
     case $_gi_flags in
         2*) echo -e "${GREEN}  ✅ .gitignore already configured (v2 artifact rules)${NC}" ;;
         1*)
-            # Re-include the parent before overriding blanket v1 rules beneath it.
-            _gi_migrating=true
-            _gi_block=$'\n!.prp-output/\n!.prp-output/**\n'
+            if $_gi_tracked; then
+                # Negations in the exclude lose to the tracked file's rules: migrate by hand.
+                _gi_v1_tracked=true
+            else
+                # Re-include the parent before overriding blanket v1 rules beneath it.
+                _gi_migrating=true
+                _gi_block=$'\n!.prp-output/\n!.prp-output/**\n'
+            fi
             ;;
         *) _gi_block=$'\n# PRP Framework - generated adapters (recreate with: cd .prp && ./scripts/install.sh)\n.claude/\n.claude-plugin/\n.codex/\n.opencode/\n.gemini/\n.agents/\nAGENTS.md\n' ;;
     esac
-    if [[ $_gi_flags != 2* ]]; then
+    if [[ $_gi_flags != 2* ]] && ! $_gi_v1_tracked; then
         _gi_block+='
 # PRP artifacts — runtime state ignored, everything else trackable for GitHub links
 .prp-output/state/
@@ -798,6 +881,7 @@ if [ -z "$_GITIGNORE_WARN" ]; then
 .prp-output/ralph-archives/
 .prp-output/reviews/review-metrics.jsonl
 '
+        _gi_sentinels+=" .prp-output/state/x"
     fi
     # Leave gate evidence trackable. Reassert scratch rules when migrating v1:
     # the new blanket negation would otherwise override any earlier scratch rules.
@@ -819,6 +903,7 @@ if [ -z "$_GITIGNORE_WARN" ]; then
 .prp-output/reviews/pr-*-tier.err
 .prp-output/reviews/pr-*-rounds.err
 '
+        _gi_sentinels+=" .prp-output/reviews/pr-1-round"
     fi
     if [[ $_gi_flags != *p* ]] &&
         ! { [ -f "$PROJECT_DIR/.gitmodules" ] && grep -q '\.prp' "$PROJECT_DIR/.gitmodules"; }; then
@@ -826,13 +911,27 @@ if [ -z "$_GITIGNORE_WARN" ]; then
 # PRP Framework - local clone (not a submodule)
 .prp/
 '
+        _gi_sentinels+=" .prp/x"
     fi
     if [ -n "$_gi_block" ] && _gi_append "$_gi_block"; then
-        if $_gi_migrating; then
+        if $_gi_tracked; then
+            echo -e "${GREEN}  ✅ Added PRP rules to $EXCLUDE_FILE (tracked .gitignore unchanged)${NC}"
+        elif $_gi_migrating; then
             echo -e "${GREEN}  ✅ Migrated .gitignore to v2 artifact rules — old v1 lines can be removed by hand${NC}"
         else
             echo -e "${GREEN}  ✅ Added PRP rules to .gitignore${NC}"
         fi
+        # A tracked .gitignore outranks the exclude: prove the new rules took effect.
+        if $_gi_tracked; then
+            for _gi_s in $_gi_sentinels; do
+                if ! git -C "$PROJECT_DIR" check-ignore -q -- "$_gi_s" 2>/dev/null; then
+                    _gitignore_fail "tracked $GITIGNORE_FILE overrides $_gi_s — rule in $EXCLUDE_FILE has no effect"
+                fi
+            done
+        fi
+    fi
+    if $_gi_v1_tracked; then
+        _gitignore_fail "tracked $GITIGNORE_FILE has v1 PRP rules — migrate and commit by hand (rules in the exclude cannot override it)"
     fi
 fi
 

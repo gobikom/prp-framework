@@ -1,0 +1,193 @@
+#!/usr/bin/env bats
+# agent-devops#1521: a tracked .gitignore is never edited; PRP rules go to the repo-local exclude.
+
+setup() {
+    installer="$BATS_TEST_DIRNAME/../../scripts/install.sh"
+    project="$BATS_TEST_TMPDIR/project"
+    mkdir "$project"
+    git -C "$project" init -q
+    ignore="$project/.gitignore"
+    exclude="$project/.git/info/exclude"
+    before="$BATS_TEST_TMPDIR/before"
+}
+
+install_prp() { bash "$installer" "$project" --minimal --no-inject; }
+install_at() { bash "$installer" "$1" --minimal --no-inject; }
+
+commit_ignore() {
+    git -C "$project" add .gitignore
+    git -C "$project" -c user.name=t -c user.email=t@t commit -qm init
+}
+
+v2() { printf '# PRP artifacts\n.prp-output/state/\n.prp-output/debug/\n' > "$ignore"; }
+
+clean_tracked() { [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ]; }
+
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+continued() {
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'Installed preset:'* ]]
+}
+
+refused() {
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'Installed preset:'* ]]
+    [[ "$output" == *'path(s) not installed:'*'.gitignore'* ]]
+    [[ "$output" == *'.gitignore was NOT fully configured:'*"$1"* ]]
+}
+
+@test "X1 tracked v2 .gitignore stays byte-identical; v3 and local-clone rules go to the exclude" {
+    v2; commit_ignore
+    cp -p "$ignore" "$before"; ln "$ignore" "$BATS_TEST_TMPDIR/link"
+    m=$(mode_of "$ignore")
+    run install_prp; continued
+    cmp "$before" "$ignore"
+    [ "$ignore" -ef "$BATS_TEST_TMPDIR/link" ]
+    [ "$(mode_of "$ignore")" = "$m" ]
+    clean_tracked "$project"
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    grep -qxF '.prp/' "$exclude"
+    ! grep -qxF '.prp-output/state/' "$exclude"
+    git -C "$project" check-ignore -q .prp-output/reviews/pr-1-round
+    git -C "$project" check-ignore -q .prp/
+    [[ "$output" == *'tracked .gitignore unchanged'* ]]
+}
+
+@test "X2 repeat installs leave the exclude byte-identical" {
+    v2; commit_ignore
+    run install_prp; continued
+    cp "$exclude" "$before"
+    run install_prp; continued
+    cmp "$before" "$exclude"
+    run install_prp; continued
+    cmp "$before" "$exclude"
+    cmp "$ignore" <(git -C "$project" show HEAD:.gitignore)
+}
+
+@test "X3 existing exclude lines are a byte-identical prefix" {
+    v2; commit_ignore
+    mkdir -p "$project/.git/info"
+    printf '**/.claude/settings.local.json\n.serena/' > "$exclude"
+    cp "$exclude" "$before"
+    run install_prp; continued
+    head -c "$(wc -c < "$before")" "$exclude" > "$BATS_TEST_TMPDIR/prefix"
+    cmp "$before" "$BATS_TEST_TMPDIR/prefix"
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+}
+
+@test "X4 tracked .gitignore with the complete v3 block and .prp/ writes nothing" {
+    {
+        printf '# PRP artifacts\n.prp-output/state/\n'
+        printf '# PRP review scratch (v3)\n.prp-output/reviews/pr-*-round\n.prp-output/reviews/pr-*-rounds.err\n.prp/\n'
+    } > "$ignore"
+    commit_ignore
+    cp "$ignore" "$before"
+    [ ! -e "$exclude" ] || cp "$exclude" "$BATS_TEST_TMPDIR/exclude-before"
+    run install_prp; continued
+    cmp "$before" "$ignore"
+    if [ -e "$BATS_TEST_TMPDIR/exclude-before" ]; then
+        cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
+    else
+        ! grep -q 'PRP' "$exclude"
+    fi
+}
+
+@test "X5 tracked .gitignore that re-includes .prp-output is reported, not edited" {
+    printf '# PRP artifacts\n.prp-output/state/\n!.prp-output/**\n' > "$ignore"
+    commit_ignore
+    cp "$ignore" "$before"
+    run install_prp
+    refused 'tracked'
+    [[ "$output" == *'overrides'* ]]
+    [[ "$output" == *'.prp-output/reviews/pr-1-round'* ]]
+    cmp "$before" "$ignore"
+}
+
+@test "X6 tracked v1 .gitignore asks for a by-hand migration and gets no negations" {
+    printf '# PRP Framework - artifacts\n.prp-output/\n' > "$ignore"
+    commit_ignore
+    cp "$ignore" "$before"
+    run install_prp
+    refused 'v1 PRP rules'
+    cmp "$before" "$ignore"
+    ! grep -qxF '!.prp-output/**' "$exclude"
+    clean_tracked "$project"
+}
+
+@test "X7 linked worktree writes to the common dir exclude and leaves its .gitignore alone" {
+    v2; commit_ignore
+    wt="$BATS_TEST_TMPDIR/wt"
+    git -C "$project" worktree add -q -b wtb "$wt"
+    cp "$wt/.gitignore" "$before"
+    run install_at "$wt"; continued
+    cmp "$before" "$wt/.gitignore"
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    [ ! -e "$wt/.git/info/exclude" ]
+    git -C "$wt" check-ignore -q .prp-output/reviews/pr-1-round
+    clean_tracked "$wt"
+}
+
+@test "X8 missing info/ dir is created together with the exclude" {
+    v2; commit_ignore
+    rm -rf "$project/.git/info"
+    run install_prp; continued
+    [ -d "$project/.git/info" ]
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+}
+
+@test "X9 symlinked, non-regular or read-only exclude is refused" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir -p "$project/.git/info"
+    printf 'x\n' > "$BATS_TEST_TMPDIR/ext"; cp "$BATS_TEST_TMPDIR/ext" "$BATS_TEST_TMPDIR/ext.orig"
+    rm -f "$exclude"; ln -s "$BATS_TEST_TMPDIR/ext" "$exclude"
+    run install_prp; refused 'is a symlink'
+    cmp "$BATS_TEST_TMPDIR/ext" "$BATS_TEST_TMPDIR/ext.orig"
+    cmp "$before" "$ignore"
+    rm "$exclude"; mkdir "$exclude"
+    run install_prp; refused 'is not a regular file'
+    rmdir "$exclude"
+    if [ "$(id -u)" -ne 0 ]; then
+        printf 'x\n' > "$exclude"; chmod 444 "$exclude"
+        run install_prp; refused 'is not readable and writable'
+        cmp "$before" "$ignore"
+    fi
+}
+
+@test "X10 a partial append to the exclude rolls back and install continues" {
+    [[ $(uname -s) == Linux ]] || skip 'requires Linux Bash file-size limit units'
+    v2; commit_ignore; cp "$ignore" "$BATS_TEST_TMPDIR/ignore.orig"
+    mkdir -p "$project/.git/info"
+    printf '# %0997d\n' 0 > "$exclude"
+    [ "$(wc -c < "$exclude")" -eq 1000 ]
+    cp "$exclude" "$before"
+    limited() ( trap '' XFSZ; ulimit -f 1; install_prp )
+    run limited; refused 'original bytes preserved'
+    cmp "$before" "$exclude"
+    cmp "$BATS_TEST_TMPDIR/ignore.orig" "$ignore"
+}
+
+@test "X11 untracked, missing and non-git .gitignore keep today's behaviour" {
+    v2    # untracked in a git repo
+    run install_prp; continued
+    grep -qxF '# PRP review scratch (v3)' "$ignore"
+    [ ! -e "$exclude" ] || ! grep -q 'PRP' "$exclude"
+    rm "$ignore"
+    run install_prp; continued
+    grep -qxF '.prp/' "$ignore"
+    plain="$BATS_TEST_TMPDIR/plain"; mkdir "$plain"
+    run install_at "$plain"; continued
+    grep -qxF '.prp/' "$plain/.gitignore"
+}
+
+@test "X12 an unresolvable exclude fails closed without touching the tracked file" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    real_git=$(command -v git)
+    printf '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'cannot resolve the repo-local exclude'
+    cmp "$before" "$ignore"
+    clean_tracked "$project"
+}
