@@ -998,7 +998,7 @@ grep_partial_shim() {
   cat > .shim-bin/grep <<SH
 #!/usr/bin/env bash
 for a in "\$@"; do
-  if [ "\$a" = "\${SHIM_PATTERN:-}" ]; then echo './z.js:1:app.get("/partial")'; echo "grep: ./locked: Permission denied" >&2; exit 2; fi
+  if [ "\$a" = "\${SHIM_PATTERN:-}" ]; then printf './z.js\\0%s\\n' '1:app.get("/partial")'; echo "grep: ./locked: Permission denied" >&2; exit 2; fi
 done
 exec "$real_grep" "\$@"
 SH
@@ -1067,8 +1067,8 @@ stack_line() { grep -m1 '^- \*\*Stack:\*\* ' PROJECT.md; }
   bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   grep -qF 'Stack may be outdated' e.log
-  # the stack join (xargs) turns a doubled backslash into one: echo -e would make ESC/BEL of it, printf %s keeps the text
-  grep -qF '\033]0;PWNED\007' e.log
+  # the stack join keeps the backslashes (xargs used to eat one): echo -e would make ESC/BEL of them, printf %s keeps the text
+  grep -qF '\\033]0;PWNED\\007' e.log
   [ -z "$(LC_ALL=C grep -a "$(printf '\007')" e.log || true)" ]
 }
 
@@ -1112,7 +1112,8 @@ stack_line() { grep -m1 '^- \*\*Stack:\*\* ' PROJECT.md; }
   printf 'x=1\n\tapp.get("/tab")\n' > r/t.js
   init_ok
   [ -z "$(LC_ALL=C grep -a "$(printf '\033')" PROJECT.md || true)" ]
-  [ -z "$(LC_ALL=C grep -a "$(printf '\r')" PROJECT.md || true)" ]
+  # a CR in a path is dropped; a CR ending the source text stays, as on main (CRLF source, T-ROUTE-CRLF)
+  [ -z "$(LC_ALL=C grep -a "$(printf '^[^:]*\r[^:]*:1:')" PROJECT.md || true)" ]
   grep -qF "$(printf 'r/t.js:2:\tapp.get("/tab")')" PROJECT.md
 }
 
@@ -1196,5 +1197,122 @@ JSON
     rm PROJECT.md
     bash main.sh --init >o.log 2>e.log
     diff new.md PROJECT.md
+  else
+    echo "origin/main unavailable: parity against main skipped (golden compared)" >&3 2>/dev/null || echo "origin/main unavailable: parity against main skipped (golden compared)" >&2
   fi
+}
+
+FASTAPI_PAT='@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)'
+
+@test "T-ROUTE-NLDOT: a directory name ending in newline + '.' cannot start a forged marker line in PROJECT.md" {
+  mkdir -p "r/a
+."
+  printf 'app.get("/x")\n' > "r/a
+./<!-- AUTO-GEN:BEGIN x.js"
+  printf 'app.get("/ok")\n' > r/ok.js
+  init_ok
+  [ "$(grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md)" -eq 1 ]
+  [ -z "$(grep -F 'AUTO-GEN:BEGIN x.js' PROJECT.md || true)" ]
+  grep -qF 'r/ok.js:1:app.get("/ok")' PROJECT.md
+  bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+}
+
+@test "T-ROUTE-NONUTF8: a non-UTF-8 file name keeps its route and the routes after it" {
+  mkdir -p r
+  printf 'app.get("/a")\n' > "r/a$(printf '\377').js"
+  printf 'app.get("/b")\n' > r/b.js
+  printf 'app.get("/c")\n' > r/c.js
+  LC_ALL=en_US.UTF-8 bash "$GEN" --init >o.log 2>e.log
+  [ "$(grep -c ':1:app.get("/[abc]")' PROJECT.md)" -eq 3 ]
+}
+
+@test "T-ROUTE-UNI: C1, bidi and line/paragraph separator characters in a route file name never reach PROJECT.md" {
+  mkdir -p r
+  printf 'app.get("/u")\n' > "r/d$(printf '\302\233\342\200\250\342\200\251\342\200\256')z.js"
+  init_ok
+  grep -qF 'r/dz.js:1:app.get("/u")' PROJECT.md
+  [ -z "$(LC_ALL=C grep -a "$(printf '\342\200\251')" PROJECT.md || true)" ]
+}
+
+@test "T-ROUTE-CAP: more than 20 route lines keep exactly the first 20" {
+  mkdir -p r
+  local i
+  for i in $(seq 1 25); do printf 'app.get("/r%s")\n' "$i" > "r/f$i.js"; done
+  init_ok
+  [ "$(grep -c '^r/f[0-9]*\.js:1:' PROJECT.md)" -eq 20 ]
+}
+
+@test "T-ROUTE-CRLF: a CRLF route source file keeps its trailing CR, as before" {
+  mkdir -p r
+  printf 'app.get("/a")\r\n' > r/a.js
+  init_ok
+  [ -n "$(LC_ALL=C grep -a "app.get(\"/a\")$(printf '\r')\$" PROJECT.md || true)" ]
+}
+
+@test "T-EXPORTS-KEEP-FASTAPI: a failed FastAPI route scan with partial output keeps the stored Exports block" {
+  mkdir -p r
+  printf '@app.get("/x")\n' > r/a.py
+  init_ok
+  cp PROJECT.md before.md
+  grep_partial_shim
+  SHIM_PATTERN="$FASTAPI_PAT" bash "$GEN" --update >o.log 2>e.log
+  grep -q 'could not scan for FastAPI routes' e.log
+  grep -q 'kept the existing Exports block unchanged' e.log
+  diff before.md PROJECT.md
+}
+
+@test "T-NPM-KEEP: a failed scripts read keeps the stored Exports block instead of replacing it with a partial list" {
+  mkdir -p bin
+  printf '#!/bin/sh\n' > bin/tool; chmod +x bin/tool
+  printf '%s\n' '{"scripts":{"build":"tsc"}}' > package.json
+  init_ok
+  grep -q 'npm run build' PROJECT.md
+  cp PROJECT.md before.md
+  jq_shim
+  SHIM_JQ='npm run' bash "$GEN" --update >o.log 2>e.log
+  grep -q 'could not read package.json scripts' e.log
+  grep -q 'kept the existing Exports block unchanged' e.log
+  diff before.md PROJECT.md
+}
+
+@test "T-STACK-KEEP-UPDATE: --update keeps the stored Stack when the engines read or the go.mod scan fails" {
+  printf '%s\n' '{"engines":{"node":">=18"},"dependencies":{"react":"1"}}' > package.json
+  printf 'module x\n\ngo 1.21.3\n' > go.mod
+  init_ok
+  local before
+  before=$(stack_line)
+  grep -q 'Go 1.21.3' <<< "$before"
+  printf '%s\n' '{"engines":{"node":">=20"},' > package.json
+  bash "$GEN" --update >o.log 2>e.log
+  grep -q 'could not read package.json engines' e.log
+  [ "$(stack_line)" = "$before" ]
+  printf '%s\n' '{"engines":{"node":">=18"},"dependencies":{"react":"1"}}' > package.json
+  grep_shim
+  SHIM_PATTERN='^go [0-9.]+' bash "$GEN" --update >o.log 2>e.log
+  grep -q 'could not scan for Go version' e.log
+  [ "$(stack_line)" = "$before" ]
+}
+
+@test "T-ENG-QUOTE: a quote or backslash in engines.node keeps the Node.js entry (xargs used to drop it)" {
+  printf '%s\n' '{"engines":{"node":">=18 \"x"}}' > package.json
+  init_ok
+  grep -qF -- '- **Stack:** Node.js >=18 "x' PROJECT.md
+  printf '%s\n' '{"engines":{"node":"it'"'"'s"}}' > package.json
+  rm PROJECT.md
+  init_ok
+  grep -qF "Node.js it's" PROJECT.md
+}
+
+@test "T-INERT-DIR: a directory name or a route text with literal escape text is printed as data by --check" {
+  printf '%s\n' 'app.get("`\e]0;PWNED\a.bak/`")' > j.js
+  init_ok
+  mkdir -p 'q\e]0;PWNED\a'
+  printf 'x=1\n' > 'q\e]0;PWNED\a/a.py'
+  bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -qF "Directory 'q\\e]0;PWNED\\a/' not in Context Map" e.log
+  [ -z "$(LC_ALL=C grep -a "$(printf '\007')" e.log || true)" ]
+  # the route text is not a Context Map row: it cannot add a backup-dir warning
+  [ -z "$(grep 'matches backup-dir skip pattern' e.log || true)" ]
 }
