@@ -126,7 +126,39 @@ stack_scan() {
         0) stack+=("$1") ;;
         1) ;;
         *) first=${err%%$'\n'*}
-           first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+           first=$(first_err "$first")
+           log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
+           scan_failed=1 ;;
+    esac
+}
+
+# strip_unicode_ctl — stdin to stdout: UTF-8 encoded C1 controls (U+0080-U+009F), the
+# soft hyphen, the zero-width / bidi / invisible format characters, U+2028/U+2029 and the
+# BOM are removed: the same classes the jq filters turn into a space (\p{Cc} \p{Cf} \p{Zl}
+# \p{Zp}), for text jq does not read (file names, tool error text) (#367). Byte-level on
+# purpose (LC_ALL=C): a non-UTF-8 name passes through untouched.
+strip_unicode_ctl() {
+    LC_ALL=C sed -E $'s/\xc2[\x80-\x9f\xad]//g; s/\xe2\x80[\x8b-\x8f\xa8-\xae]//g; s/\xe2\x81[\xa0-\xa4\xa6-\xaf]//g; s/\xef\xbb\xbf//g'
+}
+
+# first_err TEXT — first line of a tool's stderr with control bytes removed, safe to
+# print as data (#367).
+first_err() {
+    local f=${1%%$'\n'*}
+    printf '%s' "$f" | tr -d '\000-\037\177' | strip_unicode_ctl
+}
+
+# stack_scan_file LABEL PATTERN FILE — the single-file twin of stack_scan (#367): a
+# match appends LABEL; a grep error (rc >= 2) warns with grep's first stderr line and
+# sets scan_failed, never reads as "not found". grep -q exits 0 on the first match,
+# so "found" wins over a later read error.
+stack_scan_file() {
+    local rc=0 err first
+    err=$(grep -q "$2" "$3" 2>&1 >/dev/null) || rc=$?
+    case "$rc" in
+        0) stack+=("$1") ;;
+        1) ;;
+        *) first=$(first_err "$err")
            log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
            scan_failed=1 ;;
     esac
@@ -139,30 +171,55 @@ detect_stack() {
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
-    [ -f "package.json" ] && stack+=("Node.js $(jq -r '.engines.node // ""' package.json 2>/dev/null | head -1)")
+    if [ -f "package.json" ]; then
+        # engines.node is data from the scanned repo: control, format and line/paragraph
+        # separator characters become a space (the npm-scripts classes, matched by code
+        # point so no jq regex support is needed), so nothing but the sanitized value
+        # reaches PROJECT.md or the terminal (#367).
+        # A jq failure (unreadable / malformed file) warns instead of reading as "none".
+        local eng erc=0 eng_err eng_first
+        eng=$(jq -r '(.engines.node // "") | if type=="string" then (explode | map(if . < 32 or (. >= 127 and . <= 159) or . == 173 or (. >= 8203 and . <= 8207) or (. >= 8232 and . <= 8238) or (. >= 8288 and . <= 8292) or (. >= 8294 and . <= 8303) or . == 65279 then 32 else . end) | implode) else . end' package.json 2>/dev/null) || erc=$?
+        if [ "$erc" -ne 0 ]; then
+            eng=""
+            eng_err=$(jq -r '.engines.node // ""' package.json 2>&1 >/dev/null) || true
+            eng_first=$(first_err "$eng_err")
+            log_warn_inert "could not read package.json engines (jq exit $erc)${eng_first:+: $eng_first}"
+            scan_failed=1
+        fi
+        stack+=("Node.js ${eng%%$'\n'*}")
+    fi
     if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || ls requirements*.txt 1>/dev/null 2>&1; then
         stack+=("Python")
     fi
     if [ -f "go.mod" ]; then
-        local go_ver
-        go_ver=$(grep -E '^go [0-9.]+' go.mod 2>/dev/null | head -1 | grep -oE '[0-9.]+' || true)
+        local go_ver go_line go_rc=0 go_err go_first
+        # rc 1 = no go line (not a failure); rc >= 2 warns (#367). The capture is not a
+        # pipe, so grep's own status is kept.
+        go_line=$(grep -E '^go [0-9.]+' go.mod 2>/dev/null) || go_rc=$?
+        if [ "$go_rc" -ge 2 ]; then
+            go_err=$(grep -E '^go [0-9.]+' go.mod 2>&1 >/dev/null) || true
+            go_first=$(first_err "$go_err")
+            log_warn_inert "could not scan for Go version (grep exit $go_rc)${go_first:+: $go_first}"
+            scan_failed=1
+        fi
+        go_ver=$(printf '%s\n' "$go_line" | head -1 | grep -oE '[0-9.]+' || true)
         stack+=("Go${go_ver:+ $go_ver}")
     fi
     [ -f "Cargo.toml" ] && stack+=("Rust")
     [ -f "pom.xml" ] || [ -f "build.gradle" ] && stack+=("Java/Kotlin")
 
     # Frameworks
-    [ -f "package.json" ] && grep -q '"react"' package.json 2>/dev/null && stack+=("React")
-    [ -f "package.json" ] && grep -q '"next"' package.json 2>/dev/null && stack+=("Next.js")
-    [ -f "package.json" ] && grep -q '"vue"' package.json 2>/dev/null && stack+=("Vue")
-    [ -f "package.json" ] && grep -q '"fastify"' package.json 2>/dev/null && stack+=("Fastify")
-    [ -f "package.json" ] && grep -q '"express"' package.json 2>/dev/null && stack+=("Express")
+    [ -f "package.json" ] && stack_scan_file React '"react"' package.json
+    [ -f "package.json" ] && stack_scan_file Next.js '"next"' package.json
+    [ -f "package.json" ] && stack_scan_file Vue '"vue"' package.json
+    [ -f "package.json" ] && stack_scan_file Fastify '"fastify"' package.json
+    [ -f "package.json" ] && stack_scan_file Express '"express"' package.json
     stack_scan FastAPI "from fastapi"
     stack_scan Flask "from flask"
     stack_scan Django "from django"
 
     # Build tools
-    [ -f "package.json" ] && grep -q '"vite"' package.json 2>/dev/null && stack+=("Vite")
+    [ -f "package.json" ] && stack_scan_file Vite '"vite"' package.json
     [ -f "tailwind.config" ] || [ -f "tailwind.config.js" ] || [ -f "tailwind.config.ts" ] && stack+=("Tailwind")
 
     # DB
@@ -171,9 +228,12 @@ detect_stack() {
     stack_scan SQLite "sqlite3\|aiosqlite"
 
     # Clean up empty entries and join
-    local result=""
+    # Trim and collapse whitespace like `xargs` did, without its quote / backslash
+    # parsing: an unmatched quote in engines.node made xargs fail and drop the entry (#367).
+    local result="" IFS=$' \t\n'
     for s in "${stack[@]}"; do
-        s=$(echo "$s" | xargs)  # trim
+        set -f; set -- $s; set +f
+        s="$*"
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
     echo "${result:-Unknown}"
@@ -328,7 +388,7 @@ generate_context_map() {
         # never read as "nothing found"
         local dir_scan
         if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
-            log_warn "could not scan '${dir}/' (find failed)"
+            log_warn_inert "could not scan '${dir}/' (find failed)"
             continue
         fi
         if [ -n "$dir_scan" ]; then
@@ -340,8 +400,34 @@ generate_context_map() {
 # ─────────────────────────────────────────────────
 # Auto-detect: Exports (API endpoints, CLI commands)
 # ─────────────────────────────────────────────────
+# route_scan PATTERN INCLUDE... — `grep -rnZ` over the tree, NUL → \001 (a command
+# substitution drops NULs) after the real \001 bytes became \002: \001 then marks, and only
+# marks, the end of the file name. grep's rc is the pipeline's (pipefail). Not an Invariant M
+# site: the pattern is a route regex, never marker text.
+route_scan() {
+    local pat=$1; shift
+    grep -rnZ $EXCL "$pat" "$@" . 2>/dev/null | LC_ALL=C tr '\001\000' '\002\001'
+}
+
+# route_lines — stdin: route_scan output; prints the first 20 route lines as ./path:N:text.
+# A file or directory name holding a newline spills its path over several physical lines,
+# and a later piece can start with "./" and look like a route (so `./<marker text>` could
+# become a column-1 line in PROJECT.md): the shape alone cannot tell, so a path piece with
+# no \001 starts a "name" state and every line up to and including the next \001 line is
+# dropped. Control bytes (TAB kept: indented source; CR kept in the source text, as before,
+# but not in the path) and the
+# Unicode control, format and separator characters are removed (#367). No marker text is
+# matched here (Invariant M).
+route_lines() {
+    LC_ALL=C awk '
+        inname { if (index($0, "\001")) inname = 0; next }
+        /^\.\/[^\001]*\001[0-9]+:/ { i = index($0, "\001"); p = substr($0, 1, i - 1); gsub(/\r/, "", p); print p ":" substr($0, i + 1); next }
+        /^\.\// { inname = 1 }
+    ' | LC_ALL=C sed $'s/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]//g' | strip_unicode_ctl | sed -n '1,20p'
+}
+
 detect_exports() {
-    local found=false
+    local found=false route_failed=0
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
     # Scans capture full output, then keep the first lines with sed on a
@@ -351,15 +437,16 @@ detect_exports() {
     # FastAPI routes
     local fastapi_routes
     local err first
-    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
+    rc=0; fastapi_routes=$(route_scan '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py") || rc=$?
     if [ "$rc" -ge 2 ]; then
         # second read for grep's own message (as stack_scan); no temp file
         err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || true
         first=${err%%$'\n'*}
-        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+        first=$(first_err "$first")
         log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
+        route_failed=1
     fi
-    fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
+    fastapi_routes=$(route_lines <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
         echo "### API Endpoints"
         echo ""
@@ -374,14 +461,15 @@ detect_exports() {
 
     # Express routes
     local express_routes
-    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
+    rc=0; express_routes=$(route_scan 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js") || rc=$?
     if [ "$rc" -ge 2 ]; then
         err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || true
         first=${err%%$'\n'*}
-        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+        first=$(first_err "$first")
         log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
+        route_failed=1
     fi
-    express_routes=$(sed -n '1,20p' <<< "$express_routes")
+    express_routes=$(route_lines <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
         echo "### API Endpoints"
         echo ""
@@ -410,8 +498,16 @@ detect_exports() {
         # value become a space, so a script can never add its own line (marker,
         # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
         # cannot close the inline code span.
-        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
-        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
+        # shellcheck disable=SC2016  # a jq program: its $ and backticks are not shell expansions
+        local npm_filter='.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"'
+        rc=0; scripts=$(jq -r "$npm_filter" package.json 2>/dev/null) || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            # second read for jq's own message (no temp file); first line, control bytes removed
+            err=$(jq -r "$npm_filter" package.json 2>&1 >/dev/null) || true
+            first=$(first_err "$err")
+            log_warn_inert "could not read package.json scripts (jq exit $rc)${first:+: $first}"
+            route_failed=1   # a failed read must not replace the stored Exports with a partial list
+        fi
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             echo "### npm Scripts"
@@ -423,6 +519,8 @@ detect_exports() {
     fi
 
     $found || echo "(no exports detected — add manually)"
+    # non-zero: a route scan failed, the list may be partial; do_update keeps the stored block (#367)
+    return "$route_failed"
 }
 
 # ─────────────────────────────────────────────────
@@ -523,7 +621,26 @@ do_update() {
     fi
     entry_points=$(detect_entry_points)
     context_map=$(generate_context_map)
-    exports=$(detect_exports)
+    local exports_failed=0
+    exports=$(detect_exports) || exports_failed=1   # a failed route scan already warned on stderr
+    if [ "$exports_failed" -eq 1 ]; then
+        # A partial list must not replace a stored one: keep the stored body. The body
+        # is read by the span's line numbers (Invariant M), from the header line the
+        # generator writes. A missing header or a placeholder body is not a stored value:
+        # the detected (partial) list is written then.
+        local ex_block ex_hdr ex_lines ex_old
+        ex_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
+        ex_lines=$((end - begin + 1))
+        ex_hdr=$(grep -n -m1 -x -- '## Exports' <<< "$ex_block" | cut -d: -f1) || ex_hdr=""
+        if [ -n "$ex_hdr" ] && [ "$((ex_hdr + 2))" -le "$((ex_lines - 1))" ]; then
+            ex_old=$(sed -n "$((ex_hdr + 2)),$((ex_lines - 1))p" <<< "$ex_block")
+            case "$ex_old" in
+                ""|"(auto-generated from code — endpoints, public functions, CLI commands)"|"(no exports detected — add manually)") ;;
+                *) exports=$ex_old
+                   log_warn_always "Exports scan failed — kept the existing Exports block unchanged" ;;
+            esac
+        fi
+    fi
 
     # Rebuild PROJECT.md atomically (write to temp, then move)
     local tmp_md
@@ -633,7 +750,9 @@ do_check() {
             elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else
-                log_warn "Stack may be outdated (current: $current_stack)"
+                # $current_stack is data (engines.node): printed verbatim, not through echo -e;
+                # --quiet still suppresses it, as log_warn did (#367)
+                $QUIET || log_warn_inert "Stack may be outdated (current: $current_stack)"
                 stale=1
             fi
         fi
@@ -653,13 +772,13 @@ do_check() {
             esac
             local dir_scan
             if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
-                log_warn "could not scan '${dir}/' (find failed)"
+                log_warn_inert "could not scan '${dir}/' (find failed)"
                 stale=1
                 continue
             fi
             # Fixed-string match: a dir name is data, never a regex (#247)
             if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
-                log_warn "Directory '$dir/' not in Context Map"
+                log_warn_inert "Directory '$dir/' not in Context Map"
                 stale=1
             fi
         done
@@ -673,11 +792,11 @@ do_check() {
                 base=$(basename "$entry")
                 case "$base" in
                     *.backup|*.backup.*|*.bak|*.old|*.orig|*~|*-backup|backup|old)
-                        log_warn "Context Map entry '$entry/' matches backup-dir skip pattern — run --update to remove"
+                        log_warn_inert "Context Map entry '$entry/' matches backup-dir skip pattern — run --update to remove"
                         stale=1
                         ;;
                 esac
-            done < <(printf '%s\n' "$autogen_block" | grep -oE '`[^`]+/`' | tr -d '`' | sed 's|/$||')
+            done < <(printf '%s\n' "$autogen_block" | awk '/^```/ { f = !f; next } !f && /^\| [^|]+ \| `[^`]+\/` \|$/' | grep -oE '`[^`]+/`' | tr -d '`' | sed 's|/$||')
         fi
     fi
 
