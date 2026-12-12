@@ -349,3 +349,66 @@ sub_repo() {
     cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
     lacks -xF '*' "$exclude"
 }
+
+# A git that fails with a message of its own, for the cases below.
+git_stub() { # <case pattern> <stderr text> <exit code>
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\ncase "$*" in %s) echo "%s" >&2; exit %s ;; esac\nexec /usr/bin/git "$@"\n' "$1" "$2" "$3" > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+}
+
+@test "X26 (a) a git < 2.31 that echoes --path-format back with exit 0 gives one exclude path, no stray directory" {
+    v2; commit_ignore
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/git" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+    if [ "$a" = --path-format=absolute ]; then
+        printf '.git\n--path-format=absolute\n'
+        exit 0
+    fi
+done
+exec /usr/bin/git "$@"
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp; continued
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    [ -z "$(find "$project" "$PWD" -maxdepth 2 -name '*path-format*' 2>/dev/null)" ]
+}
+
+@test "X27 (b) a relative --git-common-dir resolves against the physical project dir, not the cwd" {
+    v2; commit_ignore
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    mkdir -p "$BATS_TEST_TMPDIR/elsewhere/.git/info"
+    cd "$BATS_TEST_TMPDIR/elsewhere"
+    run install_at "$BATS_TEST_TMPDIR/link"; continued
+    grep -qxF '# PRP review scratch (v3)' "$exclude"
+    [ ! -e "$BATS_TEST_TMPDIR/elsewhere/.git/info/exclude" ]
+}
+
+@test "X28 (c) a git failing with dubious ownership puts git's own words in the ledger reason" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    git_stub '*git-common-dir*' "fatal: detected dubious ownership in repository at '/x'" 128
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'detected dubious ownership'
+    cmp "$before" "$ignore"
+    clean_tracked "$project"
+}
+
+@test "X29 a rev-parse that fails while asking inside-work-tree carries git's stderr line 1" {
+    v2; commit_ignore
+    git_stub '*is-inside-work-tree*' "fatal: not a git repository: broken HEAD" 128
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'git rev-parse exit 128: fatal: not a git repository: broken HEAD'* ]]
+}
+
+@test "X30 a two-line --git-common-dir answer writes nothing and says why" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\ncase "$*" in *git-common-dir*) printf ".git\\nextra\\n"; exit 0 ;; esac\nexec /usr/bin/git "$@"\n' > "$BATS_TEST_TMPDIR/bin/git"
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'did not print exactly one line'
+    cmp "$before" "$ignore"
+}
