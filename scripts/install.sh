@@ -860,6 +860,20 @@ _gi_scan() {
 #   walk found nothing + rev-parse ok (GIT_DIR) -> trust git
 _gi_unres_msg=""
 _gi_walk=false
+# _gi_git <var> <git args...>: run git in $_gi_dir, stdout into <var>. On failure the first line of
+# git's own stderr is left in _gi_err (one re-run, stdout dropped) so the ledger names git's message.
+_gi_err=""
+_gi_git() {
+    local _gi_v=$1 _gi_o _gi_r=0
+    shift
+    _gi_err=""
+    _gi_o=$(git -C "$_gi_dir" "$@" 2>/dev/null) || _gi_r=$?
+    if [ "$_gi_r" -ne 0 ]; then
+        _gi_err=$(git -C "$_gi_dir" "$@" 2>&1 >/dev/null | head -n 1) || _gi_err=""
+    fi
+    printf -v "$_gi_v" '%s' "$_gi_o"
+    return "$_gi_r"
+}
 # Resolve PROJECT_DIR once to its physical path: the walk and every git -C use it, so a
 # symlinked PROJECT_DIR cannot hide the real .git. A resolve failure goes to the ledger.
 if ! _gi_dir=$(cd -P "$PROJECT_DIR" 2>/dev/null && pwd -P) || [ -z "$_gi_dir" ]; then
@@ -884,26 +898,27 @@ _gi_rc=0
 if $_gi_unresolved; then
     :
 else
-    _gi_inside=$(git -C "$_gi_dir" rev-parse --is-inside-work-tree 2>/dev/null) || _gi_rc=$?
+    _gi_git _gi_inside rev-parse --is-inside-work-tree || _gi_rc=$?
 fi
 if $_gi_unresolved; then
     :
 elif [ "$_gi_rc" -eq 0 ] && [ "$_gi_inside" = true ]; then
     # Is the .gitignore tracked? Asked whether or not the file is on disk (a tracked file
     # deleted from the work tree is still tracked). A git failure is not "untracked".
-    if _gi_ls=$(git -C "$_gi_dir" ls-files -- .gitignore 2>/dev/null); then
+    if _gi_git _gi_ls ls-files -- .gitignore; then
         if [ -n "$_gi_ls" ]; then
             _gi_tracked=true
         fi
     else
         _gi_unresolved=true
+        _gi_unres_msg="cannot resolve the repo-local exclude — git cannot tell whether $GITIGNORE_FILE is tracked${_gi_err:+ (git: $_gi_err)}, so it was left unchanged"
     fi
 elif $_gi_walk; then
     _gi_unresolved=true
     if [ "$_gi_rc" -eq 0 ]; then
         _gi_unres_msg="cannot resolve the repo for $PROJECT_DIR: git rev-parse reported not inside a work tree"
     else
-        _gi_unres_msg="cannot resolve the repo for $PROJECT_DIR: git rev-parse exit $_gi_rc"
+        _gi_unres_msg="cannot resolve the repo for $PROJECT_DIR: git rev-parse exit $_gi_rc${_gi_err:+: $_gi_err}"
     fi
 fi
 
@@ -912,24 +927,33 @@ if $_gi_unresolved; then
 elif $_gi_tracked; then
     # Resolve the exclude from the common git dir (shared by linked worktrees). --git-path
     # would resolve a symlinked exclude to its target and hide it from the leaf checks.
-    EXCLUDE_FILE=$(git -C "$_gi_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
-        EXCLUDE_FILE=$(git -C "$_gi_dir" rev-parse --git-common-dir 2>/dev/null) || EXCLUDE_FILE=""
+    # No --path-format (git < 2.31 echoes an unknown flag back with exit 0, a two-line answer): the
+    # answer must be exactly one line; a relative one is resolved against the physical project dir.
+    _gi_why=""
+    _gi_rc=0
+    _gi_git EXCLUDE_FILE rev-parse --git-common-dir || _gi_rc=$?
+    if [ "$_gi_rc" -ne 0 ]; then
+        _gi_why="git rev-parse --git-common-dir exit $_gi_rc${_gi_err:+: $_gi_err}"
+        EXCLUDE_FILE=""
+    elif [ -z "$EXCLUDE_FILE" ] || [[ $EXCLUDE_FILE == *$'\n'* ]]; then
+        _gi_why="git rev-parse --git-common-dir did not print exactly one line"
+        EXCLUDE_FILE=""
+    elif [[ $EXCLUDE_FILE != /* ]]; then
+        _gi_rel=$EXCLUDE_FILE
+        EXCLUDE_FILE=$(cd -P -- "$_gi_dir" && CDPATH='' cd -P -- "./$_gi_rel" && pwd -P) ||
+            _gi_why="cannot resolve $_gi_rel against $_gi_dir"
+    fi
     EXCLUDE_FILE=${EXCLUDE_FILE:+${EXCLUDE_FILE%/}/info/exclude}
-    case $EXCLUDE_FILE in
-        '') ;;
-        /*) ;;
-        *) EXCLUDE_FILE="$_gi_dir/$EXCLUDE_FILE" ;;
-    esac
     # The rules are written from the repo root only: a slash pattern in the exclude is anchored
     # at the work-tree root, and no directory name may ever reach the exclude.
     _gi_rc=0
-    _gi_pfx=$(git -C "$_gi_dir" rev-parse --show-prefix 2>/dev/null) || _gi_rc=$?
+    _gi_git _gi_pfx rev-parse --show-prefix || _gi_rc=$?
     if [ -z "$EXCLUDE_FILE" ]; then
-        _gitignore_fail "cannot resolve the repo-local exclude — tracked $GITIGNORE_FILE left unchanged"
+        _gitignore_fail "cannot resolve the repo-local exclude${_gi_why:+ ($_gi_why)} — tracked $GITIGNORE_FILE left unchanged"
     elif [ "$_gi_rc" -ne 0 ]; then
-        _gitignore_fail "cannot resolve the repo-local exclude — git rev-parse --show-prefix exit $_gi_rc, tracked $GITIGNORE_FILE left unchanged"
+        _gitignore_fail "cannot resolve the repo-local exclude — git rev-parse --show-prefix exit $_gi_rc${_gi_err:+: $_gi_err}, tracked $GITIGNORE_FILE left unchanged"
     elif [ -n "$_gi_pfx" ]; then
-        _gi_top=$(git -C "$_gi_dir" rev-parse --show-toplevel 2>/dev/null) || _gi_top="the repo root"
+        _gi_git _gi_top rev-parse --show-toplevel || _gi_top="the repo root"
         _gitignore_fail "PRP rules for a tracked .gitignore are only written from the repo root — run install from $_gi_top; $GITIGNORE_FILE and the exclude left unchanged"
     else
         _GI_TARGET="$EXCLUDE_FILE"
@@ -1063,11 +1087,11 @@ if [ -z "$_GITIGNORE_WARN" ]; then
         fi
         for _gi_s in $_gi_sentinels; do
             _gi_rc=0
-            git -C "$_gi_dir" check-ignore -q -- "$_gi_s" 2>/dev/null || _gi_rc=$?
+            _gi_git _gi_chk check-ignore -q -- "$_gi_s" || _gi_rc=$?
             if [ "$_gi_rc" -eq 1 ]; then
                 _gitignore_fail "tracked $GITIGNORE_FILE overrides $_gi_s — rule in $EXCLUDE_FILE has no effect"
             elif [ "$_gi_rc" -ne 0 ]; then
-                _gitignore_fail "cannot verify $_gi_s is ignored: git check-ignore exit $_gi_rc"
+                _gitignore_fail "cannot verify $_gi_s is ignored: git check-ignore exit $_gi_rc${_gi_err:+: $_gi_err}"
             fi
         done
     fi
