@@ -966,3 +966,235 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
 }
+
+# ─── #367: single-file reads surface errors; scanned data cannot inject; a failed route scan keeps the stored Exports ───
+# Tests shim grep/jq (never chmod): they must also pass as root.
+
+GEN="$REPO_ROOT/scripts/gen-ai-context.sh"
+EXPRESS_PAT='app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)'
+AUTOGEN_END='<!-- AUTO-GEN:END -->'
+
+# jq shim: when any argument contains $SHIM_JQ it prints $SHIM_JQ_MSG on stderr and exits 5.
+jq_shim() {
+  local real_jq
+  real_jq=$(command -v jq)
+  mkdir -p .shim-bin
+  cat > .shim-bin/jq <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in *"\${SHIM_JQ:-@@none@@}"*) printf '%s\n' "\${SHIM_JQ_MSG:-jq: shimmed}" >&2; exit 5 ;; esac
+done
+exec "$real_jq" "\$@"
+SH
+  chmod +x .shim-bin/jq
+  export PATH="$PWD/.shim-bin:$PATH"
+}
+
+# grep shim that prints a partial route line, then fails (exit 2) on $SHIM_PATTERN.
+grep_partial_shim() {
+  local real_grep
+  real_grep=$(command -v grep)
+  mkdir -p .shim-bin
+  cat > .shim-bin/grep <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "\${SHIM_PATTERN:-}" ]; then echo './z.js:1:app.get("/partial")'; echo "grep: ./locked: Permission denied" >&2; exit 2; fi
+done
+exec "$real_grep" "\$@"
+SH
+  chmod +x .shim-bin/grep
+  export PATH="$PWD/.shim-bin:$PATH"
+}
+
+stack_line() { grep -m1 '^- \*\*Stack:\*\* ' PROJECT.md; }
+
+@test "T-PKG-SCAN-FAIL: a package.json framework grep that errors warns, never reads as absent, never flips --check or erases the stored Stack" {
+  printf '%s\n' '{"dependencies":{"react":"1","next":"1","vue":"1","fastify":"1","express":"1","vite":"1"}}' > package.json
+  init_ok
+  local before pat
+  before=$(stack_line)
+  grep -q 'React' <<< "$before"
+  grep_shim
+  for pat in '"react"' '"next"' '"vue"' '"fastify"' '"express"' '"vite"'; do
+    SHIM_PATTERN="$pat" bash "$GEN" --check --quiet >o.log 2>e.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$pat: check rc=$rc" >&2; return 1; }
+    grep -q 'could not scan for' e.log || { echo "$pat: no warning" >&2; return 1; }
+    ! grep -q 'Stack may be outdated' e.log o.log || { echo "$pat: STALE" >&2; return 1; }
+    SHIM_PATTERN="$pat" bash "$GEN" --update >o.log 2>e.log && rc=0 || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$pat: update rc=$rc" >&2; return 1; }
+    [ "$(stack_line)" = "$before" ] || { echo "$pat: Stack changed" >&2; return 1; }
+  done
+}
+
+@test "T-ENG-JQ-FAIL: a malformed package.json warns with jq's first error line and flags the scan as failed" {
+  echo '{' > package.json
+  bash "$GEN" --init >o.log 2>e.log
+  grep -q 'could not read package.json engines (jq exit [0-9]*): jq: ' e.log
+  grep -q '^- \*\*Stack:\*\* Node.js$' PROJECT.md
+  # the failed scan never turns --check red: the Stack comparison is skipped
+  bash "$GEN" --check --quiet >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not read package.json engines' e.log
+}
+
+@test "T-ENG-NONSTRING: a numeric, null or absent engines.node renders as on main" {
+  printf '%s\n' '{"engines":{"node":18}}' > package.json
+  init_ok
+  [ "$(stack_line)" = '- **Stack:** Node.js 18' ]
+  rm PROJECT.md
+  printf '%s\n' '{"engines":null}' > package.json
+  init_ok
+  [ "$(stack_line)" = '- **Stack:** Node.js' ]
+  rm PROJECT.md
+  printf '%s\n' '{"engines":{"bun":">=1.2.0"}}' > package.json
+  init_ok
+  [ "$(stack_line)" = '- **Stack:** Node.js' ]
+}
+
+@test "T-ENG-CTRL: control, format and separator characters in engines.node never reach PROJECT.md" {
+  printf '%s\n' '{"engines":{"node":"\u001b]0;x\u0007>=18\u0085 ​‮"}}' > package.json
+  init_ok
+  [ -z "$(LC_ALL=C grep -a "$(printf '\033')" PROJECT.md || true)" ]
+  [ -z "$(LC_ALL=C grep -a "$(printf '\007')" PROJECT.md || true)" ]
+  [ -z "$(grep -F -e "$(printf '\xc2\x85')" -e "$(printf '\xe2\x80\xa8')" -e "$(printf '\xe2\x80\x8b')" -e "$(printf '\xe2\x80\xae')" PROJECT.md || true)" ]
+  grep -qF '>=18' <<< "$(stack_line)"
+}
+
+@test "T-STALE-INERT: the stale-Stack warning prints the stack as data, never through echo -e" {
+  printf '%s\n' '{"engines":{"node":"\\\\033]0;PWNED\\\\007"}}' > package.json
+  init_ok
+  printf '%s\n' '{"engines":{"node":"\\\\033]0;PWNED\\\\007"},"dependencies":{"react":"1"}}' > package.json
+  bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -qF 'Stack may be outdated' e.log
+  # the stack join (xargs) turns a doubled backslash into one: echo -e would make ESC/BEL of it, printf %s keeps the text
+  grep -qF '\033]0;PWNED\007' e.log
+  [ -z "$(LC_ALL=C grep -a "$(printf '\007')" e.log || true)" ]
+}
+
+@test "T-GO-SCAN-FAIL: a go.mod grep that errors warns and flags the scan as failed; T-GO-NOLINE: no go line is not a failure" {
+  printf 'module x\n\ngo 1.21.3\n' > go.mod
+  grep_shim
+  SHIM_PATTERN='^go [0-9.]+' bash "$GEN" --init >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Go version (grep exit 2)' e.log
+  grep -q '^- \*\*Stack:\*\* .*Go$' PROJECT.md
+  rm PROJECT.md
+  printf 'module x\n' > go.mod
+  bash "$GEN" --init >o.log 2>e.log
+  [ -z "$(grep 'could not scan' e.log || true)" ]
+  grep -q '^- \*\*Stack:\*\* .*Go$' PROJECT.md
+  rm PROJECT.md
+  printf 'module x\n\ngo 1.21.3\n' > go.mod
+  bash "$GEN" --init >o.log 2>e.log
+  grep -q '^- \*\*Stack:\*\* .*Go 1\.21\.3$' PROJECT.md
+}
+
+@test "T-ROUTE-NL: a route file name holding a newline, a fence and an END marker cannot break the fence" {
+  mkdir -p r
+  printf 'app.get("/x")\n' > "r/$(printf 'a\n```\n%s' "$AUTOGEN_END")x.js"
+  printf 'app.get("/ok")\n' > r/ok.js
+  init_ok
+  [ "$(grep -c "^$AUTOGEN_END\$" PROJECT.md)" -eq 1 ]
+  [ -z "$(grep '^```$' PROJECT.md | sed -n '3p')" ] || { echo "extra fence line" >&2; return 1; }
+  grep -qF 'r/ok.js:1:app.get("/ok")' PROJECT.md
+  cp PROJECT.md first.md
+  bash "$GEN" --update >o.log 2>e.log
+  [ "$(grep -c "^$AUTOGEN_END\$" PROJECT.md)" -eq 1 ]
+  diff first.md PROJECT.md
+  bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+}
+
+@test "T-ROUTE-CTRL: ESC and CR in a route file name or source line never reach PROJECT.md; a TAB in source stays" {
+  mkdir -p r
+  printf 'app.get("/e")\r\n' > "r/$(printf 'e\033[31m').js"
+  printf 'x=1\n\tapp.get("/tab")\n' > r/t.js
+  init_ok
+  [ -z "$(LC_ALL=C grep -a "$(printf '\033')" PROJECT.md || true)" ]
+  [ -z "$(LC_ALL=C grep -a "$(printf '\r')" PROJECT.md || true)" ]
+  grep -qF "$(printf 'r/t.js:2:\tapp.get("/tab")')" PROJECT.md
+}
+
+@test "T-EXPORTS-KEEP: a failed route scan with partial output keeps the stored Exports block; a second update is a no-op" {
+  mkdir -p r
+  printf 'app.get("/x")\n' > r/a.js
+  init_ok
+  grep -qF 'r/a.js:1:app.get("/x")' PROJECT.md
+  cp PROJECT.md before.md
+  grep_partial_shim
+  SHIM_PATTERN="$EXPRESS_PAT" bash "$GEN" --update >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Express routes' e.log
+  grep -q 'kept the existing Exports block unchanged' e.log
+  [ -z "$(grep 'partial' PROJECT.md || true)" ]
+  diff before.md PROJECT.md
+  SHIM_PATTERN="$EXPRESS_PAT" bash "$GEN" --update --quiet >o.log 2>e.log
+  diff before.md PROJECT.md
+  grep -q 'kept the existing Exports block unchanged' e.log
+}
+
+@test "T-EXPORTS-INIT: a failed route scan with no stored Exports writes the detected list and warns" {
+  grep_partial_shim
+  SHIM_PATTERN="$EXPRESS_PAT" bash "$GEN" --init >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -q 'could not scan for Express routes' e.log
+  grep -qF 'z.js:1:app.get("/partial")' PROJECT.md
+  [ -z "$(grep 'kept the existing Exports' e.log || true)" ]
+}
+
+@test "T-EXPORTS-NONE: a scan that finds no routes replaces the stored block with the placeholder, no warning" {
+  mkdir -p r
+  printf 'app.get("/x")\n' > r/a.js
+  init_ok
+  rm r/a.js
+  bash "$GEN" --update >o.log 2>e.log
+  [ -z "$(grep 'could not scan\|kept the existing' e.log || true)" ]
+  grep -qF '(no exports detected — add manually)' PROJECT.md
+  [ -z "$(grep 'r/a.js' PROJECT.md || true)" ]
+}
+
+@test "T-NPM-JQ-MSG: a scripts-read failure shows jq's first error line with control bytes removed, even under --quiet" {
+  jq_shim
+  SHIM_JQ='npm run' SHIM_JQ_MSG="$(printf 'jq: error: bad \033[31m thing\nsecond line')" bash "$GEN" --init --quiet >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 0 ]
+  grep -qF 'could not read package.json scripts (jq exit 5): jq: error: bad [31m thing' e.log
+  [ -z "$(grep 'second line' e.log || true)" ]
+  # only the colour prefix of the warning itself may carry an ESC: none follows the message text
+  [ -z "$(LC_ALL=C grep -a "bad $(printf '\033')" e.log || true)" ]
+}
+
+@test "T-QUIET: --quiet keeps scan warnings and still suppresses the stale warning" {
+  printf '%s\n' '{"dependencies":{"react":"1"}}' > package.json
+  init_ok
+  grep_shim
+  SHIM_PATTERN='"next"' bash "$GEN" --check --quiet >o.log 2>e.log && rc=0 || rc=$?
+  grep -q 'could not scan for Next.js' e.log
+  printf '%s\n' '{"dependencies":{"react":"1","vue":"1"}}' > package.json
+  bash "$GEN" --check --quiet >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 1 ]
+  [ -z "$(grep 'Stack may be outdated' o.log e.log || true)" ]
+  bash "$GEN" --check >o.log 2>e.log && rc=0 || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -q 'Stack may be outdated' e.log
+}
+
+@test "T-PARITY: a valid fixture produces the stored golden AUTO-GEN block, and the same bytes as origin/main when it is available" {
+  mkdir -p r bin
+  cat > package.json <<'JSON'
+{"name":"p","engines":{"node":">=18","pnpm":">=9"},"dependencies":{"react":"1","next":"1","vue":"1","fastify":"1","express":"1"},"devDependencies":{"vite":"1"},"scripts":{"build":"tsc","test":"bats t"}}
+JSON
+  printf 'module x\n\ngo 1.21.3\n' > go.mod
+  printf 'from fastapi import FastAPI\n' > src/a.py
+  printf 'x=1\n\tapp.get("/tab", h)\nrouter.post("/js", h)\n' > r/a.js
+  printf '#!/bin/sh\n' > bin/tool; chmod +x bin/tool
+  init_ok
+  sed -n '/^<!-- AUTO-GEN:BEGIN/,/^<!-- AUTO-GEN:END -->$/p' PROJECT.md > actual.md
+  diff "$REPO_ROOT/tests/scripts/fixtures/gen-ai-context-parity.golden.md" actual.md
+  if git -C "$REPO_ROOT" show origin/main:scripts/gen-ai-context.sh > main.sh 2>/dev/null; then
+    cp PROJECT.md new.md
+    rm PROJECT.md
+    bash main.sh --init >o.log 2>e.log
+    diff new.md PROJECT.md
+  fi
+}

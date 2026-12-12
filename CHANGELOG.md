@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` scan hardening (#367): the six `package.json` framework greps and the `go.mod` read warn and flag the scan as failed on a read error instead of reading it as "not found" (a silent STALE under `--check --quiet`); a malformed `package.json` warns with jq's first error line on the `engines.node` and scripts reads; control, format and line-separator characters in `engines.node` become a space, and the stale-Stack warning prints the stack as data; a route file name holding a newline can no longer break the Exports fence (only `./path:N:` lines are kept, control bytes except TAB removed); a failed route scan keeps the stored Exports block instead of writing a partial list. Valid input produces the same bytes as before.
+
 ## [3.0.0] — 2026-12-11
 
 **prp-ralph removed (breaking)** — the `prp-ralph` and `prp-ralph-cancel` commands, the Stop hook `prp-ralph-stop.sh` and the ralph flag handling in `run-all` are gone from the framework and all six adapters (#209, #374). This is a major release under the Breaking Change Policy (a removed flag and command, and the Stop hook interface); see [docs/migration/v2.0-to-v3.0.md](docs/migration/v2.0-to-v3.0.md). The next `install.sh` run removes the retired ralph artefacts from an existing install, and `run-all --ralph` only prints a warning and runs a normal implement. Also in this release: `install.sh` no longer edits a git-tracked `.gitignore` and writes the PRP ignore rules to the repo-local exclude instead (#361, agent-devops#1521), the sandbox hop walk resolves `..` and name-prefix siblings like the kernel (#379, #337), the review Pass outcome table (#357, #256), and prompt wording and advisory-check fixes (#369, #372, #375). A project whose `.prp` points at a shared framework checkout gets this release only after that checkout is updated.
