@@ -312,5 +312,7 @@ P
   [ "$status" -eq 1 ]
   [[ "$output" == *"want not under: /a/bc /a/b"* ]]
   [[ "$output" == *"view /binx: got '/usr/binx' want '/binx'"* ]]
-  [[ "$output" == *"not ok"*"HOPS-B14: a hop under a name-prefix sibling"* ]]
+  # B14 must fail on its OWN assertion (the recreated-hop list), not on setup or the status line.
+  local b14_symptom='`[ "$output" = "$PKG/claude.sh'
+  [[ "$output" == *"not ok"*"HOPS-B14: a hop under a name-prefix sibling"*"$b14_symptom"* ]]
 }
