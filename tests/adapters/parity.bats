@@ -654,11 +654,38 @@ print(len(c['adapters']) * len(c['commands']))
 }
 
 @test "generate-adapters.py --adapter gemini --dry-run lists one file per command" {
-    OUTPUT=$(python3 "$FRAMEWORK_DIR/scripts/generate-adapters.py" --adapter gemini --dry-run 2>&1)
-    COUNT=$(echo "$OUTPUT" | grep -c "DRY RUN")
-    [ "$COUNT" -eq "$(yml_cmd_count)" ]
-    # All should be gemini paths
-    ! echo "$OUTPUT" | grep "DRY RUN" | grep -qv "gemini" || false
+    run python3 "$FRAMEWORK_DIR/scripts/generate-adapters.py" --adapter gemini --dry-run
+    if [ "$status" -ne 0 ]; then
+        printf 'Gemini dry run failed (exit %s):\n%s\n' "$status" "$output" >&2
+        return 1
+    fi
+
+    local row destination count=0 invalid=0 expected
+    local row_prefix='  [DRY RUN] Would write: '
+    local destination_prefix="$FRAMEWORK_DIR/adapters/gemini/"
+    while IFS= read -r row; do
+        case "$row" in
+            "$row_prefix"?*)
+                count=$((count + 1))
+                destination=${row#"$row_prefix"}
+                if [[ "$destination" != "$destination_prefix"?* ]]; then
+                    printf 'Unexpected DRY RUN destination (expected prefix %s): %s\n' "$destination_prefix" "$row" >&2
+                    invalid=1
+                fi
+                ;;
+            *'DRY RUN'*)
+                printf 'Could not parse DRY RUN row: %s\n' "$row" >&2
+                invalid=1
+                ;;
+        esac
+    done <<< "$output"
+
+    expected=$(yml_cmd_count)
+    if [ "$count" -ne "$expected" ]; then
+        printf 'Expected %s DRY RUN destinations, got %s\n' "$expected" "$count" >&2
+        invalid=1
+    fi
+    return "$invalid"
 }
 
 @test "generate-adapters.py rejects unknown --adapter name" {
