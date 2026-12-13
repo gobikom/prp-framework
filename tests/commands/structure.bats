@@ -327,19 +327,19 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "prompts/ do not reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$PROMPTS_DIR/"
+    ! grep -rq "\.ai-workflows/" "$PROMPTS_DIR/" || false
 }
 
 @test "prompts/ do not reference deprecated .claude/PRPs/ path" {
-    ! grep -rq "\.claude/PRPs/" "$PROMPTS_DIR/"
+    ! grep -rq "\.claude/PRPs/" "$PROMPTS_DIR/" || false
 }
 
 @test "plan.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/plan.md"
+    ! grep -q "80%" "$PROMPTS_DIR/plan.md" || false
 }
 
 @test "implement.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/implement.md"
+    ! grep -q "80%" "$PROMPTS_DIR/implement.md" || false
 }
 
 # ─────────────────────────────────────────────
@@ -406,7 +406,7 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "run-all.md uses --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$PROMPTS_DIR/run-all.md"
+    ! grep -q "\-\-plan-path" "$PROMPTS_DIR/run-all.md" || false
     grep -q "\-\-prp-path" "$PROMPTS_DIR/run-all.md"
 }
 

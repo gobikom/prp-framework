@@ -376,12 +376,12 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 11. Flag name consistency parity (GAP 1)
 # ─────────────────────────────────────────────
 @test "all run-all files use --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md" || false
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md" || false
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md" || false
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md" || false
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml" || false
+    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md" || false
 }
 
 # ─────────────────────────────────────────────
@@ -473,22 +473,22 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "prompts/ use {ARGS} not \$ARGUMENTS" {
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md" || false
+    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md" || false
 }
 
 @test "prompts/ have no tool-specific suffixes" {
     for cmd in review implement review-fix pr commit cleanup run-all plan; do
-        ! grep -q '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        ! grep -q '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
+        ! grep -q '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
+        ! grep -q '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
+        ! grep -q '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
     done
 }
 
@@ -658,7 +658,7 @@ print(len(c['adapters']) * len(c['commands']))
     COUNT=$(echo "$OUTPUT" | grep -c "DRY RUN")
     [ "$COUNT" -eq "$(yml_cmd_count)" ]
     # All should be gemini paths
-    ! echo "$OUTPUT" | grep "DRY RUN" | grep -qv "gemini"
+    ! echo "$OUTPUT" | grep "DRY RUN" | grep -qv "gemini" || false
 }
 
 @test "generate-adapters.py rejects unknown --adapter name" {
@@ -737,7 +737,7 @@ with open('$f', 'rb') as fh:
     ! grep -q '## Objective' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" || {
         # If ## Objective exists, it must be inside <objective>, not <process>
         PROC_CONTENT=$(sed -n '/<process>/,/<\/process>/p' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md")
-        ! echo "$PROC_CONTENT" | grep -q '## Objective'
+        ! echo "$PROC_CONTENT" | grep -q '## Objective' || false
     }
 }
 
