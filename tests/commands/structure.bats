@@ -8,6 +8,7 @@
 # Run: bats tests/commands/structure.bats
 
 PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
+load ../helpers/refute-match
 
 # ─────────────────────────────────────────────
 # 1. plan.md structure
@@ -327,19 +328,19 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "prompts/ do not reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$PROMPTS_DIR/"
+    refute_match -r "\.ai-workflows/" "$PROMPTS_DIR/"
 }
 
 @test "prompts/ do not reference deprecated .claude/PRPs/ path" {
-    ! grep -rq "\.claude/PRPs/" "$PROMPTS_DIR/"
+    refute_match -r "\.claude/PRPs/" "$PROMPTS_DIR/"
 }
 
 @test "plan.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/plan.md"
+    refute_match "80%" "$PROMPTS_DIR/plan.md"
 }
 
 @test "implement.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/implement.md"
+    refute_match "80%" "$PROMPTS_DIR/implement.md"
 }
 
 # ─────────────────────────────────────────────
@@ -406,7 +407,7 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "run-all.md uses --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$PROMPTS_DIR/run-all.md"
+    refute_match "\-\-plan-path" "$PROMPTS_DIR/run-all.md"
     grep -q "\-\-prp-path" "$PROMPTS_DIR/run-all.md"
 }
 
@@ -583,12 +584,8 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 }
 
 @test "run-all.md never mentions the design-alternatives flags" {
-    # `! cmd` is errexit-exempt in bats except as the last command, so each
-    # assertion is enforced explicitly via `run` + status
-    run grep -q -- "--alternatives" "$PROMPTS_DIR/run-all.md"
-    [ "$status" -ne 0 ]
-    run grep -q -- "--no-alternatives" "$PROMPTS_DIR/run-all.md"
-    [ "$status" -ne 0 ]
+    refute_match -- "--alternatives" "$PROMPTS_DIR/run-all.md"
+    refute_match -- "--no-alternatives" "$PROMPTS_DIR/run-all.md"
 }
 
 @test "run-all.md Step 2.5 PLAN GATE sits between Step 2 and Step 3 with skip guard (A1/A2)" {
@@ -607,8 +604,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     [ "$gate_at" -lt "$step3_at" ]
     # A2: the gate is skipped on resume past Step 3, not unconditional
     printf '%s\n' "$gate" | grep -q "skip if RESUME_FROM > 3"
-    run grep -q "resuming past Step 2" <<< "$gate"
-    [ "$status" -ne 0 ]
+    refute_match "resuming past Step 2" <<< "$gate"
     # A1: the gate body names every forward entry path and carries the escalation machinery
     printf '%s\n' "$gate" | grep -q -- "--prp-path"
     printf '%s\n' "$gate" | grep -q -- "--skip-plan"
@@ -624,14 +620,11 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     printf '%s\n' "$gate" | grep -q "do NOT implement"
     printf '%s\n' "$gate" | grep -qF 'If `status: blocked-design`, STOP the whole run — do NOT implement, do NOT ask anything.'
     # A2 leftover: no unconditional-execution claim in the gated section
-    run grep -qi 'always executes' <<< "$gate"
-    [ "$status" -ne 0 ]
-    run grep -q 'ALWAYS run' <<< "$gate"
-    [ "$status" -ne 0 ]
+    refute_match -i 'always executes' <<< "$gate"
+    refute_match 'ALWAYS run' <<< "$gate"
     # the gate moved out of Step 2: the skip-window must no longer carry it
     step2=$(awk '/^### Step 2: CREATE PLAN/{f=1} /^### Step 2\.5: PLAN GATE/{f=0} f' "$PROMPTS_DIR/run-all.md")
-    run grep -q "Blocked design (Phase 4.1)" <<< "$step2"
-    [ "$status" -ne 0 ]
+    refute_match "Blocked design (Phase 4.1)" <<< "$step2"
 }
 
 @test "run-all.md Step 3 hard-stops on STOPPED before the 3.2 fallback (A3)" {
@@ -737,8 +730,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 @test "run-all.md detects the map with git, never the filesystem (B11)" {
     local f="$PROMPTS_DIR/run-all.md"
     # loosened (#216): also catches [[ -f, quoted and ./-prefixed variants; still matches the old fixed strings
-    run grep -qE -- '-f[[:space:]]*"?[./]*prp-verify/feature-map' "$f"
-    [ "$status" -ne 0 ]
+    refute_match -E -- '-f[[:space:]]*"?[./]*prp-verify/feature-map' "$f"
     # the fail-closed clause is present: a git error is never "map absent"
     grep -qF 'A git error is never read as' "$f"
 }
@@ -756,8 +748,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     printf '%s\n' "$sect" | grep -qF 'invalid object name'
     printf '%s\n' "$sect" | grep -qF '2>&1 >/dev/null'
     # the fail-open one-liner must be gone from verify.md entirely
-    run grep -qF '&& echo MAP_PRESENT' "$PROMPTS_DIR/verify.md"
-    [ "$status" -ne 0 ]
+    refute_match -F '&& echo MAP_PRESENT' "$PROMPTS_DIR/verify.md"
 }
 
 @test "verify.md maps the sync tombstone outcome and exit-2 catch-all (r1 fix)" {
@@ -791,8 +782,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     printf '%s\n' "$resume" | grep -qF 'MAP_AT_ERR'
     printf '%s\n' "$resume" | grep -qF 'escalate'
     # the fail-open one-liner is gone from run-all.md entirely
-    run grep -qF '&& echo MAP_PRESENT' "$f"
-    [ "$status" -ne 0 ]
+    refute_match -F '&& echo MAP_PRESENT' "$f"
 }
 
 @test "run-all.md 7.5 has an escape row for the zero-map-exercise artifact (r2 fix)" {
@@ -837,7 +827,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     cd "$tree"
     run python3 scripts/generate-adapters.py --diff
     [ "$status" -eq 0 ]
-    ! grep -q '^@@' <<< "$output" || false
+    refute_match '^@@' <<< "$output"
     grep -qE '^Results: [0-9]+ checked, 0 differ — no files written \(--diff\),' <<< "$output"
     grep -qF '0 errors' <<< "$output"
     grep -qF 'Refuse batch mode' adapters/codex/prp-pr/SKILL.md
@@ -847,7 +837,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 # P2 batch (#264, #225): prompt wording rows
 @test "P2-3: pr.md --no-interact reuse applies 2.5a and pushes before Phase 5 (#264-1)" {
     grep -qF 'Existing PR found → reuse it (set PR_NUMBER/URL), apply 2.5a and push first (§1.2), then Phase 5' "$PROMPTS_DIR/pr.md"
-    ! grep -qF 'skip to Phase 5' "$PROMPTS_DIR/pr.md" || false
+    refute_match -F 'skip to Phase 5' "$PROMPTS_DIR/pr.md"
 }
 
 @test "P2-4: pr.md states the manual recovery for a pushed-then-rebased branch and never force-pushes (#264-2)" {
@@ -858,7 +848,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 
 @test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode on size by itself (numstat fallback)" {
     grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, say so and count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode on size by itself.' "$PROMPTS_DIR/pr.md"
-    ! grep -qF 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md" || false
+    refute_match -F 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md"
 }
 
 @test "P2-5b: pr.md 2.5a needs the size KNOWN, names the tool that produced it, and treats an unknown size as no batch mode" {
@@ -889,7 +879,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 
 @test "P2-11: Round Check invariants file is written with the Write tool only, never a heredoc; names are untrusted (#225 M1)" {
     grep -qF 'with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text' "$PROMPTS_DIR/review-agents.md"
-    ! grep -qF "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md" || false
+    refute_match -F "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md"
 }
 
 @test "P2-17: Round Check says to run its block with bash (#225 L4)" {
@@ -902,8 +892,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     grep -qF 'Never an error' "$PROMPTS_DIR/run-all.md"
     grep -qF 'Never STOP' "$PROMPTS_DIR/run-all.md"
     # the removed mode leaves no variable, hook check or branch behind
-    run grep -E 'USE_RALPH|RALPH_MAX_ITER|prp-ralph-stop|Ralph Hook Check|3B' "$PROMPTS_DIR/run-all.md"
-    [ "$status" -ne 0 ]
+    refute_match -E 'USE_RALPH|RALPH_MAX_ITER|prp-ralph-stop|Ralph Hook Check|3B' "$PROMPTS_DIR/run-all.md"
 }
 
 @test "no prompt or adapter command file for ralph remains (prp-framework#209)" {
@@ -960,8 +949,7 @@ p3_pin() {
 @test "P3-223-8: plan.md Tier sentence says the forecast never lowers the machine tier" {
     p3_pin plan 'The forecast never lowers the machine tier; when they differ, the higher tier applies.'
     # the ambiguous wording is gone
-    run grep -qF 'it can only raise this' "$PROMPTS_DIR/plan.md"
-    [ "$status" -ne 0 ]
+    refute_match -F 'it can only raise this' "$PROMPTS_DIR/plan.md"
 }
 
 @test "P3-223-9: plan.md says how to choose Tier and that {reason} is a placeholder" {
@@ -971,8 +959,7 @@ p3_pin() {
 
 @test "P3-223-10: plan.md header line is conditional on psak" {
     p3_pin plan '**Header line (when written by psak, directly under the title; plans written inside `prp-run-all` omit it):**'
-    run grep -qF '**Header line (required, directly under the title):**' "$PROMPTS_DIR/plan.md"
-    [ "$status" -ne 0 ]
+    refute_match -F '**Header line (required, directly under the title):**' "$PROMPTS_DIR/plan.md"
 }
 
 @test "P3-223-1/3: plan.md checkpoint lines for the new items are advisory and never refuse" {
@@ -1007,8 +994,7 @@ p3_pin() {
     p3_pin verify 'scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
     local f
     while IFS= read -r f; do
-        run grep -qE 'HEAD_MAP|git show .*feature-map' "$f"
-        [ "$status" -ne 0 ]
+        refute_match -E 'HEAD_MAP|git show .*feature-map' "$f"
     done < <(p3_all verify)
 }
 
@@ -1021,13 +1007,11 @@ p3_pin() {
     local n f
     for n in verify qa; do
         while IFS= read -r f; do
-            run grep -qE 'PRP_AC_EOF|AC_FILE"? <<' "$f"
-            [ "$status" -ne 0 ] || { echo "heredoc remains in $f" >&2; return 1; }
+            refute_match -E 'PRP_AC_EOF|AC_FILE"? <<' "$f" || { echo "heredoc remains in $f" >&2; return 1; }
         done < <(p3_all "$n")
     done
     # the old inline-text form is gone
-    run grep -F 'match .prp-verify/feature-map.yaml "<criterion text>"' "$PROMPTS_DIR/qa.md"
-    [ "$status" -ne 0 ]
+    refute_match -F 'match .prp-verify/feature-map.yaml "<criterion text>"' "$PROMPTS_DIR/qa.md"
 }
 
 @test "P3-216: verify.md marks an unwritable/empty AC file or non-zero match exit UNVERIFIED (never diff evidence)" {
@@ -1054,7 +1038,6 @@ p3_pin() {
     # and the real prompt + adapters carry none of them
     local f
     while IFS= read -r f; do
-        run grep -qE -- "$pat" "$f"
-        [ "$status" -ne 0 ]
+        refute_match -E -- "$pat" "$f"
     done < <(p3_all run-all)
 }

@@ -10,6 +10,7 @@
 # model or a tool.
 bats_require_minimum_version 1.5.0
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 source "$ROOT/tests/helpers/fence.bash"
 
 EXPECTED_FILES="adapters/antigravity/prp-review-agents.md
@@ -23,7 +24,11 @@ HEADING='### 2.0c Interrogate (retired, agent-devops#1467)'
 NOTICE='INTERROGATE: disabled — review is static-only (agent-devops#1467)'
 
 # section FILE: the 2.0c section text, from its heading up to (not including) 2.0a
-section() { prompt_text "$ROOT/$1" | awk -v s="$HEADING" 'index($0, s) == 1 {f=1} f && index($0, "### 2.0a") == 1 {exit} f'; }
+section() {
+  local text
+  text=$(prompt_text "$ROOT/$1") || return 1
+  awk -v s="$HEADING" 'index($0, s) == 1 {f=1} f && index($0, "### 2.0a") == 1 {exit} f' <<< "$text"
+}
 
 # Argument cases: none, each legacy flag, both, and hostile text that would act if it were ever interpolated.
 args_case() { case "$1" in
@@ -75,13 +80,15 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
   [ ! -e "$S/inj" ] || { echo "argument text was executed" >&2; return 1; }; }
 
 @test 'S1 no prompt or adapter names an interrogate script, launch, timing or advisory report' {
+  local out
   for f in $EXPECTED_FILES; do
     t=$(prompt_text "$ROOT/$f")
     for bad in 'scripts/review/interrogate/' 'prp-interrogate' 'INTERROGATE_LAUNCH' 'INTERROGATE_PRE' \
                'INTERROGATE_TIMING' 'select.sh' 'timing.sh' 'run.sh' 'Interrogate (advisory' 'r1_agents_start' 'r1_end'; do
-      ! grep -qF -- "$bad" <<<"$t" || { echo "$f still has: $bad" >&2; return 1; }
+      refute_match -F -- "$bad" <<< "$t" || { echo "$f still has: $bad" >&2; return 1; }
     done
-    ! grep -qF 'run_in_background' <<<"$(section "$f")" || { echo "$f: 2.0c backgrounds something" >&2; return 1; }
+    out=$(section "$f")
+    refute_match -F 'run_in_background' <<< "$out" || { echo "$f: 2.0c backgrounds something" >&2; return 1; }
   done
 }
 
@@ -103,7 +110,7 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
 @test 'S3 no flag placeholder anywhere, and the 2.0c fence is one constant line with no placeholder' {
   for f in $EXPECTED_FILES; do
     t=$(prompt_text "$ROOT/$f")
-    ! grep -qF 'INTERROGATE_FLAG' <<<"$t" || { echo "$f: INTERROGATE_FLAG remains" >&2; return 1; }
+    refute_match -F 'INTERROGATE_FLAG' <<< "$t" || { echo "$f: INTERROGATE_FLAG remains" >&2; return 1; }
     src=$(prompt_text "$ROOT/$f" | awk -v s="$HEADING" 'index($0, s) == 1 {f=1} f && /^```bash$/ {b=1; next} b && /^```$/ {exit} b')
     [ "$src" = "echo \"$NOTICE\"" ] || { echo "$f fence: $src" >&2; return 1; }
     [ "$(grep -c '^```bash$' <<<"$(section "$f")")" = 1 ] || { echo "$f: 2.0c has more than one fence" >&2; return 1; }

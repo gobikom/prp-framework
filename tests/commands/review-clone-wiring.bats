@@ -11,6 +11,7 @@
 # Run: bats tests/commands/review-clone-wiring.bats
 
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 source "$ROOT/tests/helpers/fence.bash"
 
 FILES="
@@ -85,18 +86,20 @@ author_fence() {
 }
 
 @test "prose() sees the range: paragraphs exist, fences are dropped" {
-  local f n
+  local f n out
   for f in $FILES; do
-    n=$(prose "$f" | grep -c .) || true
+    out=$(set -o pipefail; prose "$f")
+    n=$(grep -c . <<< "$out") || true
     [ "$n" -ge 20 ] || { echo "prose: $f yields $n paragraphs" >&2; return 1; }
-    ! prose "$f" | grep -qF 'review-clone.sh" create' || { echo "prose: $f kept a fenced line" >&2; return 1; }
+    refute_match -F 'review-clone.sh" create' <<< "$out" || { echo "prose: $f kept a fenced line" >&2; return 1; }
   done
 }
 
 @test "b1: no git worktree and no hand-made prp-review-clone- path" {
-  local f n
+  local f n out
   for f in $FILES; do
-    ! text "$f" | grep -nF 'git worktree' || { echo "b1: $f mentions git worktree" >&2; return 1; }
+    out=$(text "$f")
+    refute_match -F 'git worktree' <<< "$out" || { echo "b1: $f mentions git worktree" >&2; return 1; }
     # the one allowed mention is the sentence that forbids making such a path by hand
     n=$(text "$f" | grep -F 'prp-review-clone-' | grep -vcF 'Never create `prp-review-clone-*`' || true)
     [ "$n" -eq 0 ] || { echo "b1: $f carries $n prp-review-clone- path line(s)" >&2; return 1; }
@@ -163,10 +166,10 @@ author_fence() {
 @test "b6: the void-pass re-run reuses REVIEW_CLONE and runs no create" {
   local f para
   for f in $FILES; do
-    para=$(text "$f" | grep -F '**Re-run allowance.** Each pass gets ONE extra dispatch')
+    para=$(set -o pipefail; text "$f" | grep -F '**Re-run allowance.** Each pass gets ONE extra dispatch')
     [ "$(printf '%s\n' "$para" | grep -c .)" -eq 1 ] || { echo "b6: $f re-run paragraph not found once" >&2; return 1; }
     grep -qF 'against the same `{REVIEW_CLONE}` and run id (never run `create` again)' <<< "$para" || { echo "b6: $f re-run does not reuse the clone" >&2; return 1; }
-    ! grep -qF 'review-clone.sh' <<< "$para" || { echo "b6: $f re-run calls review-clone.sh" >&2; return 1; }
+    refute_match -F 'review-clone.sh' <<< "$para" || { echo "b6: $f re-run calls review-clone.sh" >&2; return 1; }
     text "$f" | grep -qF 'uses its **Re-run allowance** now, against the same `{REVIEW_CLONE}`' || { echo "b6: $f 3.0 lacks the re-run-before-cleanup step" >&2; return 1; }
   done
 }
@@ -227,9 +230,10 @@ author_fence() {
 }
 
 @test "b11: agents get {REVIEW_CLONE}, and no prose names a bare \$REVIEW_CLONE" {
-  local f
+  local f out
   for f in $FILES; do
     prose "$f" | grep -qF 'Pass `{REVIEW_CLONE}` (not `$AUTHOR_WORKTREE`) to every agent prompt' || { echo "b11: $f lacks the Pass {REVIEW_CLONE} instruction" >&2; return 1; }
-    ! prose "$f" all | grep -E '\$REVIEW_CLONE([^_]|$)' || { echo "b11: $f prose names a bare \$REVIEW_CLONE" >&2; return 1; }
+    out=$(set -o pipefail; prose "$f" all)
+    refute_match -E '\$REVIEW_CLONE([^_]|$)' <<< "$out" || { echo "b11: $f prose names a bare \$REVIEW_CLONE" >&2; return 1; }
   done
 }

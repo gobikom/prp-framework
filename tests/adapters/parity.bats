@@ -7,6 +7,7 @@
 # Run: bats tests/adapters/parity.bats
 
 FRAMEWORK_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 
 # Counts come from adapters.yml, not from literals (prp-framework#128): the hardcoded
 # 19/28/5/95 rotted the moment thclaws and four core commands were added, and because
@@ -325,11 +326,11 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 8. Negative parity — deprecated paths (P5)
 # ─────────────────────────────────────────────
 @test "no adapter files reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/" || false
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/"
 }
 
 # ─────────────────────────────────────────────
@@ -376,12 +377,12 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 11. Flag name consistency parity (GAP 1)
 # ─────────────────────────────────────────────
 @test "all run-all files use --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
 }
 
 # ─────────────────────────────────────────────
@@ -473,22 +474,22 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "prompts/ use {ARGS} not \$ARGUMENTS" {
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
 }
 
 @test "prompts/ have no tool-specific suffixes" {
     for cmd in review implement review-fix pr commit cleanup run-all plan; do
-        ! grep -q '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
     done
 }
 
@@ -654,11 +655,17 @@ print(len(c['adapters']) * len(c['commands']))
 }
 
 @test "generate-adapters.py --adapter gemini --dry-run lists one file per command" {
+    local rows="$BATS_TEST_TMPDIR/rows" sorted="$BATS_TEST_TMPDIR/sorted" dups="$BATS_TEST_TMPDIR/dups"
+    local expected
     OUTPUT=$(python3 "$FRAMEWORK_DIR/scripts/generate-adapters.py" --adapter gemini --dry-run 2>&1)
-    COUNT=$(echo "$OUTPUT" | grep -c "DRY RUN")
-    [ "$COUNT" -eq "$(yml_cmd_count)" ]
-    # All should be gemini paths
-    ! echo "$OUTPUT" | grep "DRY RUN" | grep -qv "gemini"
+    grep -F 'DRY RUN' <<< "$OUTPUT" > "$rows"
+    COUNT=$(wc -l < "$rows")
+    expected=$(yml_cmd_count)
+    [ "$COUNT" -eq "$expected" ]
+    refute_match -v gemini "$rows"
+    LC_ALL=C sort "$rows" > "$sorted"
+    uniq -d "$sorted" > "$dups"
+    [ ! -s "$dups" ] || { cat "$dups" >&2; return 1; }
 }
 
 @test "generate-adapters.py rejects unknown --adapter name" {
@@ -730,15 +737,76 @@ with open('$f', 'rb') as fh:
     grep -q '<verification>' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md"
 }
 
-@test "claude-code plan skip_before removes header (no duplicate objective)" {
-    # The prompt starts with "## Agent Mode Detection" and has "## Objective"
-    # After skip_before="## Phase 0", the <process> should NOT contain "## Objective"
-    # because that section is in <objective> via overlay
-    ! grep -q '## Objective' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" || {
-        # If ## Objective exists, it must be inside <objective>, not <process>
-        PROC_CONTENT=$(sed -n '/<process>/,/<\/process>/p' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md")
-        ! echo "$PROC_CONTENT" | grep -q '## Objective'
-    }
+process_block() { # <file> <out>
+    local file=$1 out=$2 open_count close_count open close
+    if ! open_count=$(grep -cx '<process>' "$file") || [ "$open_count" -ne 1 ]; then
+        printf '%s: expected exactly one <process> line\n' "$file" >&2
+        return 1
+    fi
+    if ! close_count=$(grep -cx '</process>' "$file") || [ "$close_count" -ne 1 ]; then
+        printf '%s: expected exactly one </process> line\n' "$file" >&2
+        return 1
+    fi
+    if ! open=$(grep -nx '<process>' "$file") || ! close=$(grep -nx '</process>' "$file"); then
+        printf '%s: could not locate process tags\n' "$file" >&2
+        return 1
+    fi
+    open=${open%%:*}
+    close=${close%%:*}
+    if [ "$open" -ge "$close" ]; then
+        printf '%s: process tags out of order\n' "$file" >&2
+        return 1
+    fi
+    if [ "$((open + 1))" -eq "$close" ]; then
+        printf '%s: empty <process> body\n' "$file" >&2
+        return 1
+    fi
+    if ! sed -n "$((open + 1)),$((close - 1))p" "$file" > "$out"; then
+        printf '%s: could not extract <process> body\n' "$file" >&2
+        return 1
+    fi
+    if ! grep -q '[^[:space:]]' "$out"; then
+        printf '%s: empty or unreadable <process> body\n' "$file" >&2
+        return 1
+    fi
+}
+
+@test "P1: claude-code plan skip_before removes header (no duplicate Objective)" {
+    local proc="$BATS_TEST_TMPDIR/proc"
+    process_block "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" "$proc"
+    refute_match '## Objective' "$proc"
+}
+
+@test "P2: process block rejects a missing closing tag" {
+    local plan="$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md"
+    local proc="$BATS_TEST_TMPDIR/proc"
+    # Establish that removing the closing tag is what makes the scan fail.
+    process_block "$plan" "$proc"
+    sed '\|^</process>$|d' "$plan" > "$BATS_TEST_TMPDIR/missing-close.md"
+    run process_block "$BATS_TEST_TMPDIR/missing-close.md" "$proc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'expected exactly one </process> line'* ]]
+}
+
+@test "P3: process block rejects a tag-only block" {
+    printf '%s\n' '<process>' '</process>' > "$BATS_TEST_TMPDIR/tags"
+    run process_block "$BATS_TEST_TMPDIR/tags" "$BATS_TEST_TMPDIR/proc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'empty <process> body'* ]]
+}
+
+@test "P4: process block rejects duplicate opening tags" {
+    printf '%s\n' '<process>' '<process>' 'body' '</process>' > "$BATS_TEST_TMPDIR/duplicate"
+    run process_block "$BATS_TEST_TMPDIR/duplicate" "$BATS_TEST_TMPDIR/proc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'expected exactly one <process> line'* ]]
+}
+
+@test "P5: process block writes only the body of a well-formed block" {
+    printf '%s\n' 'before' '<process>' 'body' '</process>' 'after' > "$BATS_TEST_TMPDIR/valid"
+    run process_block "$BATS_TEST_TMPDIR/valid" "$BATS_TEST_TMPDIR/proc"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/proc")" = 'body' ]
 }
 
 # ─────────────────────────────────────────────

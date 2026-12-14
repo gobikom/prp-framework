@@ -2,6 +2,7 @@
 # scripts/gen-ai-context.sh must not scan agent runtime sandboxes (.sandbox-*) inside the repo (#133).
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+load ../helpers/refute-match
 
 setup() {
   TEST_TMPDIR="$(mktemp -d)"
@@ -47,7 +48,7 @@ teardown() {
   echo 'x=1' > foo/.sandbox-home/x.py
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qF "Directory 'foo/' not in Context Map" <<< "$output"
+  refute_match -F "Directory 'foo/' not in Context Map" <<< "$output"
 }
 
 @test "S-REAL-NESTED: real code one level down still appears in the Context Map" {
@@ -80,7 +81,7 @@ teardown() {
   [ "$status" -eq 0 ]
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qi 'sandbox' <<< "$output"
+  refute_match -i 'sandbox' <<< "$output"
 }
 
 @test "S-NESTED-JAVA: sandbox under src/main/java never becomes an Entry point, real one does" {
@@ -130,7 +131,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q "could not scan 'foo/'" <<< "$output"
-  ! grep -q 'PROJECT.md is up-to-date' <<< "$output"
+  refute_match 'PROJECT.md is up-to-date' <<< "$output"
 }
 
 @test "S-J1-CONTROL: readable src/main/java lists the entry and warns nothing" {
@@ -139,7 +140,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
   grep -qF 'src/main/java/app/Application.java' PROJECT.md
-  ! grep -q "could not scan 'src/main/java/'" <<< "$output"
+  refute_match "could not scan 'src/main/java/'" <<< "$output"
 }
 
 @test "S-J3-FAIL-VISIBLE: an unreadable src/main/java warns on stderr" {
@@ -151,7 +152,7 @@ EOF
   # is log_warn output and must be on stderr only.
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
   grep -q "could not scan 'src/main/java/'" stderr.log
-  ! grep -q "could not scan 'src/main/java/'" stdout.log
+  refute_match "could not scan 'src/main/java/'" stdout.log
 }
 
 @test "S-J4-FAIL-VISIBLE-ELSEWHERE: a scan that errors after printing a match discards it and still warns" {
@@ -179,7 +180,7 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
   grep -q "could not scan 'src/main/java/'" <<< "$output"
-  ! grep -q 'Main\.java' PROJECT.md
+  refute_match 'Main\.java' PROJECT.md
 }
 
 @test "S1-STREAMS: check-path could-not-scan warnings go to stderr, not stdout" {
@@ -207,7 +208,7 @@ SH
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -ne 0 ]
   grep -q "could not scan 'foo/'" stderr.log
-  ! grep -q "could not scan 'foo/'" stdout.log
+  refute_match "could not scan 'foo/'" stdout.log
 }
 
 @test "S2-UNTERMINATED: BEGIN without END reads as stale, never up-to-date" {
@@ -222,7 +223,7 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'AUTO-GEN:BEGIN found but AUTO-GEN:END missing' <<< "$output"
-  ! grep -q 'Stack is up-to-date' <<< "$output"
+  refute_match 'Stack is up-to-date' <<< "$output"
 }
 
 @test "S3-FILES-ONLY: a repo with no top-level dirs never scans a phantom glob" {
@@ -232,10 +233,10 @@ SH
   rm -rf src .sandbox-home .sandbox-tmp .sandbox-custom
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
-  ! grep -qF "could not scan '*/'" <<< "$output"
+  refute_match -F "could not scan '*/'" <<< "$output"
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qF "could not scan '*/'" <<< "$output"
+  refute_match -F "could not scan '*/'" <<< "$output"
 }
 
 # ─── Invariant M (r4 of #245, re-route of #249): one marker predicate ───
@@ -297,7 +298,7 @@ PRE
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'refusing to update' <<< "$output"
-  ! grep -q 'Updated AUTO-GEN sections' <<< "$output"
+  refute_match 'Updated AUTO-GEN sections' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
 }
 
@@ -322,7 +323,7 @@ PRE
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'END missing' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  refute_match 'up-to-date' <<< "$output"
 }
 
 @test "M3: END mid-line in prose refuses update and reports stale" {
@@ -419,11 +420,11 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >u.out 2>u.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   grep -q 'cannot read' u.err
-  ! grep -q 'Skipping update' u.out
+  refute_match 'Skipping update' u.out
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >c.out 2>c.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   grep -q 'cannot read' c.err
-  ! grep -q 'up-to-date' c.out
+  refute_match 'up-to-date' c.out
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >q.out 2>q.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   [ ! -s q.out ]
@@ -464,7 +465,7 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  refute_match 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
 }
 
@@ -481,12 +482,12 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  refute_match 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  refute_match 'up-to-date' <<< "$output"
 }
 
 @test "M-NUL-44K-END: a 44KB marker-ful file with a trailing NUL refuses rc 3 in both modes (psak's reproduced boundary shape; option C probe is buffer-independent)" {
@@ -499,12 +500,12 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  refute_match 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  refute_match 'up-to-date' <<< "$output"
 }
 
 @test "M-NUL-1M: a 1MB marker-ful file refuses rc 3 with NUL at EOF or as the first byte (far past grep's read buffer — the R3 High shape the old output-shape arm never caught)" {
@@ -521,13 +522,13 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  refute_match 'up-to-date' <<< "$output"
   # NUL BEFORE the BEGIN line — the probe covers the whole file, not the tail only
   { head -c 1 /dev/zero; cat PROJECT.md.copy; } > PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  refute_match 'Skipping update' <<< "$output"
 }
 
 @test "M-NO-NUL-1M: a 1MB clean marker-ful file updates and checks normally — the probe never false-positives at scale" {
@@ -580,7 +581,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'extra AUTO-GEN block' <<< "$output"
-  ! grep -q 'matches backup-dir skip pattern' <<< "$output"
+  refute_match 'matches backup-dir skip pattern' <<< "$output"
 }
 
 @test "R-BACKUP-PROSE: a backup-style path in body prose never warns" {
@@ -588,7 +589,7 @@ EOF
   printf '%s\n' 'see `old/` for legacy notes' >> PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -q 'matches backup-dir skip pattern' <<< "$output"
+  refute_match 'matches backup-dir skip pattern' <<< "$output"
 }
 
 @test "W-CONTRACT: --update refreshes Stack inside the span, keeps prelude and tail byte-identical, second run is a no-op" {
@@ -620,7 +621,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
   [ -f PROJECT.md ]
   grep -q "could not scan 'locked/'" stderr.log
-  ! grep -q "could not scan 'locked/'" stdout.log
+  refute_match "could not scan 'locked/'" stdout.log
 }
 
 # ─── Invariant W (r4 of #245): every warning reaches stderr ───
@@ -631,7 +632,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
   grep -q 'Key Decisions section MISSING' stderr.log
-  ! grep -q 'Key Decisions section MISSING' stdout.log
+  refute_match 'Key Decisions section MISSING' stdout.log
 }
 
 @test "W2: --quiet emits no warning on either stream" {
@@ -640,7 +641,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
   [ ! -s stderr.log ]
-  ! grep -q 'section MISSING' stdout.log
+  refute_match 'section MISSING' stdout.log
 }
 
 # ─── #248 / #247: scan errors are never "not found"; scanned values are data ───
@@ -964,5 +965,5 @@ SH
   init_ok
   grep -qF '`a[b/`' PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
-  ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
+  refute_match -F "Directory 'a[b/' not in Context Map" <<< "$output"
 }

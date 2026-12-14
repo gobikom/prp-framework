@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # agent-devops#1521: a tracked .gitignore is never edited; PRP rules go to the repo-local exclude.
 
+load ../helpers/refute-match
+
 setup() {
     installer="$BATS_TEST_DIRNAME/../../scripts/install.sh"
     project="$BATS_TEST_TMPDIR/project"
@@ -23,8 +25,7 @@ v2() { printf '# PRP artifacts\n.prp-output/state/\n.prp-output/debug/\n' > "$ig
 
 clean_tracked() { [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ]; }
 
-# A bare `! cmd` is exempt from errexit in bats, so negative assertions go through this.
-lacks() { ! grep -q "$@" 2>/dev/null; }
+lacks() { refute_match "$@"; }
 
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
