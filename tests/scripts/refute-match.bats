@@ -2,6 +2,7 @@
 # Direct tests for the shared refute_match assertion.
 
 setup() {
+    bats_require_minimum_version 1.5.0
     # shellcheck source=../helpers/refute-match.bash
     source "$BATS_TEST_DIRNAME/../helpers/refute-match.bash"
     mkdir "$BATS_TEST_TMPDIR/input"
