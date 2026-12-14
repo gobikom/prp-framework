@@ -425,3 +425,10 @@ Fixes (single R1 fix commit, no gate change: the edits only make existing tests 
 - F1 `tests/commands/review-agents-interrogate-retired.bats:98`: replace `! (cd "$ROOT" && grep -rqF '### 2.0c Advisory Interrogate' prompts adapters)` with `refute_match -rF '### 2.0c Advisory Interrogate' "$ROOT/prompts" "$ROOT/adapters"` (same `|| { … }` tail).
 - F2 `tests/helpers/refute-match.bash:26`: send grep stdout to `/dev/null` instead of `>&2` so no redirection to a closed stderr can yield status 1; keep the status cases. New test R9: a file that contains the pattern, called with `2>&-`, returns non-zero.
 - F3: no code; PR body and this plan state the narrower invariant above. The sites listed by silent-failure-hunter go to #392.
+
+## R2 outcome and re-scope (PR #393 closed → replacement PR)
+
+R2 (run 20261214T034710Z-dd088975): 0 Critical, 1 Important — same family as R1 F2: Bash can fail to open the helper's stdout redirection (e.g. file descriptors exhausted) and return 1 without running grep, which the helper reads as "no match". A repeated family in R2 closes the PR under the cap.
+
+Design change (removes the family instead of patching it): the helper runs `grep -q` with NO redirection on the grep command. `-q` writes nothing to stdout, so there is no redirection that can fail before grep runs; status 1 can then only come from grep itself. grep's own error messages still go to the inherited stderr. With `-q`, a match plus an error exits 0 (reported as a match → assertion fails) and an error without a match exits 2 (→ fails). Behaviour for callers is unchanged.
+Verified by: R1–R9 unchanged and passing; a static test R10 asserts the helper's grep line carries `-q` and no `>` redirection, so a future edit cannot reintroduce the family silently.
