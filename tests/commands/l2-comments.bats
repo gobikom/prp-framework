@@ -8,6 +8,7 @@
 # Run: bats tests/commands/l2-comments.bats
 
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 source "$ROOT/tests/helpers/fence.bash"
 # L2_ADAPTER (prp-framework#151): which of the 7 EXPECTED_FILES this run exercises.
 # tests/commands/l2-adapters-matrix.bats sets it to each of the 6 non-claude-code
@@ -744,7 +745,7 @@ expect_refused_tree() { [ "$status" -ne 0 ]; [[ "$output" == *"UNCHANGED-TREE: r
   [ "$(cat .prp-output/reviews/pr-7-reviewed-head)" = "$FAKE_HEAD" ]
   grep -qxF "REVIEWED_HEAD_SHA=$FAKE_HEAD ROUND=2" out.txt
   grep -qF 'note: round 20261021T000001Z-00000001 not clean: pass code-reviewer reports Critical=0 Important=1' err.txt
-  ! grep -q 'note:' out.txt || false
+  refute_match 'note:' out.txt
 }
 
 @test "P2-2a: Phase 2.0 warns on stderr when its own gh login is unreadable, and still fails closed at the cap (#229 b)" {

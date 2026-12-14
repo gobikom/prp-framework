@@ -4,6 +4,7 @@
 # mv --version, realpath), so they prove the BSD branch on Linux CI as well as on macOS.
 bats_require_minimum_version 1.5.0
 R="$BATS_TEST_DIRNAME/../../scripts/review"
+load ../helpers/refute-match
 CLONE="$R/review-clone.sh"
 
 setup() {
@@ -39,8 +40,9 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
 @test "P2: GNU-only stat -c / mv -T appear only in the guarded helpers; realpath not at all" {
   run grep -nE 'stat -c|mv -T|realpath' "$CLONE"
   [ "$status" -eq 0 ]
+  [ -n "$output" ]
   # every hit is a comment or one of the two probe-guarded helper definitions
-  ! printf '%s\n' "$output" | grep -vE '^[0-9]+:(#|if stat -c %a / >/dev/null 2>&1; then mode_of|if mv --version >/dev/null 2>&1; then mv_t)' || return 1
+  refute_match -vE '^[0-9]+:(#|if stat -c %a / >/dev/null 2>&1; then mode_of|if mv --version >/dev/null 2>&1; then mv_t)' <<< "$output"
 }
 
 @test "P3: review-clone create/verify/remove works with BSD stat and mv and no realpath" {

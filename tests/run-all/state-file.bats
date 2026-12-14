@@ -5,6 +5,8 @@
 # Install: brew install bats-core
 # Run: bats tests/run-all/state-file.bats
 
+load ../helpers/refute-match
+
 HELPER="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/prp-run-all-state.sh"
 
 setup() {
@@ -41,8 +43,7 @@ teardown() {
 
 @test "create: args 3-4 are accepted and ignored, later args keep their positions, no ralph keys written" {
     bash "$HELPER" create "Test feature" true 15 "critical,high,medium" true false
-    run grep -i 'ralph' .prp-output/state/run-all.state.md
-    [ "$status" -ne 0 ]
+    refute_match -i 'ralph' .prp-output/state/run-all.state.md
     run grep 'skip_review: true' .prp-output/state/run-all.state.md
     [ "$status" -eq 0 ]
     run grep 'fix_severity: "critical,high,medium"' .prp-output/state/run-all.state.md
@@ -110,8 +111,7 @@ teardown() {
     run grep "Plan: .prp-output/plans/test.plan.md" .prp-output/state/run-all.state.md
     [ "$status" -eq 0 ]
     # "(none yet)" should be gone
-    run grep "(none yet)" .prp-output/state/run-all.state.md
-    [ "$status" -ne 0 ]
+    refute_match "(none yet)" .prp-output/state/run-all.state.md
 }
 
 # ─────────────────────────────────────────────
