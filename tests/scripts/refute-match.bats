@@ -29,9 +29,10 @@ setup() {
     run refute_match absent "$file.missing"
     [ "$status" -eq 1 ]
     [[ "$output" == *'grep error (status 2)'* ]]
+    # With grep -q, a match takes precedence over a scan error.
     run refute_match matched "$file" "$file.missing"
     [ "$status" -eq 1 ]
-    [[ "$output" == *'grep error (status 2)'* ]]
+    [[ "$output" == *'unexpected match'* ]]
 }
 
 @test "R4: a bad regex fails with a scan error" {
@@ -78,4 +79,13 @@ setup() {
     local rc=0
     refute_match matched "$file" 2>&- || rc=$?
     [ "$rc" -ne 0 ]
+}
+
+@test "R10: the helper runs grep quietly without output redirection" {
+    local quiet_flag='[[:space:]]-q[[:space:]]'
+    run grep -E '^[[:space:]]*grep[[:space:]]' "$BATS_TEST_DIRNAME/../helpers/refute-match.bash"
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" =~ $quiet_flag ]]
+    [[ "$output" != *'>'* ]]
 }

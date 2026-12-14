@@ -23,7 +23,7 @@ refute_match() {
     local pattern=$1
     shift
 
-    grep "${options[@]}" -- "$pattern" "$@" >/dev/null || status=$?
+    grep -q "${options[@]}" -- "$pattern" "$@" || status=$?
     case "$status" in
         1) return 0 ;;
         0) printf 'unexpected match: %s in %s\n' "$pattern" "$*" >&2 ;;
