@@ -200,8 +200,10 @@ FIX
 }
 
 @test "negated-grep-scan: tests/ has no negated grep assertion" {
+    local expected
+    expected=$(set -o pipefail; find "$ROOT/tests" -type f \( -name '*.bats' -o -name '*.bash' -o -name '*.sh' \) | wc -l)
     run python3 -I "$ROOT/tests/helpers/negated-grep-scan.py" "$ROOT/tests"
     [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&2; return 1; }
     [[ "$output" =~ scanned\ ([0-9]+)\ files,\ 0\ findings ]]
-    [ "${BASH_REMATCH[1]}" -ge 100 ]
+    [ "${BASH_REMATCH[1]}" -eq "$((expected - 1))" ]
 }
