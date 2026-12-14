@@ -413,3 +413,15 @@ Gate Compliance: N/A. I checked for user-facing pages, API routes, schemas, enti
 
 - Full suite on origin/main cc19f7c: `nice -n 15 bats -r tests --report-formatter junit` → stopped by its 2400 s `timeout` (rc=124) after writing a JUnit report covering 715 tests: 707 pass, 8 fail, 0 skipped (output `~/.task-state/psak/tmp/pf391a-baseline/`). The 8 failures are the 7 `commands/l2-adapters-matrix.bats` "l2-comments.bats passes in full against …" rows plus `commands/l2-comments.bats` "P2-1: 2.0a forces full when git diff --numstat fails…". These are the same eight local failures #390 reported; CI on main is green. Compare by test name: a failure outside these eight is new. On this host run the converted suites one at a time instead of the whole tree.
 - Callers: `refute_match` has none on main (`grep -rn refute_match tests` → empty). The 96 prototype sites are listed in `~/.task-state/psak/tmp/pf391a-proto/hits.txt` (`file:line: kind`). `fence.bash` copies: `grep -rn 'helpers/' tests/scripts/generate-adapters.bats` → line 149–151 only (review-rounds.bats in tests/commands, which has no site).
+
+## R1 re-plan (PR #393, run 20261214T032939Z-35940d80: 0 Critical / 4 Important)
+
+Families: (a) a missed negated site in a subshell form (`! ( … grep … )`, found by two passes); (b) the helper treats a failed stderr redirection as grep status 1; (c) absence checks in other shapes (empty output, downstream zero count) are outside N1/N2.
+
+Invariant (restated, narrower and exact): outside `tests/helpers/refute-match.bash`, no file under `tests/` contains a negated grep assertion of form N1 (statement-position `!` before a pipeline or subshell whose scan is grep) or N2 (`run grep` + nonzero `$status` test); every converted assertion passes only when grep itself exits 1. Other absence shapes (empty-output and count checks) are NOT covered by this PR; they go to follow-up #392.
+Verified by: R1–R9 in `refute-match.bats` (R9 new); S2 rejects a scan error; the `! ( … grep … )` form is added to the PR #394 scanner (out of this PR).
+
+Fixes (single R1 fix commit, no gate change: the edits only make existing tests fail on scan errors):
+- F1 `tests/commands/review-agents-interrogate-retired.bats:98`: replace `! (cd "$ROOT" && grep -rqF '### 2.0c Advisory Interrogate' prompts adapters)` with `refute_match -rF '### 2.0c Advisory Interrogate' "$ROOT/prompts" "$ROOT/adapters"` (same `|| { … }` tail).
+- F2 `tests/helpers/refute-match.bash:26`: send grep stdout to `/dev/null` instead of `>&2` so no redirection to a closed stderr can yield status 1; keep the status cases. New test R9: a file that contains the pattern, called with `2>&-`, returns non-zero.
+- F3: no code; PR body and this plan state the narrower invariant above. The sites listed by silent-failure-hunter go to #392.
