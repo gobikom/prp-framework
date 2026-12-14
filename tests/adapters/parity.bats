@@ -656,14 +656,22 @@ print(len(c['adapters']) * len(c['commands']))
 
 @test "generate-adapters.py --adapter gemini --dry-run lists one file per command" {
     local rows="$BATS_TEST_TMPDIR/rows" sorted="$BATS_TEST_TMPDIR/sorted" dups="$BATS_TEST_TMPDIR/dups"
-    local expected
-    OUTPUT=$(python3 "$FRAMEWORK_DIR/scripts/generate-adapters.py" --adapter gemini --dry-run 2>&1)
-    grep -F 'DRY RUN' <<< "$OUTPUT" > "$rows"
-    COUNT=$(wc -l < "$rows")
+    local destinations="$BATS_TEST_TMPDIR/destinations"
+    local output count expected gemini_dir row dest
+    local prefix='  [DRY RUN] Would write: '
+    output=$(python3 "$FRAMEWORK_DIR/scripts/generate-adapters.py" --adapter gemini --dry-run 2>&1)
+    grep -F 'DRY RUN' <<< "$output" > "$rows"
+    count=$(wc -l < "$rows")
     expected=$(yml_cmd_count)
-    [ "$COUNT" -eq "$expected" ]
-    refute_match -v gemini "$rows"
-    LC_ALL=C sort "$rows" > "$sorted"
+    [ "$count" -eq "$expected" ]
+    gemini_dir=$(realpath -m -- "$FRAMEWORK_DIR/adapters/gemini")
+    while IFS= read -r row; do
+        [[ "$row" == "$prefix"?* ]] || { echo "invalid dry-run row: $row" >&2; return 1; }
+        dest=$(realpath -m -- "${row#"$prefix"}") || return 1
+        [[ "$dest" == "$gemini_dir/"* ]] || { echo "destination outside Gemini adapter: $dest" >&2; return 1; }
+        printf '%s\n' "$dest"
+    done < "$rows" > "$destinations"
+    LC_ALL=C sort "$destinations" > "$sorted"
     uniq -d "$sorted" > "$dups"
     [ ! -s "$dups" ] || { cat "$dups" >&2; return 1; }
 }

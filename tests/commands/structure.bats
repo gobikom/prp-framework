@@ -909,7 +909,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 # ─────────────────────────────────────────────
 p3_all() {
     local n="$1" root
-    root="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+    root="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)" || return 1
     printf '%s\n' \
         "$root/prompts/$n.md" \
         "$root/adapters/antigravity/prp-$n.md" \
@@ -920,13 +920,35 @@ p3_all() {
         "$root/adapters/thclaws/prp-$n/SKILL.md"
 }
 
+# p3_files <prompt-name>: populate the caller's p3_paths array after checking the producer.
+p3_files() {
+    local paths f
+    paths=$(p3_all "$1") || { echo "could not list P3 files for $1" >&2; return 1; }
+    mapfile -t p3_paths <<< "$paths" || return 1
+    if [ "${#p3_paths[@]}" -ne 7 ]; then
+        echo "expected 7 P3 files for $1, got ${#p3_paths[@]}" >&2
+        return 1
+    fi
+    for f in "${p3_paths[@]}"; do
+        [ -f "$f" ] || { echo "not a regular file: $f" >&2; return 1; }
+    done
+}
+
 # p3_pin <prompt-name> <fixed string>: present in the prompt and all 6 adapters
 p3_pin() {
     local n="$1" s="$2" f
-    while IFS= read -r f; do
-        [ -f "$f" ] || { echo "no such file: $f" >&2; return 1; }
+    local -a p3_paths
+    p3_files "$n" || return 1
+    for f in "${p3_paths[@]}"; do
         grep -qF -- "$s" "$f" || { echo "missing in $f: $s" >&2; return 1; }
-    done < <(p3_all "$n")
+    done
+}
+
+@test "P3: p3_files fails when the repository root is missing" {
+    local -a p3_paths
+    BATS_TEST_FILENAME="$BATS_TEST_TMPDIR/missing/tests/commands/structure.bats" run p3_files plan
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'could not list P3 files for plan'* ]]
 }
 
 @test "P3-223-2: plan.md pins the #222 text (threat model, baseline, PR stack, channels, tier, rule step)" {
@@ -993,9 +1015,11 @@ p3_pin() {
     p3_pin verify 'scripts/prp-verify-map.sh sync .prp-verify/feature-map.yaml <id> --write'
     p3_pin verify 'scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
     local f
-    while IFS= read -r f; do
-        refute_match -E 'HEAD_MAP|git show .*feature-map' "$f"
-    done < <(p3_all verify)
+    local -a p3_paths
+    p3_files verify || return 1
+    for f in "${p3_paths[@]}"; do
+        refute_match -E 'HEAD_MAP|git show .*feature-map' "$f" || return 1
+    done
 }
 
 @test "P3-216: verify.md and qa.md write AC text with the file-write tool (no heredoc) and read it back for match" {
@@ -1005,10 +1029,12 @@ p3_pin() {
     p3_pin qa 'written with your own file-write tool (no shell, no heredoc for AC text)'
     p3_pin qa 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
     local n f
+    local -a p3_paths
     for n in verify qa; do
-        while IFS= read -r f; do
+        p3_files "$n" || return 1
+        for f in "${p3_paths[@]}"; do
             refute_match -E 'PRP_AC_EOF|AC_FILE"? <<' "$f" || { echo "heredoc remains in $f" >&2; return 1; }
-        done < <(p3_all "$n")
+        done
     done
     # the old inline-text form is gone
     refute_match -F 'match .prp-verify/feature-map.yaml "<criterion text>"' "$PROMPTS_DIR/qa.md"
@@ -1037,7 +1063,9 @@ p3_pin() {
     printf '%s\n' 'test -f ./.prp-verify/feature-map.yaml' | grep -qE -- "$pat"
     # and the real prompt + adapters carry none of them
     local f
-    while IFS= read -r f; do
-        refute_match -E -- "$pat" "$f"
-    done < <(p3_all run-all)
+    local -a p3_paths
+    p3_files run-all || return 1
+    for f in "${p3_paths[@]}"; do
+        refute_match -E -- "$pat" "$f" || return 1
+    done
 }

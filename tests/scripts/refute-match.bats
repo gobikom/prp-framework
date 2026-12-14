@@ -81,11 +81,34 @@ setup() {
     [ "$rc" -ne 0 ]
 }
 
+assert_quiet_grep_without_redirection() {
+    local definition calls
+    # Bash joins continuation lines in the function definition.
+    definition=$(declare -f refute_match) || return 1
+    calls=$(grep -E '^[[:space:]]*grep[[:space:]]' <<< "$definition") || return 1
+    [[ "$calls" != *$'\n'* && "$calls" == *' -q '* ]] || return 1
+    if [[ "$calls" == *'>'* ]]; then
+        echo 'grep call has output redirection' >&2
+        return 1
+    fi
+}
+
 @test "R10: the helper runs grep quietly without output redirection" {
-    local quiet_flag='[[:space:]]-q[[:space:]]'
-    run grep -E '^[[:space:]]*grep[[:space:]]' "$BATS_TEST_DIRNAME/../helpers/refute-match.bash"
-    [ "$status" -eq 0 ]
-    [ "${#lines[@]}" -eq 1 ]
-    [[ "$output" =~ $quiet_flag ]]
-    [[ "$output" != *'>'* ]]
+    assert_quiet_grep_without_redirection
+}
+
+@test "R10 negative control: output redirection on a continuation line is rejected" {
+    local fixture="$BATS_TEST_TMPDIR/refute-match.bash" line
+    while IFS= read -r line; do
+        if [[ "$line" == '    grep -q '* ]]; then
+            printf '%s \\\n        >/dev/null || %s\n' "${line%%' || '*}" "${line#*' || '}"
+        else
+            printf '%s\n' "$line"
+        fi
+    done < "$BATS_TEST_DIRNAME/../helpers/refute-match.bash" > "$fixture"
+    unset -f refute_match
+    source "$fixture"
+    run --separate-stderr assert_quiet_grep_without_redirection
+    [ "$status" -eq 1 ]
+    [ "$stderr" = 'grep call has output redirection' ]
 }
