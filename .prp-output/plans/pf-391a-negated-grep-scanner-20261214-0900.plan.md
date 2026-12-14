@@ -442,3 +442,18 @@ Fix rule applied to all three: check the input set first (count and identity), t
 - F2 `tests/adapters/parity.bats` Gemini dry-run test: parse each `DRY RUN` row's destination path, require every destination to lie under the repo's `adapters/gemini/` directory (resolved path prefix, not a substring), and dedupe on destinations (not whole rows). Keep the producer-status checks.
 - F3 `tests/commands/structure.bats`: add `p3_files <name>` that runs `p3_all`, checks its exit status, loads the paths into an array, requires exactly 7 entries and that each is a regular file, and fails otherwise. `p3_pin` and the three negative loops iterate that checked array instead of `< <(p3_all …)`. Regression: a test that makes `p3_files` see a missing root fails.
 No CI gate becomes stricter: only existing tests stop passing on missing input.
+
+## Re-scope after #395 (closed at cap, R2 run 20261214T043814Z-184c5e61: 0 Critical / 4 Important)
+
+#395 R2 repeated two families: the static R10 guard (new redirection shapes each round) and input-set completeness (P3 count vs exact set, Gemini destinations, Bash 3.2 portability of `mapfile`/`realpath -m`). Per the early re-route rule this PR ships only the core whose findings converged:
+
+- `tests/helpers/refute-match.bash` exactly as at fff93fa (`grep -q`, no output redirection, status 0 → fail with message, 1 → pass, ≥2 → fail as grep error).
+- `tests/scripts/refute-match.bats` R1–R9 (behaviour only). **R10 and its negative control are dropped** — no static guard on the helper's own source.
+- Direct single-file conversions only: `! grep -q P "$fixed_file"` → `refute_match P "$fixed_file"` in review-rounds, l2-comments, review-agents-interrogate-retired, gitignore-exclude, install, state-file, interrogate-validate, macos-portability, verify-map, generate-adapters (S2 + the `<<<` Traceback sites).
+- **Excluded → #392:** structure.bats P3 loops, parity.bats Gemini dry-run + Objective block, gen-ai-context-sandbox.bats, review-clone-wiring.bats, every positive-form / empty-output / count-shape site. #392 designs one shared, portable file-set helper first.
+
+Invariant: every converted absence assertion fails when the pattern matches **and** when grep itself errors (missing file, bad regex), and passes only on grep status 1 — independent of `set -e` and of the `!` negation quirk.
+Verified by: R1–R9 (match → fail, no match → pass, missing file → fail, bad option rejected, stdin, recursive, -v/-x/-F, stderr closed) plus the 11 converted suites green.
+
+Gate impact: none stricter — tests only, no CI step or policy added; #394 (scanner) stays draft until made advisory.
+Known pre-existing: l2-comments `P2-1: 2.0a forces full …` fails on this host on origin/main too (env-specific), unchanged by this PR.

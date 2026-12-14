@@ -4,6 +4,7 @@
 # the valid run and applies one named mutation.
 bats_require_minimum_version 1.5.0
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+load ../helpers/refute-match
 VALIDATE="$REPO_ROOT/scripts/review/interrogate/validate.py"
 MK="$BATS_TEST_DIRNAME/fixtures/interrogate/mkstream.py"
 
@@ -88,7 +89,7 @@ PY
 
 @test 'F8 a sync tool_result is never read as completion' {
   fresh no_note; run_v; expect void "F18 call 'toolu_opus' (opus): no completion"
-  ! grep -q tool_result "$VALIDATE"
+  refute_match tool_result "$VALIDATE"
 }
 
 @test 'F9 the last result needs subtype success and is_error false, both present' {

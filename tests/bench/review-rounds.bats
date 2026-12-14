@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+load ../helpers/refute-match
 RR="$REPO_ROOT/scripts/bench/review-rounds.py"
 FIX="$REPO_ROOT/tests/bench/fixtures"
 setup() { TEST_TMPDIR="$(mktemp -d)"; }
@@ -188,7 +189,7 @@ teardown() { rm -rf -- "$TEST_TMPDIR" 2>/dev/null || true; }
   [ "$n" -gt 500 ]
   rc=0; python3 -I "$RR" fallback --json "$TEST_TMPDIR"/t/*.jsonl > "$TEST_TMPDIR/out.json" 2> "$TEST_TMPDIR/err.txt" || rc=$?
   [ "$rc" -eq 0 ]
-  ! grep -q Traceback "$TEST_TMPDIR/err.txt"
+  refute_match Traceback "$TEST_TMPDIR/err.txt"
   python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['errors']==[] and d['total']==int(sys.argv[2]), (d['errors'][:3], d['total'])" "$TEST_TMPDIR/out.json" "$n"
 }
 

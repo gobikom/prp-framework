@@ -8,6 +8,8 @@
 # core.hooksPath=/dev/null and a fixed GIT_* identity, so no test touches
 # the host's hooks or identity.
 
+load ../helpers/refute-match
+
 VM="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/prp-verify-map.sh"
 FIX="$(cd "$(dirname "$BATS_TEST_FILENAME")/fixtures/verify-map" && pwd)"
 
@@ -218,7 +220,7 @@ commit_change() {
     [[ "$output" == *"removed:docs-neg"* ]]
     grep -q 'id: docs-neg' verify-map.yaml
     grep -q 'paths deleted at' verify-map.yaml
-    ! grep -q 'summary: docs listing' verify-map.yaml
+    refute_match 'summary: docs listing' verify-map.yaml
     run bash "$VM" match verify-map.yaml "docs flow"
     [[ "$output" == *"removed:docs-neg"* ]]
 }

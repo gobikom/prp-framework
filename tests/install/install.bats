@@ -11,6 +11,7 @@
 # Run: bats tests/install/install.bats
 
 FRAMEWORK_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
 
 # ─────────────────────────────────────────────
@@ -135,8 +136,7 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
 @test "install.sh cleans up the retired ralph hook and no longer registers it" {
     grep -q "Removing retired prp-ralph artefacts" "$INSTALL_SCRIPT"
     grep -q "settings.local.json" "$INSTALL_SCRIPT"
-    run grep -E 'Registering Ralph|prp-ralph prp-ralph-cancel|ralph stop hook not registered' "$INSTALL_SCRIPT"
-    [ "$status" -ne 0 ]
+    refute_match -E 'Registering Ralph|prp-ralph prp-ralph-cancel|ralph stop hook not registered' "$INSTALL_SCRIPT"
 }
 
 @test "install.sh handles missing jq gracefully" {
@@ -171,8 +171,7 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     [ "$status" -eq 0 ]
     run bash -c 'grep "claude-code-hooks" "$1" | grep -vc "claude-code-hooks/README.md"' _ "$INSTALL_SCRIPT"
     [ "$output" = 0 ]
-    run grep -nE "(_deliver|install_files_into_dir|install_directory|_place|cp|ln).*claude-code-hooks" "$INSTALL_SCRIPT"
-    [ "$status" -ne 0 ]
+    refute_match -E "(_deliver|install_files_into_dir|install_directory|_place|cp|ln).*claude-code-hooks" "$INSTALL_SCRIPT"
 }
 
 @test "install.sh skips already-correct symlinks" {

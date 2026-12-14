@@ -13,6 +13,7 @@
 # Run: bats tests/scripts/generate-adapters.bats
 
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+load ../helpers/refute-match
 
 # make_tree [name] — a runnable copy of adapters.yml + scripts + prompts in
 # the test tmpdir; the mutation hooks below edit only this copy.
@@ -526,8 +527,9 @@ expect_counted_error() {
   make_tree
   printf 'zz: 2001-13-45\n' >> "$TREE/adapters.yml"
   gen
-  [ "$rc" -eq 1 ] && echo "$err" | grep -qF "Invalid YAML" && ! echo "$err" | grep -q Traceback \
-    || { echo "rc=$rc err=$err" >&2; return 1; }
+  [ "$rc" -eq 1 ] || { echo "rc=$rc err=$err" >&2; return 1; }
+  grep -qF "Invalid YAML" <<< "$err" || { echo "rc=$rc err=$err" >&2; return 1; }
+  refute_match Traceback <<< "$err" || { echo "rc=$rc err=$err" >&2; return 1; }
 }
 
 @test "A1-r4 row: dangling-symlink overlay — counted error, not a silent skip" {
@@ -546,7 +548,8 @@ import yaml; p='$TREE/adapters.yml'; c=yaml.safe_load(open(p))
 c['commands']['qa']['description']={'default':'\ud800 x'}
 open(p,'w',encoding='utf-8',errors='surrogatepass').write(yaml.safe_dump(c,sort_keys=False,allow_unicode=True))"
   gen
-  [ "$rc" -eq 1 ] && ! echo "$err" | grep -q Traceback || { echo "rc=$rc err=$err" >&2; return 1; }
+  [ "$rc" -eq 1 ] || { echo "rc=$rc err=$err" >&2; return 1; }
+  refute_match Traceback <<< "$err" || { echo "rc=$rc err=$err" >&2; return 1; }
   [ "$(wc -c < "$TREE/adapters/claude-code/prp-qa.md")" -eq "$before" ] || { echo "output truncated" >&2; return 1; }
 }
 
@@ -596,7 +599,7 @@ HOOK
     gen
     [ "$rc" -eq 1 ] || { echo "[$val] expected exit 1, got $rc" >&2; return 1; }
     echo "$err" | grep -qF "group_dirs" || { echo "[$val] group_dirs not named: $err" >&2; return 1; }
-    ! echo "$err" | grep -q Traceback || { echo "[$val] Traceback" >&2; return 1; }
+    refute_match Traceback <<< "$err" || { echo "[$val] Traceback" >&2; return 1; }
     [ ! -e "$TREE/adapters" ] && [ ! -e "/tmp/a1b-escape-$$" ] && [ ! -e "$TREE/../../a1b-escape-$$" ] || { echo "[$val] output written" >&2; return 1; }
   done
 }
@@ -865,7 +868,7 @@ PYEOF
   local script="$ROOT/scripts/generate-adapters.py"
   [ "$(grep -cE '^\s*except Exception( as \w+)?:' "$script")" -eq 2 ] \
     || { grep -nE 'except Exception' "$script" >&2; return 1; }
-  ! grep -nE '^\s*except\s*:|BaseException' "$script" >&2 || return 1
+  refute_match -E '^\s*except\s*:|BaseException' "$script"
   # the two boundaries are generate_all and main
   local where
   where=$(awk '/^def /{f=$2; sub(/\(.*/,"",f)} /^[ ]*except Exception/{print f}' "$script" | sort | tr '\n' ' ')
