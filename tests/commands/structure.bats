@@ -8,6 +8,7 @@
 # Run: bats tests/commands/structure.bats
 
 PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
+source "${PROMPTS_DIR%/prompts}/tests/helpers/refute-match.bash"
 
 # ─────────────────────────────────────────────
 # 1. plan.md structure
@@ -327,19 +328,19 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "prompts/ do not reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$PROMPTS_DIR/" || false
+    refute_match -r "\.ai-workflows/" "$PROMPTS_DIR/"
 }
 
 @test "prompts/ do not reference deprecated .claude/PRPs/ path" {
-    ! grep -rq "\.claude/PRPs/" "$PROMPTS_DIR/" || false
+    refute_match -r "\.claude/PRPs/" "$PROMPTS_DIR/"
 }
 
 @test "plan.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/plan.md" || false
+    refute_match "80%" "$PROMPTS_DIR/plan.md"
 }
 
 @test "implement.md does not reference old 80% coverage target" {
-    ! grep -q "80%" "$PROMPTS_DIR/implement.md" || false
+    refute_match "80%" "$PROMPTS_DIR/implement.md"
 }
 
 # ─────────────────────────────────────────────
@@ -406,7 +407,7 @@ PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 # ─────────────────────────────────────────────
 
 @test "run-all.md uses --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$PROMPTS_DIR/run-all.md" || false
+    refute_match '\-\-plan-path' "$PROMPTS_DIR/run-all.md"
     grep -q "\-\-prp-path" "$PROMPTS_DIR/run-all.md"
 }
 
@@ -837,7 +838,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     cd "$tree"
     run python3 scripts/generate-adapters.py --diff
     [ "$status" -eq 0 ]
-    ! grep -q '^@@' <<< "$output" || false
+    refute_match '^@@' - <<< "$output"
     grep -qE '^Results: [0-9]+ checked, 0 differ — no files written \(--diff\),' <<< "$output"
     grep -qF '0 errors' <<< "$output"
     grep -qF 'Refuse batch mode' adapters/codex/prp-pr/SKILL.md
@@ -847,7 +848,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 # P2 batch (#264, #225): prompt wording rows
 @test "P2-3: pr.md --no-interact reuse applies 2.5a and pushes before Phase 5 (#264-1)" {
     grep -qF 'Existing PR found → reuse it (set PR_NUMBER/URL), apply 2.5a and push first (§1.2), then Phase 5' "$PROMPTS_DIR/pr.md"
-    ! grep -qF 'skip to Phase 5' "$PROMPTS_DIR/pr.md" || false
+    refute_match 'skip to Phase 5' "$PROMPTS_DIR/pr.md"
 }
 
 @test "P2-4: pr.md states the manual recovery for a pushed-then-rebased branch and never force-pushes (#264-2)" {
@@ -858,7 +859,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 
 @test "P2-5: pr.md 2.5a counts with git diff --numstat when pr-risk-tier --size is unavailable, never refusing batch mode on size by itself (numstat fallback)" {
     grep -qF 'If `pr-risk-tier` is missing, errors, or has no `--size`, say so and count with that same `git diff --numstat` method; a missing or failing tool never refuses batch mode on size by itself.' "$PROMPTS_DIR/pr.md"
-    ! grep -qF 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md" || false
+    refute_match 'refuses batch mode by itself' "$PROMPTS_DIR/pr.md"
 }
 
 @test "P2-5b: pr.md 2.5a needs the size KNOWN, names the tool that produced it, and treats an unknown size as no batch mode" {
@@ -889,7 +890,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 
 @test "P2-11: Round Check invariants file is written with the Write tool only, never a heredoc; names are untrusted (#225 M1)" {
     grep -qF 'with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text' "$PROMPTS_DIR/review-agents.md"
-    ! grep -qF "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md" || false
+    refute_match "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md"
 }
 
 @test "P2-17: Round Check says to run its block with bash (#225 L4)" {

@@ -7,6 +7,7 @@
 # Run: bats tests/adapters/parity.bats
 
 FRAMEWORK_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+source "$FRAMEWORK_DIR/tests/helpers/refute-match.bash"
 
 # Counts come from adapters.yml, not from literals (prp-framework#128): the hardcoded
 # 19/28/5/95 rotted the moment thclaws and four core commands were added, and because
@@ -325,11 +326,11 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 8. Negative parity — deprecated paths (P5)
 # ─────────────────────────────────────────────
 @test "no adapter files reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/" || false
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/"
+    refute_match -r "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/"
 }
 
 # ─────────────────────────────────────────────
@@ -376,12 +377,12 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 11. Flag name consistency parity (GAP 1)
 # ─────────────────────────────────────────────
 @test "all run-all files use --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md" || false
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md" || false
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md" || false
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md" || false
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml" || false
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md" || false
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
+    refute_match "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
 }
 
 # ─────────────────────────────────────────────
@@ -473,22 +474,22 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "prompts/ use {ARGS} not \$ARGUMENTS" {
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md" || false
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md" || false
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
 }
 
 @test "prompts/ have no tool-specific suffixes" {
     for cmd in review implement review-fix pr commit cleanup run-all plan; do
-        ! grep -q '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
-        ! grep -q '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
-        ! grep -q '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
-        ! grep -q '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md" || false
+        refute_match '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
     done
 }
 
@@ -660,14 +661,15 @@ print(len(c['adapters']) * len(c['commands']))
         return 1
     fi
 
-    local row destination count=0 invalid=0 expected
+    local row destination invalid=0 expected expected_sorted observed_sorted
+    local -a destinations=()
     local row_prefix='  [DRY RUN] Would write: '
     local destination_prefix="$FRAMEWORK_DIR/adapters/gemini/"
     while IFS= read -r row; do
         case "$row" in
             "$row_prefix"?*)
-                count=$((count + 1))
                 destination=${row#"$row_prefix"}
+                destinations+=("$destination")
                 if [[ "$destination" != "$destination_prefix"?* ]]; then
                     printf 'Unexpected DRY RUN destination (expected prefix %s): %s\n' "$destination_prefix" "$row" >&2
                     invalid=1
@@ -680,9 +682,13 @@ print(len(c['adapters']) * len(c['commands']))
         esac
     done <<< "$output"
 
-    expected=$(yml_cmd_count)
-    if [ "$count" -ne "$expected" ]; then
-        printf 'Expected %s DRY RUN destinations, got %s\n' "$expected" "$count" >&2
+    # Gemini has no group_dirs; the generator substitutes each command key into file_pattern.
+    expected=$(yml_eval "'\\n'.join(c['adapters']['gemini']['file_pattern'].replace('{name}', name) for name in c['commands'])")
+    expected_sorted=$(while IFS= read -r destination; do
+        printf '%s%s\n' "$destination_prefix" "$destination"
+    done <<< "$expected" | LC_ALL=C sort)
+    observed_sorted=$(printf '%s\n' "${destinations[@]}" | LC_ALL=C sort)
+    if ! diff -u --label expected --label observed <(printf '%s\n' "$expected_sorted") <(printf '%s\n' "$observed_sorted") >&2; then
         invalid=1
     fi
     return "$invalid"
@@ -758,14 +764,15 @@ with open('$f', 'rb') as fh:
 }
 
 @test "claude-code plan skip_before removes header (no duplicate objective)" {
-    # The prompt starts with "## Agent Mode Detection" and has "## Objective"
-    # After skip_before="## Phase 0", the <process> should NOT contain "## Objective"
-    # because that section is in <objective> via overlay
-    ! grep -q '## Objective' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" || {
-        # If ## Objective exists, it must be inside <objective>, not <process>
-        PROC_CONTENT=$(sed -n '/<process>/,/<\/process>/p' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md")
-        ! echo "$PROC_CONTENT" | grep -q '## Objective' || false
-    }
+    # The Objective belongs in <objective> via the overlay, not in <process>.
+    local PROC_CONTENT
+    PROC_CONTENT=$(sed -n '/^<process>$/,/^<\/process>$/p' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md")
+    if [ -z "$PROC_CONTENT" ]; then
+        printf '<process> block not found\n' >&2
+        return 1
+    fi
+    printf '%s\n' "$PROC_CONTENT" > "$BATS_TEST_TMPDIR/plan-process"
+    refute_match '## Objective' "$BATS_TEST_TMPDIR/plan-process"
 }
 
 # ─────────────────────────────────────────────
