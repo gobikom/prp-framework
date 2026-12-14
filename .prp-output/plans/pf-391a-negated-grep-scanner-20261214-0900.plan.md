@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 runner: bats
 mode: full
 issue: gobikom/prp-framework#391 (part A)
