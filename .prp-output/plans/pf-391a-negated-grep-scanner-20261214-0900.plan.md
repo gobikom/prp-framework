@@ -45,7 +45,7 @@ Every converted assertion passes only when grep exits 1.
 
 Verified by:
 - scanner fixture tests S1–S18 (one per boundary case below);
-- the real-tree test `negated-grep-scan: tests/ has no negated grep assertion` (exit 0 plus `scanned N files` with N ≥ 100);
+- the real-tree test `negated-grep-scan: tests/ has no negated grep assertion` (exit 0 plus `scanned N files`, where N equals an independent runtime count of `.bats`/`.bash`/`.sh` files under `tests/` minus the excluded helper; 49 on cc19f7c);
 - the `refute_match` unit tests R1–R8 (status 1 passes; status 0 fails; status 2 fails for a missing file and for a bad regex);
 - mutation M1: put `! grep -q x "$f"` back in one converted site and the real-tree test turns red;
 - mutation M2: make the helper `return 0` on grep status 2 and R3/R4 turn red;
@@ -285,7 +285,7 @@ Use `run refute_match …` and assert `[ "$status" -eq 0 ]` / `-eq 1`.
 
 ### Task 4 — CREATE `tests/scripts/negated-grep-scan.bats` (S1–S18 + real tree)
 - IMPLEMENT: one @test per boundary case B1–B18. Each writes a fixture under `$BATS_TEST_TMPDIR/root/` using a quoted heredoc (`cat > f.bats <<'FIX'`, so this suite's own fixtures sit in heredoc bodies the scanner skips). Each then runs the scanner on that root and asserts the exit code and, for reported cases, the `file:line: kind` text.
-- Real-tree test: `run python3 -I "$ROOT/tests/helpers/negated-grep-scan.py" "$ROOT/tests"` must give `[ "$status" -eq 0 ]`, and `$output` must match `scanned ([0-9]+) files, 0 findings` with the captured N ≥ 100 (today `find tests -name '*.bats' -o -name '*.bash' -o -name '*.sh' | wc -l` gives the real number; record it in the PR body).
+- Real-tree test: `run python3 -I "$ROOT/tests/helpers/negated-grep-scan.py" "$ROOT/tests"` must give `[ "$status" -eq 0 ]`, and `$output` must match `scanned ([0-9]+) files, 0 findings` where the captured N must equal `$(find "$ROOT/tests" -type f \( -name '*.bats' -o -name '*.bash' -o -name '*.sh' \) | wc -l) - 1` (the helper is excluded), computed inside the test. R1 amendment 2026-12-14: the earlier fixed floor of 100 was unmeasured; the real count on cc19f7c is 50 files, 49 scanned. Record N in the PR body.
 - VALIDATE: `bats tests/scripts/negated-grep-scan.bats` (the real-tree test stays red until Task 5)
 
 ### Task 5 — UPDATE all reported sites (mechanical sweep)
