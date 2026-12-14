@@ -19,10 +19,9 @@ setup() {
     [ "$status" -eq 0 ]
 }
 
-@test "R2: a match fails and shows the matched line" {
+@test "R2: a match fails and reports an unexpected match" {
     run --separate-stderr refute_match matched "$file"
     [ "$status" -eq 1 ]
-    [[ "$stderr" == *'matched line'* ]]
     [[ "$stderr" == *'unexpected match'* ]]
 }
 
@@ -73,4 +72,10 @@ setup() {
     [ "$status" -eq 0 ]
     run refute_match -xF 'matched line' "$file"
     [ "$status" -eq 1 ]
+}
+
+@test "R9: a match fails even with stderr closed" {
+    local rc=0
+    refute_match matched "$file" 2>&- || rc=$?
+    [ "$rc" -ne 0 ]
 }

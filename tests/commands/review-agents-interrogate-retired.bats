@@ -95,7 +95,7 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
 @test 'S2 the retired 2.0c heading is in exactly the 7 files, once, after the round-file write and before 2.0a' {
   got=$(cd "$ROOT" && grep -rlF "$HEADING" prompts adapters | sort)
   [ "$got" = "$EXPECTED_FILES" ] || { echo "got: $got" >&2; return 1; }
-  ! (cd "$ROOT" && grep -rqF '### 2.0c Advisory Interrogate' prompts adapters) || { echo "old heading is back" >&2; return 1; }
+  refute_match -rF '### 2.0c Advisory Interrogate' "$ROOT/prompts" "$ROOT/adapters" || { echo "old heading is back" >&2; return 1; }
   for f in $EXPECTED_FILES; do
     t=$(prompt_text "$ROOT/$f")
     [ "$(grep -cF "$HEADING" <<<"$t")" = 1 ]
