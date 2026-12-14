@@ -432,3 +432,13 @@ R2 (run 20261214T034710Z-dd088975): 0 Critical, 1 Important — same family as R
 
 Design change (removes the family instead of patching it): the helper runs `grep -q` with NO redirection on the grep command. `-q` writes nothing to stdout, so there is no redirection that can fail before grep runs; status 1 can then only come from grep itself. grep's own error messages still go to the inherited stderr. With `-q`, a match plus an error exits 0 (reported as a match → assertion fails) and an error without a match exits 2 (→ fails). Behaviour for callers is unchanged.
 Verified by: R1–R9 unchanged and passing; a static test R10 asserts the helper's grep line carries `-q` and no `>` redirection, so a future edit cannot reintroduce the family silently.
+
+## R1 re-plan for PR #395 (run 20261214T040819Z-2bd3832b: 0 Critical / 3 Important)
+
+Common cause (one family, "an assertion can pass on zero or wrong input"): (1) R10 inspects one physical line, so a redirection on a continuation line escapes; (2) the Gemini dry-run check matches `gemini` anywhere in a row, not the destination; (3) `p3_all` feeds loops through process substitution, whose failure the loop never sees, so zero paths means zero scans and a pass.
+
+Fix rule applied to all three: check the input set first (count and identity), then assert on it.
+- F1 `tests/scripts/refute-match.bats` R10: source the helper and inspect `declare -f refute_match` (Bash prints the normalized function, continuation lines joined). Require exactly one line that invokes grep, containing ` -q ` and no `>`. Negative control: a temporary copy of the helper with `\`-continued `>/dev/null` on the grep call makes the check fail (do it in a test against a fixture copy in `$BATS_TEST_TMPDIR`, not by mutating the real helper).
+- F2 `tests/adapters/parity.bats` Gemini dry-run test: parse each `DRY RUN` row's destination path, require every destination to lie under the repo's `adapters/gemini/` directory (resolved path prefix, not a substring), and dedupe on destinations (not whole rows). Keep the producer-status checks.
+- F3 `tests/commands/structure.bats`: add `p3_files <name>` that runs `p3_all`, checks its exit status, loads the paths into an array, requires exactly 7 entries and that each is a regular file, and fails otherwise. `p3_pin` and the three negative loops iterate that checked array instead of `< <(p3_all …)`. Regression: a test that makes `p3_files` see a missing root fails.
+No CI gate becomes stricter: only existing tests stop passing on missing input.
