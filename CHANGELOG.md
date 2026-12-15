@@ -34,7 +34,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ## [Unreleased]
 
 ### Fixed
-- `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
+- `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's failure text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
 
 ## [3.0.0] — 2026-12-11
 

@@ -497,6 +497,7 @@ STUB
 }
 
 @test "X36 an unwritable TMPDIR still reports the failure, runs git once, and says stderr was not captured" {
+    [ "$(id -u)" -ne 0 ] || skip 'chmod 500 does not block mktemp under uid 0'
     v2; commit_ignore
     count_stub '*git-common-dir*'
     mkdir "$BATS_TEST_TMPDIR/ro"; chmod 500 "$BATS_TEST_TMPDIR/ro"

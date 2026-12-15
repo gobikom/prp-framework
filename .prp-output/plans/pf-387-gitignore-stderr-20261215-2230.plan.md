@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 runner: bash
 mode: standard
 ---
@@ -189,7 +189,7 @@ Gate Compliance: N/A.
 ## Acceptance Criteria
 - [ ] X1-X30 pass unchanged; X31-X36 pass; each X31-X36 row goes red under its mutation
 - [ ] git is never run twice for one `_gi_git` call
-- [ ] No `echo -e` prints git-derived text
+- [ ] No `echo -e` prints a git failure reason (stderr text)
 - [ ] No temp file is leaked
 
 ## Confidence Score
