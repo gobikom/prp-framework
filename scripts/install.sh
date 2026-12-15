@@ -872,7 +872,7 @@ _gi_git() {
         if [ "$_gi_r" -ne 0 ]; then
             IFS= read -r _gi_err < "$_gi_ef" || :
         fi
-        rm -f -- "$_gi_ef"
+        rm -f -- "$_gi_ef"  # fs-ok: mktemp file in TMPDIR, outside the project
     else
         _gi_o=$(git -C "$_gi_dir" "$@" 2>/dev/null) || _gi_r=$?
         [ "$_gi_r" -eq 0 ] || _gi_err="(git stderr not captured: mktemp failed)"
