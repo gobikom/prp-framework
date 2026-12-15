@@ -506,3 +506,14 @@ STUB
     refused 'git stderr not captured: mktemp failed'
     [ "$(calls)" -eq 1 ]
 }
+
+@test "X37 the success line prints the exclude path literally when it holds a backslash sequence" {
+    project="$BATS_TEST_TMPDIR"'/a\tb'
+    mkdir "$project"
+    git -C "$project" init -q
+    ignore="$project/.gitignore"; exclude="$project/.git/info/exclude"
+    v2; commit_ignore
+    run install_prp; continued
+    [[ "$output" == *'Added PRP rules to '*'/a\tb/.git/info/exclude (tracked .gitignore unchanged)'* ]]
+    [[ "$output" != *$'a\tb'* ]]
+}

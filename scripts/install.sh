@@ -1078,7 +1078,7 @@ if [ -z "$_GITIGNORE_WARN" ]; then
     fi
     if [ -n "$_gi_block" ] && _gi_append "$_gi_block"; then
         if $_gi_tracked; then
-            echo -e "${GREEN}  ✅ Added PRP rules to $EXCLUDE_FILE (tracked .gitignore unchanged)${NC}"
+            printf '%b%s%b\n' "$GREEN" "  ✅ Added PRP rules to $EXCLUDE_FILE (tracked .gitignore unchanged)" "$NC"
         elif $_gi_migrating; then
             echo -e "${GREEN}  ✅ Migrated .gitignore to v2 artifact rules — old v1 lines can be removed by hand${NC}"
         else
