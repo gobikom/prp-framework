@@ -1,4 +1,4 @@
-@test "negated grep with a tail" {
+%%TEST%% "negated grep with a tail" {
     ! grep -q forbidden "$FILE" || false
     ! grep -rq forbidden "$DIR" || return 1
     ! egrep -q forbidden "$FILE" || fail

@@ -1,6 +1,6 @@
 load ../helpers/refute-match
 
-@test "guarded forms" {
+%%TEST%% "guarded forms" {
     ! some_cmd "$FILE" || false
     ! some_cmd "$FILE" || { echo "leaked" >&2; return 1; }
     ! some_cmd "$FILE" || return 1

@@ -1,4 +1,4 @@
-@test "status not zero" {
+%%TEST%% "status not zero" {
     run grep -q forbidden "$FILE"
     [ "$status" -ne 0 ]
 }

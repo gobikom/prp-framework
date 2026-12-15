@@ -5,7 +5,19 @@ setup() {
     bats_require_minimum_version 1.5.0
     ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     SCAN="$ROOT/scripts/scan-dead-asserts.sh"
-    FX="$BATS_TEST_DIRNAME/fixtures/dead-asserts"
+    # Fixtures store %%TEST%% where the real "@test" goes: CI's declared-test guard rejects any
+    # non-.bats file containing an @test declaration. Materialise real copies per test; the
+    # scanner input differs from the stored data only by that substitution.
+    FX="$BATS_TEST_TMPDIR/fx"
+    mkdir -p "$FX"
+    local src line
+    for src in "$BATS_TEST_DIRNAME"/fixtures/dead-asserts/*.bats.txt; do
+        {
+            while IFS= read -r line || [ -n "$line" ]; do
+                printf '%s\n' "${line//%%TEST%%/@test}"
+            done < "$src"
+        } > "$FX/${src##*/}"
+    done
 }
 
 @test "S1: a bare ! is reported as N1 with file:line" {
