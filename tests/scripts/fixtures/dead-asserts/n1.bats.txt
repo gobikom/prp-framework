@@ -1,0 +1,3 @@
+@test "bare negation" {
+    ! grep -q forbidden "$FILE"
+}

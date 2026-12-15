@@ -1,0 +1,76 @@
+#!/usr/bin/env bats
+# Fixture tests for scripts/scan-dead-asserts.sh (advisory scanner, never run on the repo in CI).
+
+setup() {
+    bats_require_minimum_version 1.5.0
+    ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+    SCAN="$ROOT/scripts/scan-dead-asserts.sh"
+    FX="$BATS_TEST_DIRNAME/fixtures/dead-asserts"
+}
+
+@test "S1: a bare ! is reported as N1 with file:line" {
+    run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$FX/n1.bats.txt:2:N1:! grep -q forbidden \"\$FILE\"" ]
+}
+
+@test "S2: run grep followed by status -ne 0 is reported as N2 on the run line" {
+    run --separate-stderr bash "$SCAN" "$FX/n2.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$FX/n2.bats.txt:2:N2:run grep -q forbidden \"\$FILE\"" ]
+}
+
+@test "S3: if grep whose branch fails is reported as P1" {
+    run --separate-stderr bash "$SCAN" "$FX/p1.bats.txt"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "$FX/p1.bats.txt:2:P1:if grep -q forbidden"* ]]
+    [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
+}
+
+@test "S4: ! ... || false / || { / || return are not reported" {
+    run --separate-stderr bash "$SCAN" "$FX/clean.bats.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "S5: a ! guarded by || on a continuation line is not reported" {
+    printf '%s\n' '@test "x" {' '    ! grep -q a "$f" \' '        || false' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "S6: run grep with status -eq 1 and refute_match are not reported" {
+    printf '%s\n' '@test "x" {' '    run grep -q a "$f"' '    [ "$status" -eq 1 ]' '    refute_match -F -- a "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "S7: comments and heredoc bodies are not reported" {
+    printf '%s\n' '# ! grep -q a "$f"' 'cat <<EOT' '! grep -q a "$f"' 'EOT' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "S8: exit status is 0 with findings in every fixture" {
+    run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt" "$FX/n2.bats.txt" "$FX/p1.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "$output" | wc -l)" -eq 3 ]
+}
+
+@test "S8b: an unreadable file is named on stderr and the exit stays 0" {
+    [ "$(id -u)" -ne 0 ] || skip "root can read mode-000 files"
+    cp "$FX/n1.bats.txt" "$BATS_TEST_TMPDIR/locked.txt"
+    chmod 000 "$BATS_TEST_TMPDIR/locked.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/locked.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"cannot read: $BATS_TEST_TMPDIR/locked.txt"* ]]
+    [ -z "$output" ]
+}
+
+@test "S9: the scanner is not referenced from any workflow (advisory only)" {
+    run grep -rn 'scan-dead-asserts' "$ROOT/.github"
+    [ "$status" -eq 1 ]
+}

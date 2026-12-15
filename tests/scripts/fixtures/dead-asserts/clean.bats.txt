@@ -1,0 +1,17 @@
+load ../helpers/refute-match
+
+@test "guarded forms" {
+    ! grep -q forbidden "$FILE" || false
+    ! grep -q forbidden "$FILE" || { echo "leaked" >&2; return 1; }
+    ! grep -q forbidden "$FILE" || return 1
+    ! grep -q forbidden "$FILE" \
+        || false
+    refute_match -F -- forbidden "$FILE"
+    run grep -q forbidden "$FILE"
+    [ "$status" -eq 1 ]
+    if grep -q forbidden "$FILE"; then echo "just a note"; fi
+    # ! grep -q commented "$FILE"
+    cat > "$BATS_TEST_TMPDIR/script" <<'INNER'
+! grep -q inside-heredoc "$FILE"
+INNER
+}

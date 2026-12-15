@@ -46,7 +46,7 @@ create_old_artifact() {
     run bash -c "echo 'n' | bash '$CLEANUP_SCRIPT' 1"
     [ "$status" -eq 0 ]
     # Fresh file should not be listed for deletion
-    ! [[ "$output" == *"DELETE: new-plan"* ]]
+    [[ "$output" != *"DELETE: new-plan"* ]]
 }
 
 # ─────────────────────────────────────────────

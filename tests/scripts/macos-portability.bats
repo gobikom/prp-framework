@@ -42,7 +42,8 @@ bsd() { PATH="$SHIMS:$PATH" bash "$CLONE" "$@"; }
   [ "$status" -eq 0 ]
   [ -n "$output" ]
   # every hit is a comment or one of the two probe-guarded helper definitions
-  refute_match -vE '^[0-9]+:(#|if stat -c %a / >/dev/null 2>&1; then mode_of|if mv --version >/dev/null 2>&1; then mv_t)' <<< "$output"
+  refute_match -vE '^[0-9]+:(#|if stat -c %a / >/dev/null 2>&1; then mode_of|if mv --version >/dev/null 2>&1; then mv_t)' <<< "$output" \
+    || { grep -vE '^[0-9]+:(#|if stat -c %a / >/dev/null 2>&1; then mode_of|if mv --version >/dev/null 2>&1; then mv_t)' <<< "$output" >&2; return 1; }
 }
 
 @test "P3: review-clone create/verify/remove works with BSD stat and mv and no realpath" {

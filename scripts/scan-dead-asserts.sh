@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# scan-dead-asserts.sh - list negative bats assertions that can pass for the wrong reason.
+#
+# ADVISORY ONLY - never wire into CI (นุด 2026-12-14: no stricter gate). Always exits 0.
+#
+# Usage: scripts/scan-dead-asserts.sh [FILE...]
+#   With no arguments, scans every *.bats file under tests/.
+#
+# Output, one line per finding, on stdout:  path:line:RULE:text
+#   N1  a bare `! cmd` with no `||` on the (continued) line. bats ignores a failing
+#       `!` that is not the last command, and `! grep` also passes on grep exit 2.
+#   N2  `run grep ...` followed by `[ "$status" -ne 0 ]` (or `!= 0`): passes on exit 2.
+#   P1  `if grep ...; then <fail>`: the failing branch is skipped on grep exit 2.
+# A file that cannot be read is named on stderr as `cannot read: <path>`.
+#
+# Fix with refute_match (tests/helpers/refute-match.bash), which passes only on grep status 1.
+# Skipped: comment lines and heredoc bodies.
+
+set -u
+
+scan_file() {
+    awk -v file="$1" '
+    function report(n, rule, text) {
+        sub(/^[[:space:]]+/, "", text)
+        printf "%s:%d:%s:%s\n", file, n, rule, text
+    }
+    BEGIN { tag = ""; pend_run = 0; in_if = 0 }
+    {
+        line = $0
+        lineno = NR
+        # heredoc body: skip until the terminator
+        if (tag != "") {
+            t = line
+            sub(/^\t+/, "", t)
+            if (t == tag) { tag = "" }
+            next
+        }
+        # join backslash continuations into one logical line
+        while (line ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
+            sub(/\\[[:space:]]*$/, "", line)
+            line = line " " nxt
+        }
+        if (line ~ /^[[:space:]]*(#|$)/) { next }
+        # heredoc opener (not a here-string)
+        # (double-quoted text is blanked first, so prose like "a `<<EOF` heredoc" is not an opener;
+        # a heredoc whose tag is double-quoted is therefore not tracked)
+        probe = line
+        gsub(/"[^"]*"/, "", probe)
+        if (probe !~ /<<</ && match(probe, /<<-?[[:space:]]*\x27?[A-Za-z_][A-Za-z_0-9]*\x27?/)) {
+            h = substr(probe, RSTART, RLENGTH)
+            sub(/^<<-?[[:space:]]*["\x27]?/, "", h)
+            sub(/["\x27]$/, "", h)
+            tag = h
+        }
+        # N2: previous line was run grep, this line tests status for non-zero
+        if (pend_run) {
+            if (line ~ /\[ "\$status" (-ne|!=) 0 \]/) { report(run_line, "N2", run_text) }
+            pend_run = 0
+        }
+        if (line ~ /^[[:space:]]*run grep/) { pend_run = 1; run_line = lineno; run_text = line }
+        # N1
+        if (line ~ /^[[:space:]]*! / && line !~ /\|\|/) { report(lineno, "N1", line) }
+        # P1: an `if grep` whose body fails; look until the closing fi
+        if (line ~ /^[[:space:]]*if (! *)?grep/) {
+            in_if = 1; if_line = lineno; if_text = line; if_hit = 0
+        }
+        if (in_if) {
+            if (line ~ /(return 1|[[:space:];]false([[:space:];]|$)|[[:space:];]fail([[:space:];]|$))/) { if_hit = 1 }
+            if (line ~ /(^|[[:space:];])fi([[:space:];]|$)/) {
+                if (if_hit) { report(if_line, "P1", if_text) }
+                in_if = 0
+            }
+        }
+    }' "$1"
+}
+
+if (( $# )); then
+    files=("$@")
+else
+    files=()
+    while IFS= read -r f; do files+=("$f"); done < <(find tests -name '*.bats' -type f | sort)
+fi
+
+for f in "${files[@]}"; do
+    [ -r "$f" ] && [ -f "$f" ] || { echo "cannot read: $f" >&2; continue; }
+    scan_file "$f"
+done
+exit 0
