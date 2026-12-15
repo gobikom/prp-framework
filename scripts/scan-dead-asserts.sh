@@ -13,7 +13,9 @@
 #       command followed by `|| false` is the one exempt idiom.
 #   N2  `run grep ...` followed by `[ "$status" -ne 0 ]` (or `!= 0`): passes on exit 2.
 #   P1  `if grep ...; then <fail>`: the failing branch is skipped on grep exit 2.
-# A file that cannot be read is named on stderr as `cannot read: <path>`.
+# A file that cannot be read is named on stderr as `cannot read: <path>`; a scan that fails is
+# `scan failed: <path>`; a heredoc still open at EOF is `unterminated heredoc in <path> (opened line N)`
+# (the rest of that file was skipped). The final `scanned N files` counts only files scanned OK.
 #
 # Fix with refute_match (tests/helpers/refute-match.bash), which passes only on grep status 1.
 # Skipped: comment lines and heredoc bodies.
@@ -43,16 +45,28 @@ scan_file() {
             line = line " " nxt
         }
         if (line ~ /^[[:space:]]*(#|$)/) { next }
-        # heredoc opener (not a here-string)
-        # (double-quoted text is blanked first, so prose like "a `<<EOF` heredoc" is not an opener;
-        # a heredoc whose tag is double-quoted is therefore not tracked)
-        probe = line
-        gsub(/"[^"]*"/, "", probe)
-        if (probe !~ /<<</ && match(probe, /<<-?[[:space:]]*\x27?[A-Za-z_][A-Za-z_0-9]*\x27?/)) {
-            h = substr(probe, RSTART, RLENGTH)
-            sub(/^<<-?[[:space:]]*["\x27]?/, "", h)
-            sub(/["\x27]$/, "", h)
-            tag = h
+        # heredoc opener: a `<<` outside any quoted span, and not a `<<<` here-string. Walk the line
+        # tracking single/double quotes, so prose like "a <<EOF heredoc" or a single-quoted cat <<EOT
+        # is not an opener, while a quoted tag right after the << still is.
+        q = ""
+        L = length(line)
+        for (i = 1; i <= L; i++) {
+            c = substr(line, i, 1)
+            if (q != "") { if (c == q) { q = "" } ; continue }
+            if (c == "\"" || c == "\x27") { q = c; continue }
+            if (c == "<" && substr(line, i, 2) == "<<") {
+                if (substr(line, i, 3) == "<<<") { i += 2; continue }
+                rest = substr(line, i)
+                if (match(rest, /^<<-?[[:space:]]*["\x27]?[A-Za-z_][A-Za-z_0-9]*["\x27]?/)) {
+                    h = substr(rest, RSTART, RLENGTH)
+                    sub(/^<<-?[[:space:]]*["\x27]?/, "", h)
+                    sub(/["\x27]$/, "", h)
+                    tag = h
+                    open_line = lineno
+                    break
+                }
+                i += 1
+            }
         }
         # N2: previous line was run grep, this line tests status for non-zero
         if (pend_run) {
@@ -75,6 +89,9 @@ scan_file() {
                 in_if = 0
             }
         }
+    }
+    END {
+        if (tag != "") { printf "unterminated heredoc in %s (opened line %d)\n", file, open_line > "/dev/stderr" }
     }' "$1"
 }
 
@@ -88,7 +105,7 @@ fi
 n=0
 for f in ${files[@]+"${files[@]}"}; do
     [ -r "$f" ] && [ -f "$f" ] || { echo "cannot read: $f" >&2; continue; }
-    scan_file "$f" || echo "scan failed: $f" >&2
+    scan_file "$f" || { echo "scan failed: $f" >&2; continue; }
     n=$((n + 1))
 done
 echo "scanned $n files" >&2

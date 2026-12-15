@@ -1,0 +1,6 @@
+%%TEST%% "single-quoted <<EOT is not a heredoc" {
+    run bash -c 'cat <<EOT y'
+    run bash -c "echo <<EOT z"
+    cat <<< 'here-string <<EOT'
+    ! grep -q a "$f"
+}

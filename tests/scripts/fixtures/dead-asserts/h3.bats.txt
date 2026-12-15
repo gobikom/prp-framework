@@ -1,0 +1,6 @@
+%%TEST%% "a closed quoted-tag heredoc resumes scanning" {
+    cat <<-'EOT'
+	! grep -q inside "$f"
+	EOT
+    ! grep -q after "$f"
+}

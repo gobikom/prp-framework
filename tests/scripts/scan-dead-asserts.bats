@@ -17,7 +17,18 @@ setup() {
                 printf '%s\n' "${line//%%TEST%%/@test}"
             done < "$src"
         } > "$FX/${src##*/}"
+        [ -s "$FX/${src##*/}" ] || { echo "setup: fixture ${src##*/} is empty" >&2; return 1; }
     done
+}
+
+# A negative result only counts if the scan demonstrably ran to the end of the file.
+assert_scanned_clean() {
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"scanned 1 files"* ]]
+    [[ "$stderr" != *"cannot read"* ]]
+    [[ "$stderr" != *"scan failed"* ]]
+    [[ "$stderr" != *"unterminated"* ]]
 }
 
 @test "S1: a bare ! is reported as N1 with file:line" {
@@ -41,8 +52,7 @@ setup() {
 
 @test "S4: a negated non-grep command with || false / || { / || return is not reported" {
     run --separate-stderr bash "$SCAN" "$FX/clean.bats.txt"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    assert_scanned_clean
 }
 
 @test "S4b: a negated grep/egrep is reported as N1 even with a || tail (n3)" {
@@ -58,22 +68,19 @@ setup() {
 @test "S5: a negated non-grep command guarded by || on a continuation line is not reported" {
     printf '%s\n' '@test "x" {' '    ! some_cmd "$f" \' '        || false' '}' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    assert_scanned_clean
 }
 
 @test "S6: run grep with status -eq 1 and refute_match are not reported" {
     printf '%s\n' '@test "x" {' '    run grep -q a "$f"' '    [ "$status" -eq 1 ]' '    refute_match -F -- a "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    assert_scanned_clean
 }
 
 @test "S7: comments and heredoc bodies are not reported" {
     printf '%s\n' '# ! grep -q a "$f"' 'cat <<EOT' '! grep -q a "$f"' 'EOT' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
+    assert_scanned_clean
 }
 
 @test "S8: exit status is 0 with findings in every fixture" {
@@ -100,6 +107,28 @@ setup() {
     [ "$status" -eq 0 ]
     [[ "$stderr" == *"scanned 0 files"* ]]
     [[ "$stderr" == *"warning: no files scanned"* ]]
+}
+
+@test "S13: a single-quoted or here-string <<TAG is not a heredoc, so the next line is still scanned (h1)" {
+    run --separate-stderr bash "$SCAN" "$FX/h1.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$FX/h1.bats.txt:5:N1:! grep -q a \"\$f\"" ]
+    [[ "$stderr" == *"scanned 1 files"* ]]
+    [[ "$stderr" != *"unterminated"* ]]
+}
+
+@test "S14: a real heredoc that never closes is named on stderr, exit stays 0 (h2)" {
+    run --separate-stderr bash "$SCAN" "$FX/h2.bats.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"unterminated heredoc in $FX/h2.bats.txt (opened line 2)"* ]]
+}
+
+@test "S15: a closed <<-'EOT' heredoc is skipped and scanning resumes after it (h3)" {
+    run --separate-stderr bash "$SCAN" "$FX/h3.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$FX/h3.bats.txt:5:N1:! grep -q after \"\$f\"" ]
+    [[ "$stderr" != *"unterminated"* ]]
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {
