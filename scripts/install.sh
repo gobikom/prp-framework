@@ -794,7 +794,7 @@ _GITIGNORE_WARN=""
 _gitignore_fail() {
     _GITIGNORE_WARN="${_GITIGNORE_WARN:+$_GITIGNORE_WARN; }$1"
     _ledger_add "$GITIGNORE_FILE" "$(_path_state "$GITIGNORE_FILE")" ".gitignore PRP rules not added"
-    echo -e "${YELLOW}  ⚠️  .gitignore not updated: $1${NC}" >&2
+    printf '%b%s%b\n' "$YELLOW" "  ⚠️  .gitignore not updated: $1" "$NC" >&2
 }
 # Where the rules are written. A tracked .gitignore is never edited (agent-devops#1521):
 # its rules go to the repo-local exclude instead.
@@ -861,15 +861,21 @@ _gi_scan() {
 _gi_unres_msg=""
 _gi_walk=false
 # _gi_git <var> <git args...>: run git in $_gi_dir, stdout into <var>. On failure the first line of
-# git's own stderr is left in _gi_err (one re-run, stdout dropped) so the ledger names git's message.
+# git's own stderr line 1 is left in _gi_err, taken from that one run (git is never run twice).
 _gi_err=""
 _gi_git() {
-    local _gi_v=$1 _gi_o _gi_r=0
+    local _gi_v=$1 _gi_o _gi_r=0 _gi_ef
     shift
     _gi_err=""
-    _gi_o=$(git -C "$_gi_dir" "$@" 2>/dev/null) || _gi_r=$?
-    if [ "$_gi_r" -ne 0 ]; then
-        _gi_err=$(git -C "$_gi_dir" "$@" 2>&1 >/dev/null | head -n 1) || _gi_err=""
+    if _gi_ef=$(mktemp "${TMPDIR:-/tmp}/prp-gi-err.XXXXXX" 2>/dev/null); then
+        _gi_o=$(git -C "$_gi_dir" "$@" 2>"$_gi_ef") || _gi_r=$?
+        if [ "$_gi_r" -ne 0 ]; then
+            IFS= read -r _gi_err < "$_gi_ef" || :
+        fi
+        rm -f -- "$_gi_ef"  # fs-ok: mktemp file in TMPDIR, outside the project
+    else
+        _gi_o=$(git -C "$_gi_dir" "$@" 2>/dev/null) || _gi_r=$?
+        [ "$_gi_r" -eq 0 ] || _gi_err="(git stderr not captured: mktemp failed)"
     fi
     printf -v "$_gi_v" '%s' "$_gi_o"
     return "$_gi_r"
@@ -947,13 +953,18 @@ elif $_gi_tracked; then
     # The rules are written from the repo root only: a slash pattern in the exclude is anchored
     # at the work-tree root, and no directory name may ever reach the exclude.
     _gi_rc=0
+    _gi_pfx_why=""
     _gi_git _gi_pfx rev-parse --show-prefix || _gi_rc=$?
+    [ "$_gi_rc" -eq 0 ] || _gi_pfx_why="git rev-parse --show-prefix exit $_gi_rc${_gi_err:+: $_gi_err}"
     if [ -z "$EXCLUDE_FILE" ]; then
-        _gitignore_fail "cannot resolve the repo-local exclude${_gi_why:+ ($_gi_why)} — tracked $GITIGNORE_FILE left unchanged"
+        _gi_reasons="${_gi_why}${_gi_pfx_why:+${_gi_why:+; }$_gi_pfx_why}"
+        _gitignore_fail "cannot resolve the repo-local exclude${_gi_reasons:+ ($_gi_reasons)} — tracked $GITIGNORE_FILE left unchanged"
     elif [ "$_gi_rc" -ne 0 ]; then
-        _gitignore_fail "cannot resolve the repo-local exclude — git rev-parse --show-prefix exit $_gi_rc${_gi_err:+: $_gi_err}, tracked $GITIGNORE_FILE left unchanged"
+        _gitignore_fail "cannot resolve the repo-local exclude — $_gi_pfx_why, tracked $GITIGNORE_FILE left unchanged"
     elif [ -n "$_gi_pfx" ]; then
-        _gi_git _gi_top rev-parse --show-toplevel || _gi_top="the repo root"
+        _gi_rc=0
+        _gi_git _gi_top rev-parse --show-toplevel || _gi_rc=$?
+        [ "$_gi_rc" -eq 0 ] || _gi_top="the repo root (git rev-parse --show-toplevel exit $_gi_rc${_gi_err:+: $_gi_err})"
         _gitignore_fail "PRP rules for a tracked .gitignore are only written from the repo root — run install from $_gi_top; $GITIGNORE_FILE and the exclude left unchanged"
     else
         _GI_TARGET="$EXCLUDE_FILE"
@@ -1067,7 +1078,7 @@ if [ -z "$_GITIGNORE_WARN" ]; then
     fi
     if [ -n "$_gi_block" ] && _gi_append "$_gi_block"; then
         if $_gi_tracked; then
-            echo -e "${GREEN}  ✅ Added PRP rules to $EXCLUDE_FILE (tracked .gitignore unchanged)${NC}"
+            printf '%b%s%b\n' "$GREEN" "  ✅ Added PRP rules to $EXCLUDE_FILE (tracked .gitignore unchanged)" "$NC"
         elif $_gi_migrating; then
             echo -e "${GREEN}  ✅ Migrated .gitignore to v2 artifact rules — old v1 lines can be removed by hand${NC}"
         else
@@ -1153,7 +1164,7 @@ fi
 
 if [ -n "$_GITIGNORE_WARN" ]; then
     echo ""
-    echo -e "${YELLOW}⚠️  .gitignore was NOT fully configured: $_GITIGNORE_WARN${NC}"
+    printf '%b%s%b\n' "$YELLOW" "⚠️  .gitignore was NOT fully configured: $_GITIGNORE_WARN" "$NC"
     echo -e "${YELLOW}   Fix the file's permissions and re-run install.sh, or add the PRP blocks by hand (see scripts/install.sh).${NC}"
 fi
 echo ""

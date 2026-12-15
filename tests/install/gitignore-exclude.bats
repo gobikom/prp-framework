@@ -413,3 +413,107 @@ STUB
     refused 'did not print exactly one line'
     cmp "$before" "$ignore"
 }
+
+# A git that counts the calls matching $1 (one line per call in $BATS_TEST_TMPDIR/calls) and fails
+# the first with $STUB_E1 and the second with $STUB_E2 (exit 128); every other call is the real git.
+count_stub() { # <case pattern>
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '%s\n' "$1" > "$BATS_TEST_TMPDIR/stub-pattern"
+    cat > "$BATS_TEST_TMPDIR/bin/git" <<'STUB'
+#!/bin/sh
+d=$(dirname "$0")/..
+case "$*" in
+    $(cat "$d/stub-pattern"))
+        echo x >> "$d/calls"
+        n=$(wc -l < "$d/calls")
+        if [ "$n" -eq 1 ]; then printf '%s\n' "$STUB_E1" >&2; exit 128; fi
+        if [ "$n" -eq 2 ] && [ -n "$STUB_E2" ]; then printf '%s\n' "$STUB_E2" >&2; exit 128; fi
+        ;;
+esac
+exec /usr/bin/git "$@"
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    : > "$BATS_TEST_TMPDIR/calls"
+}
+
+calls() { wc -l < "$BATS_TEST_TMPDIR/calls" | tr -d ' '; }
+
+@test "X31 a failing --show-toplevel keeps git's exit status and stderr in the ledger" {
+    v2; commit_ignore
+    mkdir "$project/sub"
+    printf '# PRP artifacts\n.prp-output/state/\n' > "$project/sub/.gitignore"
+    git -C "$project" add -A
+    git -C "$project" -c user.name=t -c user.email=t@t commit -qm sub
+    git_stub '*show-toplevel*' 'fatal: toplevel stub' 128
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_at "$project/sub"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'only written from the repo root'* ]]
+    [[ "$output" == *'--show-toplevel exit 128: fatal: toplevel stub'* ]]
+}
+
+@test "X32 when --git-common-dir and --show-prefix both fail, both failures are named" {
+    v2; commit_ignore; cp "$ignore" "$before"
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/git" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *git-common-dir*) echo "fatal: cd stub" >&2; exit 128 ;;
+    *show-prefix*) echo "fatal: pfx stub" >&2; exit 128 ;;
+esac
+exec /usr/bin/git "$@"
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/git"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'fatal: cd stub'
+    [[ "$output" == *'--show-prefix exit 128: fatal: pfx stub'* ]]
+    cmp "$before" "$ignore"
+}
+
+@test "X33 a git that fails once and would succeed on a re-run is run exactly once, and its failure is reported" {
+    v2; commit_ignore
+    count_stub '*git-common-dir*'
+    STUB_E1='fatal: first' STUB_E2='' PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'fatal: first'
+    [ "$(calls)" -eq 1 ]
+}
+
+@test "X34 the ledger shows the failing run's stderr, not a re-run's" {
+    v2; commit_ignore
+    count_stub '*git-common-dir*'
+    STUB_E1='fatal: A' STUB_E2='fatal: B' PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'fatal: A'
+    [[ "$output" != *'fatal: B'* ]]
+    [ "$(calls)" -eq 1 ]
+}
+
+@test "X35 an escape sequence in git's stderr is printed literally, in the failure line and the summary" {
+    v2; commit_ignore
+    count_stub '*git-common-dir*'
+    STUB_E1='fatal: \033[31mred' STUB_E2='' PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    refused 'fatal: \033[31mred'
+    [[ "$output" != *$'\033[31mred'* ]]
+    # both the stderr line and the final summary line carry the text literally
+    [ "$(printf '%s\n' "$output" | grep -cF 'fatal: \033[31mred')" -ge 2 ]
+}
+
+@test "X36 an unwritable TMPDIR still reports the failure, runs git once, and says stderr was not captured" {
+    [ "$(id -u)" -ne 0 ] || skip 'chmod 500 does not block mktemp under uid 0'
+    v2; commit_ignore
+    count_stub '*git-common-dir*'
+    mkdir "$BATS_TEST_TMPDIR/ro"; chmod 500 "$BATS_TEST_TMPDIR/ro"
+    TMPDIR="$BATS_TEST_TMPDIR/ro" STUB_E1='fatal: hidden' STUB_E2='' PATH="$BATS_TEST_TMPDIR/bin:$PATH" run install_prp
+    chmod 700 "$BATS_TEST_TMPDIR/ro"
+    refused 'git stderr not captured: mktemp failed'
+    [ "$(calls)" -eq 1 ]
+}
+
+@test "X37 the success line prints the exclude path literally when it holds a backslash sequence" {
+    project="$BATS_TEST_TMPDIR"'/a\tb'
+    mkdir "$project"
+    git -C "$project" init -q
+    ignore="$project/.gitignore"; exclude="$project/.git/info/exclude"
+    v2; commit_ignore
+    run install_prp; continued
+    [[ "$output" == *'Added PRP rules to '*'/a\tb/.git/info/exclude (tracked .gitignore unchanged)'* ]]
+    [[ "$output" != *$'a\tb'* ]]
+}
