@@ -27,14 +27,24 @@ setup() {
     [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
 }
 
-@test "S4: ! ... || false / || { / || return are not reported" {
+@test "S4: a negated non-grep command with || false / || { / || return is not reported" {
     run --separate-stderr bash "$SCAN" "$FX/clean.bats.txt"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
 
-@test "S5: a ! guarded by || on a continuation line is not reported" {
-    printf '%s\n' '@test "x" {' '    ! grep -q a "$f" \' '        || false' '}' > "$BATS_TEST_TMPDIR/c.txt"
+@test "S4b: a negated grep/egrep is reported as N1 even with a || tail (n3)" {
+    run --separate-stderr bash "$SCAN" "$FX/n3.bats.txt"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "$output" | wc -l)" -eq 3 ]
+    [ "$(printf '%s\n' "$output" | grep -c ':N1:')" -eq 3 ]
+    [[ "$output" == *"n3.bats.txt:2:N1:! grep -q forbidden"* ]]
+    [[ "$output" == *"n3.bats.txt:3:N1:! grep -rq forbidden"* ]]
+    [[ "$output" == *"n3.bats.txt:4:N1:! egrep -q forbidden"* ]]
+}
+
+@test "S5: a negated non-grep command guarded by || on a continuation line is not reported" {
+    printf '%s\n' '@test "x" {' '    ! some_cmd "$f" \' '        || false' '}' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
@@ -68,6 +78,16 @@ setup() {
     [ "$status" -eq 0 ]
     [[ "$stderr" == *"cannot read: $BATS_TEST_TMPDIR/locked.txt"* ]]
     [ -z "$output" ]
+}
+
+@test "S8c: the scan count goes to stderr and a no-file run warns, exit stays 0" {
+    run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"scanned 1 files"* ]]
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/does-not-exist.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"scanned 0 files"* ]]
+    [[ "$stderr" == *"warning: no files scanned"* ]]
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {

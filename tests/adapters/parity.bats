@@ -327,11 +327,11 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 8. Negative parity — deprecated paths (P5)
 # ─────────────────────────────────────────────
 @test "no adapter files reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/" || false
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/"
 }
 
 # ─────────────────────────────────────────────

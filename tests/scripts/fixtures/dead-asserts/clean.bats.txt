@@ -1,10 +1,10 @@
 load ../helpers/refute-match
 
 @test "guarded forms" {
-    ! grep -q forbidden "$FILE" || false
-    ! grep -q forbidden "$FILE" || { echo "leaked" >&2; return 1; }
-    ! grep -q forbidden "$FILE" || return 1
-    ! grep -q forbidden "$FILE" \
+    ! some_cmd "$FILE" || false
+    ! some_cmd "$FILE" || { echo "leaked" >&2; return 1; }
+    ! some_cmd "$FILE" || return 1
+    ! some_cmd "$FILE" \
         || false
     refute_match -F -- forbidden "$FILE"
     run grep -q forbidden "$FILE"

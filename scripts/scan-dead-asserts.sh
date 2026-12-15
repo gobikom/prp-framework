@@ -7,8 +7,10 @@
 #   With no arguments, scans every *.bats file under tests/.
 #
 # Output, one line per finding, on stdout:  path:line:RULE:text
-#   N1  a bare `! cmd` with no `||` on the (continued) line. bats ignores a failing
-#       `!` that is not the last command, and `! grep` also passes on grep exit 2.
+#   N1  a `! grep|egrep|fgrep ...` line, with or without a `|| tail` (`!` maps grep exit 2 to
+#       0, so the tail never runs), or any other bare `! cmd` with no `||` on the (continued)
+#       line. bats ignores a failing `!` that is not the last command. A negated non-grep
+#       command followed by `|| false` is the one exempt idiom.
 #   N2  `run grep ...` followed by `[ "$status" -ne 0 ]` (or `!= 0`): passes on exit 2.
 #   P1  `if grep ...; then <fail>`: the failing branch is skipped on grep exit 2.
 # A file that cannot be read is named on stderr as `cannot read: <path>`.
@@ -59,7 +61,9 @@ scan_file() {
         }
         if (line ~ /^[[:space:]]*run grep/) { pend_run = 1; run_line = lineno; run_text = line }
         # N1
-        if (line ~ /^[[:space:]]*! / && line !~ /\|\|/) { report(lineno, "N1", line) }
+        # A negated grep is dead with or without a `||` tail: `!` maps grep exit 2 to 0, so the tail never runs.
+        if (line ~ /^[[:space:]]*! +(grep|egrep|fgrep)([[:space:]]|$)/) { report(lineno, "N1", line) }
+        else if (line ~ /^[[:space:]]*! / && line !~ /\|\|/) { report(lineno, "N1", line) }
         # P1: an `if grep` whose body fails; look until the closing fi
         if (line ~ /^[[:space:]]*if (! *)?grep/) {
             in_if = 1; if_line = lineno; if_text = line; if_hit = 0
@@ -81,8 +85,12 @@ else
     while IFS= read -r f; do files+=("$f"); done < <(find tests -name '*.bats' -type f | sort)
 fi
 
-for f in "${files[@]}"; do
+n=0
+for f in ${files[@]+"${files[@]}"}; do
     [ -r "$f" ] && [ -f "$f" ] || { echo "cannot read: $f" >&2; continue; }
-    scan_file "$f"
+    scan_file "$f" || echo "scan failed: $f" >&2
+    n=$((n + 1))
 done
+echo "scanned $n files" >&2
+(( n )) || echo "warning: no files scanned" >&2
 exit 0
