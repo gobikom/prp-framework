@@ -1,0 +1,4 @@
+%%TEST%% "a real heredoc that never closes" {
+    cat <<EOT
+    ! grep -q a "$f"
+}

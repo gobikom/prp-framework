@@ -93,7 +93,7 @@ refused() {
     if [ -e "$BATS_TEST_TMPDIR/exclude-before" ]; then
         cmp "$BATS_TEST_TMPDIR/exclude-before" "$exclude"
     else
-        lacks 'PRP' "$exclude"
+        [ ! -e "$exclude" ] || lacks 'PRP' "$exclude"
     fi
 }
 
@@ -115,7 +115,7 @@ refused() {
     run install_prp
     refused 'v1 PRP rules'
     cmp "$before" "$ignore"
-    lacks -xF '!.prp-output/**' "$exclude"
+    [ ! -e "$exclude" ] || lacks -xF '!.prp-output/**' "$exclude"
     clean_tracked "$project"
 }
 
@@ -258,7 +258,7 @@ sub_repo() {
     [[ "$output" == *'cannot resolve the repo for'*'git rev-parse exit 128'* ]]
     cmp "$before" "$sub/.gitignore"
     lacks -xF '.prp/' "$sub/.gitignore"
-    lacks -xF '# PRP review scratch (v3)' "$exclude"
+    [ ! -e "$exclude" ] || lacks -xF '# PRP review scratch (v3)' "$exclude"
 }
 
 @test "X19 a subdirectory target of a tracked-mode repo is refused; tracked file and exclude byte-identical" {
@@ -281,7 +281,7 @@ sub_repo() {
     [ "$status" -eq 1 ]
     [[ "$output" == *'cannot resolve the repo for'*'git rev-parse exit 128'* ]]
     cmp "$before" "$sub/.gitignore"
-    lacks -xF '# PRP review scratch (v3)' "$exclude"
+    [ ! -e "$exclude" ] || lacks -xF '# PRP review scratch (v3)' "$exclude"
 }
 
 @test "X21 a plain directory with no repo anywhere above it keeps the non-git behaviour" {

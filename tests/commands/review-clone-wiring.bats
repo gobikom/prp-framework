@@ -12,6 +12,7 @@
 
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 source "$ROOT/tests/helpers/fence.bash"
+source "$ROOT/tests/helpers/refute-match.bash"
 
 FILES="
 prompts/review-agents.md
@@ -166,7 +167,7 @@ author_fence() {
     para=$(text "$f" | grep -F '**Re-run allowance.** Each pass gets ONE extra dispatch')
     [ "$(printf '%s\n' "$para" | grep -c .)" -eq 1 ] || { echo "b6: $f re-run paragraph not found once" >&2; return 1; }
     grep -qF 'against the same `{REVIEW_CLONE}` and run id (never run `create` again)' <<< "$para" || { echo "b6: $f re-run does not reuse the clone" >&2; return 1; }
-    ! grep -qF 'review-clone.sh' <<< "$para" || { echo "b6: $f re-run calls review-clone.sh" >&2; return 1; }
+    refute_match -F -- 'review-clone.sh' <<< "$para" || { echo "b6: $f re-run calls review-clone.sh" >&2; return 1; }
     text "$f" | grep -qF 'uses its **Re-run allowance** now, against the same `{REVIEW_CLONE}`' || { echo "b6: $f 3.0 lacks the re-run-before-cleanup step" >&2; return 1; }
   done
 }

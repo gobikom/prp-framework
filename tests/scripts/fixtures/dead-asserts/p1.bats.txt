@@ -1,0 +1,3 @@
+%%TEST%% "if grep then fail" {
+    if grep -q forbidden "$FILE"; then echo "leaked" >&2; return 1; fi
+}

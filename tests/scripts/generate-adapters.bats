@@ -351,7 +351,7 @@ HOOK4
     || { echo "error does not name the config read: $(cat "$BATS_TEST_TMPDIR/e")" >&2; return 1; }
   grep -qF "'utf-8' codec can't decode" "$BATS_TEST_TMPDIR/e" \
     || { echo "error does not name the decode failure" >&2; return 1; }
-  if grep -q 'Traceback' "$BATS_TEST_TMPDIR/e"; then echo "raw traceback leaked" >&2; return 1; fi
+  refute_match -F -- 'Traceback' "$BATS_TEST_TMPDIR/e" || { echo "raw traceback leaked" >&2; return 1; }
 }
 
 @test "A1 structural grep: relative_to(ROOT_DIR) only in display_path/validate_output_path; every open/read_text/write_text has encoding=" {
@@ -461,7 +461,7 @@ expect_counted_error() {
   printf -- '---\ncommand: [plan\n---\n# objective\nOBJ-R3YAML\n' > "$TREE/prompts/overlays/claude-code/plan.md"
   gen
   expect_counted_error "prompts/overlays/claude-code/plan.md"
-  if grep -rqF 'command: [plan' "$TREE/adapters"; then echo "raw frontmatter leaked" >&2; return 1; fi
+  refute_match -rF -- 'command: [plan' "$TREE/adapters" || { echo "raw frontmatter leaked" >&2; return 1; }
 }
 
 @test "A1-r3 row: overlay opener with no closing --- — counted error, no raw frontmatter in any output" {
@@ -469,7 +469,8 @@ expect_counted_error() {
   printf -- '---\ncommand: plan\nadapter: claude-code\n# objective\nOBJ-R3OPEN\n' > "$TREE/prompts/overlays/claude-code/plan.md"
   gen
   expect_counted_error "unterminated frontmatter"
-  if grep -rqF 'adapter: claude-code' "$TREE/adapters/claude-code/prp-plan.md" 2>/dev/null; then echo "raw frontmatter leaked" >&2; return 1; fi
+  # the generator may legitimately write no output for a counted error
+  [ ! -e "$TREE/adapters/claude-code/prp-plan.md" ] || refute_match -F -- 'adapter: claude-code' "$TREE/adapters/claude-code/prp-plan.md" || { echo "raw frontmatter leaked" >&2; return 1; }
 }
 
 @test "A1-r3 row: overlay indented opener — counted error" {
@@ -868,7 +869,8 @@ PYEOF
   local script="$ROOT/scripts/generate-adapters.py"
   [ "$(grep -cE '^\s*except Exception( as \w+)?:' "$script")" -eq 2 ] \
     || { grep -nE 'except Exception' "$script" >&2; return 1; }
-  refute_match -E '^\s*except\s*:|BaseException' "$script"
+  refute_match -E '^\s*except\s*:|BaseException' "$script" \
+    || { grep -nE '^\s*except\s*:|BaseException' "$script" >&2; return 1; }
   # the two boundaries are generate_all and main
   local where
   where=$(awk '/^def /{f=$2; sub(/\(.*/,"",f)} /^[ ]*except Exception/{print f}' "$script" | sort | tr '\n' ' ')

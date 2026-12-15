@@ -8,6 +8,8 @@
 
 FRAMEWORK_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 
+load ../helpers/refute-match
+
 # Counts come from adapters.yml, not from literals (prp-framework#128): the hardcoded
 # 19/28/5/95 rotted the moment thclaws and four core commands were added, and because
 # nobody ran bats the suite sat red on main. `$1` is a Python expression over `c`
@@ -325,11 +327,11 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 8. Negative parity — deprecated paths (P5)
 # ─────────────────────────────────────────────
 @test "no adapter files reference deprecated .ai-workflows/ path" {
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/" || false
-    ! grep -rq "\.ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/" || false
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/claude-code/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/"
+    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/"
 }
 
 # ─────────────────────────────────────────────
@@ -376,12 +378,12 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 11. Flag name consistency parity (GAP 1)
 # ─────────────────────────────────────────────
 @test "all run-all files use --prp-path not --plan-path" {
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    ! grep -q "\-\-plan-path" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
+    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
 }
 
 # ─────────────────────────────────────────────
@@ -473,22 +475,22 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "prompts/ use {ARGS} not \$ARGUMENTS" {
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
-    ! grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/commit.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/cleanup.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/run-all.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/plan.md"
 }
 
 @test "prompts/ have no tool-specific suffixes" {
     for cmd in review implement review-fix pr commit cleanup run-all plan; do
-        ! grep -q '\-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        ! grep -q '\-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match -F -- '-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match -F -- '-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match -F -- '-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
+        refute_match -F -- '-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
     done
 }
 
@@ -658,7 +660,9 @@ print(len(c['adapters']) * len(c['commands']))
     COUNT=$(echo "$OUTPUT" | grep -c "DRY RUN")
     [ "$COUNT" -eq "$(yml_cmd_count)" ]
     # All should be gemini paths
-    ! echo "$OUTPUT" | grep "DRY RUN" | grep -qv "gemini"
+    ROWS=$(grep "DRY RUN" <<< "$OUTPUT")
+    [ -n "$ROWS" ]
+    refute_match -v -- gemini <<< "$ROWS"
 }
 
 @test "generate-adapters.py rejects unknown --adapter name" {
@@ -734,11 +738,14 @@ with open('$f', 'rb') as fh:
     # The prompt starts with "## Agent Mode Detection" and has "## Objective"
     # After skip_before="## Phase 0", the <process> should NOT contain "## Objective"
     # because that section is in <objective> via overlay
-    ! grep -q '## Objective' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" || {
-        # If ## Objective exists, it must be inside <objective>, not <process>
-        PROC_CONTENT=$(sed -n '/<process>/,/<\/process>/p' "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md")
-        ! echo "$PROC_CONTENT" | grep -q '## Objective'
-    }
+    local f="$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md"
+    # Exactly one open and one close tag, so the extracted block cannot run to EOF or be empty
+    [ "$(grep -c '^<process>$' "$f")" -eq 1 ]
+    [ "$(grep -c '^</process>$' "$f")" -eq 1 ]
+    PROC_CONTENT=$(sed -n '/^<process>$/,/^<\/process>$/p' "$f")
+    [ -n "$PROC_CONTENT" ]
+    # If ## Objective exists, it must be inside <objective>, not <process>
+    refute_match -F -- '## Objective' <<< "$PROC_CONTENT"
 }
 
 # ─────────────────────────────────────────────
