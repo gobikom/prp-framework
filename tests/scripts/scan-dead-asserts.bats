@@ -70,6 +70,22 @@ write_boundary_corpus() {
     _w b24 "cat <<'! grep -q x f'" 'body' '! grep -q x f' '! grep -q after "$f"'
     _w b25 "echo \$'it\\'s' # c \\" '! grep -q a "$f"'
     _w b26 'x=1 # a\' 'run grep -q a "$f"' '[ "$status" -ne 0 ]'
+    # R1 rows (#406): each opener level is followed by an N2 pair and a P1 block, T
+    local T=('run grep -q a f' '[ "$status" -ne 0 ]' 'if grep -q b f; then fail; fi') q="it's \"q"
+    _w r1 'x="$(cat <<EOF' "$q" 'EOF' ')"' "${T[@]}"
+    _w r2 'x=$(cat <<EOF' "$q" 'EOF' ')' "${T[@]}"
+    _w r3a 'x="`cat <<EOF' "$q" 'EOF' '`"' "${T[@]}"
+    _w r3b 'x="`cat <<EOF`"' "${T[@]}"
+    _w r4 'x="$( echo $(cat <<A) )"' "$q" 'A' "${T[@]}"
+    _w r4b 'x="$( echo $(cat <<A' "$q" 'A' ') )"' "${T[@]}"
+    _w r6 'x=$(cat <<EOF)' "$q" 'EOF' "${T[@]}"
+    _w r7 'cat <<EOF "a' 'b"' "$q" 'EOF' "${T[@]}"
+    _w r8 'cat <<EOF $(echo' ')' "$q" 'EOF' "${T[@]}"
+    _w r9 'x="$(cat <<EOF)' "$q" 'EOF' '"' "${T[@]}"
+    _w r10 'cat <<EOF' "${T[@]}" 'EOF'
+    _w r11 'x=$(echo $((1+2))' ')' '! foo bar'
+    _w r12 "cat <<A <<'B'" 'a' 'A' 'x \' 'B' '! grep -q after f'
+    _w r13 '# c' '' 'x=$(cat <<EOF' 'b' 'EOF' ')' 'a \' 'b'
     : > "$B/empty"
 }
 
@@ -83,6 +99,8 @@ scan_b() {
 # exact stdout: one finding <file>:<line>:<rule>:<text>
 out_is() { [ "$output" = "$B/$1:$2:$3:$4" ]; }
 has() { [[ "$stderr" == *"$1"* ]]; }
+# exact stdout: the N2 pair of T at line $2 and its P1 block two lines later
+np1() { scan_b "$1"; [ "$output" = "$B/$1:$2:N2:run grep -q a f"$'\n'"$B/$1:$(($2 + 2)):P1:if grep -q b f; then fail; fi" ]; }
 no_unterm() { [[ "$stderr" != *unterminated* ]]; }
 
 @test "S1: a bare ! is reported as N1 with file:line" {
@@ -195,9 +213,8 @@ no_unterm() { [[ "$stderr" != *unterminated* ]]; }
 @test "S18: an escaped trailing space does not continue (B3)" { scan_b b3; out_is b3 2 N1 '! grep -q a "$f"'; }
 @test "S19: backslash then CR does not continue, CR is data (B4)" { scan_b b4; out_is b4 2 N1 '! grep -q b "$f"'$'\r'; }
 
-@test "S20: a CRLF terminator does not close the heredoc (B5)" {
-    scan_b b5; [ -z "$output" ]
-    has "heredoc body (line 1): $B/b5:4:N1:! grep -q a"; has "unterminated heredoc in $B/b5 (opened line 1)"
+@test "S20: a CRLF tag keeps its CR, as bash does, so the CRLF terminator closes it (B5)" {
+    scan_b b5; out_is b5 4 N1 '! grep -q a "$f"'$'\r'; no_unterm
 }
 
 @test "S21: a hash inside single quotes is no comment, the join reaches || false (B6)" { scan_b b6; assert_scanned_clean; }
@@ -278,7 +295,7 @@ no_unterm() { [[ "$stderr" != *unterminated* ]]; }
     grep -q 'counts files that awk read to EOF' "$SCAN"
 }
 
-@test "S50: every physical line of every corpus file is traced exactly once (INV)" {
+@test "S50: every physical line of every corpus file is traced exactly once (coverage only)" {
     write_boundary_corpus
     local f want got
     for f in "$B"/*; do
@@ -292,7 +309,29 @@ no_unterm() { [[ "$stderr" != *unterminated* ]]; }
     cd "$BATS_TEST_TMPDIR"
     printf '! grep -q a f\n' > 'a=b.bats'
     run --separate-stderr bash "$SCAN" 'a=b.bats'
-    [ "$output" = 'a=b.bats:1:N1:! grep -q a f' ]
+    [ "$status" -eq 0 ]; [ "$output" = 'a=b.bats:1:N1:! grep -q a f' ]
+}
+
+# R1 (#406): a heredoc body starts at the first newline at its opener level
+@test "S52: \"\$(cat <<EOF keeps the N2 and P1 after its ) on stdout (R1)" { np1 r1 5; }
+@test "S53: \$(cat <<EOF with ) after the terminator keeps N2 and P1 (R2)" { np1 r2 5; }
+@test "S54: a backtick opener inside double quotes, multi-line and closed on its line (R3)" { np1 r3a 5; np1 r3b 2; }
+@test "S55: nested \"\$( \$(cat <<A) )\" on one line and across lines (R4)" { np1 r4 4; np1 r4b 5; }
+@test "S56: opener and ) on one line, the body follows the line (R6)" { np1 r6 4; }
+@test "S57: a quote opened after the opener defers the body (R7)" { np1 r7 5; }
+@test "S58: a \$( opened after the opener defers the body (R8)" { np1 r8 5; }
+@test "S59: a quote enclosing a closed \$( does not defer the body (R9)" { np1 r9 5; }
+@test "S60: N2 and P1 inside a heredoc body reach stderr (R10)" {
+    scan_b r10; [ -z "$output" ]
+    has "heredoc body (line 1): $B/r10:2:N2:run grep -q a f"; has "heredoc body (line 1): $B/r10:4:P1:if grep -q b f;"
+}
+@test "S61: \$(( )) closes with )) inside \$(, and a bare ! cmd is N1 (R11)" {
+    SCAN_DEAD_ASSERTS_TRACE=1 scan_b r11; out_is r11 3 N1 '! foo bar'; has trace:2:quoted
+}
+@test "S62: the second queued opener keeps its own quoted-tag flag (R12)" { scan_b r12; out_is r12 6 N1 '! grep -q after f'; no_unterm; }
+@test "S63: each line gets its expected class (R13)" {
+    SCAN_DEAD_ASSERTS_TRACE=1 scan_b r13
+    [ "$(printf '%s\n' "$stderr" | grep '^trace:' | tr '\n' ' ')" = "trace:1:comment trace:2:blank trace:3:start trace:4:body trace:5:term trace:6:quoted trace:7:start trace:8:joined " ]
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {
