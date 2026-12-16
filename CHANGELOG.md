@@ -34,6 +34,8 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ## [3.0.1] — 2026-12-16
 
 ### Fixed
+- `scripts/install.sh` gitignore stage (#363, PR #386): the git common dir is resolved without `--path-format` and must be exactly one line, so git < 2.31, which echoes the flag back, no longer creates a stray directory. A relative answer is resolved against the repo, and git's stderr is shown when a call fails.
+- Docs (#382, PR #384): the v3.0.0 ralph-cleanup wording was made more precise.
 - `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's failure text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
 
 ## [3.0.0] — 2026-12-11
