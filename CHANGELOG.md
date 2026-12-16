@@ -35,6 +35,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 - `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's failure text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
+- `scripts/scan-dead-asserts.sh` (advisory, not in CI) (#402): heredoc handling no longer skips any line. A finding on a line the scanner believes is inside a heredoc body is printed on stderr as `heredoc body (opened line N): path:line:RULE:text` instead of stdout, so a wrong heredoc guess can move a finding but never drop it; an unterminated heredoc no longer hides the rest of the file. A comment line ending in `\` no longer swallows the next line, and `<<TAG` after a word-start `#` is not taken as a heredoc opener. `scanned N files` counts files scanned to the end. Tests S16–S20 (comment continuation, `#` opener, multi-line quote, `scan failed:` with a failing `awk`, CRLF terminator).
 
 ## [3.0.0] — 2026-12-11
 

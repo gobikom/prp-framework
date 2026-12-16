@@ -13,12 +13,16 @@
 #       command followed by `|| false` is the one exempt idiom.
 #   N2  `run grep ...` followed by `[ "$status" -ne 0 ]` (or `!= 0`): passes on exit 2.
 #   P1  `if grep ...; then <fail>`: the failing branch is skipped on grep exit 2.
+# Every live line is examined once: comment lines (first non-blank char `#`) and blank lines are
+# skipped, and a comment line never joins the next line. Heredoc handling never skips a line: a
+# finding on a line the scanner believes is inside a heredoc body goes to stderr as
+# `heredoc body (opened line N): path:line:RULE:text` instead of stdout. A wrong belief (an
+# unusual quoting shape) can only move a finding from stdout to stderr, never drop it.
 # A file that cannot be read is named on stderr as `cannot read: <path>`; a scan that fails is
 # `scan failed: <path>`; a heredoc still open at EOF is `unterminated heredoc in <path> (opened line N)`
-# (the rest of that file was skipped). The final `scanned N files` counts only files scanned OK.
+# (its later lines were still examined). The final `scanned N files` counts files scanned to EOF.
 #
 # Fix with refute_match (tests/helpers/refute-match.bash), which passes only on grep status 1.
-# Skipped: comment lines and heredoc bodies.
 
 set -u
 
@@ -26,34 +30,39 @@ scan_file() {
     awk -v file="$1" '
     function report(n, rule, text) {
         sub(/^[[:space:]]+/, "", text)
-        printf "%s:%d:%s:%s\n", file, n, rule, text
+        if (body) { printf "heredoc body (opened line %d): %s:%d:%s:%s\n", open_line, file, n, rule, text > "/dev/stderr" }
+        else { printf "%s:%d:%s:%s\n", file, n, rule, text }
     }
     BEGIN { tag = ""; pend_run = 0; in_if = 0 }
     {
         line = $0
         lineno = NR
-        # heredoc body: skip until the terminator
+        body = 0
+        # heredoc body: only the terminator line is consumed; every other body line is still examined
         if (tag != "") {
             t = line
             sub(/^\t+/, "", t)
-            if (t == tag) { tag = "" }
-            next
+            if (t == tag) { tag = ""; next }
+            body = 1
         }
-        # join backslash continuations into one logical line
-        while (line ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
+        # comment or blank line: skipped BEFORE the join, as bash never continues a comment line
+        if (line ~ /^[[:space:]]*(#|$)/) { next }
+        # join backslash continuations into one logical line (not inside a heredoc body)
+        while (!body && line ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
             sub(/\\[[:space:]]*$/, "", line)
             line = line " " nxt
         }
-        if (line ~ /^[[:space:]]*(#|$)/) { next }
         # heredoc opener: a `<<` outside any quoted span, and not a `<<<` here-string. Walk the line
         # tracking single/double quotes, so prose like "a <<EOF heredoc" or a single-quoted cat <<EOT
-        # is not an opener, while a quoted tag right after the << still is.
+        # is not an opener, while a quoted tag right after the << still is. An unquoted `#` at a word
+        # start begins a comment, which ends the walk.
         q = ""
-        L = length(line)
+        L = body ? 0 : length(line)
         for (i = 1; i <= L; i++) {
             c = substr(line, i, 1)
             if (q != "") { if (c == q) { q = "" } ; continue }
             if (c == "\"" || c == "\x27") { q = c; continue }
+            if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) { break }
             if (c == "<" && substr(line, i, 2) == "<<") {
                 if (substr(line, i, 3) == "<<<") { i += 2; continue }
                 rest = substr(line, i)

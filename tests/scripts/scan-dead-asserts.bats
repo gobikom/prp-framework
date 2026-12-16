@@ -77,10 +77,12 @@ assert_scanned_clean() {
     assert_scanned_clean
 }
 
-@test "S7: comments and heredoc bodies are not reported" {
+@test "S7: comments are skipped; a heredoc-body finding goes to stderr, not stdout" {
     printf '%s\n' '# ! grep -q a "$f"' 'cat <<EOT' '! grep -q a "$f"' 'EOT' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
     assert_scanned_clean
+    [[ "$stderr" == *"heredoc body (opened line 2): $BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q a"* ]]
+    [ "$(printf '%s\n' "$stderr" | grep -c 'heredoc body')" -eq 1 ]
 }
 
 @test "S8: exit status is 0 with findings in every fixture" {
@@ -122,13 +124,60 @@ assert_scanned_clean() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
     [[ "$stderr" == *"unterminated heredoc in $FX/h2.bats.txt (opened line 2)"* ]]
+    # the line after the opener is still examined, and the file still counts as scanned
+    [[ "$stderr" == *"heredoc body (opened line 2): $FX/h2.bats.txt:3:N1:! grep -q a"* ]]
+    [[ "$stderr" == *"scanned 1 files"* ]]
 }
 
-@test "S15: a closed <<-'EOT' heredoc is skipped and scanning resumes after it (h3)" {
+@test "S15: a closed <<-'EOT' heredoc body goes to stderr and scanning resumes after it (h3)" {
     run --separate-stderr bash "$SCAN" "$FX/h3.bats.txt"
     [ "$status" -eq 0 ]
     [ "$output" = "$FX/h3.bats.txt:5:N1:! grep -q after \"\$f\"" ]
     [[ "$stderr" != *"unterminated"* ]]
+    [[ "$stderr" == *"heredoc body (opened line 2): $FX/h3.bats.txt:3:N1:! grep -q inside"* ]]
+}
+
+@test "S16: a comment line ending in a backslash does not swallow the next line (#402)" {
+    printf '%s\n' '@test "x" {' '    # note \' '    ! grep -q y "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q y \"\$f\"" ]
+}
+
+@test "S17: <<EOT after a word-start # is a comment, not a heredoc opener (#402)" {
+    printf '%s\n' '@test "x" {' '    foo # see <<EOT' '    ! grep -q x "$f"' '    cat <<EOT' '    body' 'EOT' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q x \"\$f\"" ]
+    [[ "$stderr" != *"unterminated"* ]]
+}
+
+@test "S18: a multi-line quoted string ending in <<EOT\" never hides the next line (#402)" {
+    printf '%s\n' '@test "x" {' '    msg="first line' '    second <<EOT"' '    ! grep -q x "$f"' '    cat <<EOT' 'EOT' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    # stdout or a stderr heredoc-body note: either way the line is reported, never dropped
+    [[ "$output$stderr" == *"$BATS_TEST_TMPDIR/c.txt:4:N1:! grep -q x"* ]]
+    [[ "$stderr" == *"scanned 1 files"* ]]
+}
+
+@test "S19: an awk failure is named on stderr as scan failed and not counted, exit stays 0" {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '%s\n' '#!/bin/sh' 'exit 2' > "$BATS_TEST_TMPDIR/bin/awk"
+    chmod +x "$BATS_TEST_TMPDIR/bin/awk"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"scan failed: $FX/n1.bats.txt"* ]]
+    [[ "$stderr" == *"scanned 0 files"* ]]
+}
+
+@test "S20: a CRLF terminator never closes the heredoc, later lines are still examined" {
+    printf '%s\r\n' '@test "x" {' '    cat <<EOT' 'EOT' '    ! grep -q x "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"unterminated heredoc in $BATS_TEST_TMPDIR/c.txt (opened line 2)"* ]]
+    [[ "$stderr" == *"heredoc body (opened line 2): $BATS_TEST_TMPDIR/c.txt:4:N1:! grep -q x"* ]]
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {
