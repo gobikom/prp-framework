@@ -31,6 +31,11 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 3. How to update `--resume` state files if format changed
 4. Any adapter-specific differences
 
+## [Unreleased]
+
+### Fixed
+- `scripts/scan-dead-asserts.sh` (#402): a single-pass lexer decides comment, quote, continuation and heredoc state together, so no physical line is consumed by a join bash would not make (`\\`, `\ `, `\`CR, a trailing comment ending in `\`); `<<` inside arithmetic, comments or multi-line quotes opens no heredoc, and a heredoc opened inside `$(` starts at the right line. Lines inside heredoc bodies, terminators, multi-line quotes and continuations are still matched for N1 and reported on stderr with a kind prefix (`heredoc body`, `heredoc terminator`, `quoted`, `joined`). The file path reaches awk through the environment and stdin (an `a=b.bats` operand is no longer an awk assignment), and `scan failed:` names the awk exit status. Stdout on the repo tree is unchanged; still advisory, exit 0, not in CI.
+
 ## [3.0.1] — 2026-12-16
 
 ### Fixed

@@ -4,7 +4,7 @@
 setup() {
     bats_require_minimum_version 1.5.0
     ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-    SCAN="$ROOT/scripts/scan-dead-asserts.sh"
+    SCAN="${SCAN_OVERRIDE:-$ROOT/scripts/scan-dead-asserts.sh}"
     # Fixtures store %%TEST%% where the real "@test" goes: CI's declared-test guard rejects any
     # non-.bats file containing an @test declaration. Materialise real copies per test; the
     # scanner input differs from the stored data only by that substitution.
@@ -30,6 +30,60 @@ assert_scanned_clean() {
     [[ "$stderr" != *"scan failed"* ]]
     [[ "$stderr" != *"unterminated"* ]]
 }
+
+# Boundary corpus (#402): one inline file per B-row of the plan, shared by S16-S47 and S50.
+write_boundary_corpus() {
+    B="$BATS_TEST_TMPDIR/b"
+    mkdir -p "$B"
+    _w() { local f=$1; shift; printf '%s\n' "$@" > "$B/$f"; }
+    _w b1 'echo hi # note \' '! grep -q hidden "$f"'
+    _w b1b 'foo # see C:\dir\' '! grep -q hidden "$f"'
+    _w b2 'echo foo\\' '! grep -q a "$f"'
+    _w b3 'echo foo\ ' '! grep -q a "$f"'
+    printf 'true \\\r\n! grep -q b "$f"\r\n' > "$B/b4"
+    printf 'cat <<EOT\r\nbody\r\nEOT\r\n! grep -q a "$f"\r\n' > "$B/b5"
+    _w b6 "! foo 'a # b' \\" '    || false'
+    _w b7 '! foo "a # b" \' '    || false'
+    _w b8 '! foo a#b \' '    || false'
+    _w b8b 'echo a;# c \' '! grep -q a "$f"'
+    _w b9 'x=$((1<<SHIFT))' '! grep -q a "$f"'
+    _w b10 '(( a << 2 ))' '! grep -q a "$f"'
+    _w b10b '(( (a) << B ))' '! grep -q a "$f"'
+    _w b11 'x=$((1+2)); cat <<EOT' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    printf 'cat <<-EOT\n\t! grep -q inbody "$f"\n\tEOT\n! grep -q after "$f"\n' > "$B/b12"
+    _w b13 "cat <<'Q'" '! grep -q inbody "$f"' 'Q' '! grep -q after "$f"'
+    _w b13b 'cat <<"Q"' '! grep -q inbody "$f"' 'Q' '! grep -q after "$f"'
+    _w b14 'cat <<<EOT' '! grep -q a "$f"'
+    _w b15 'cat <<A <<B' '! grep -q inA "$f"' 'A' '! grep -q inB "$f"' 'B' '! grep -q after "$f"'
+    _w b16 "cat <<'EOT'" 'foo \' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    _w b16a "cat <<'EOT'" 'foo \' 'EOT' '! grep -q after "$f"'
+    _w b16c 'cat <<EOT' 'foo \' 'EOT' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    _w b17 'cat <<EOT' '! grep -q inbody "$f"'
+    printf '! grep -q a "$f"' > "$B/b18"
+    printf '! grep -q a "$f" \\' > "$B/b18b"
+    _w b19 "run bash -c '" '! grep -q inq "$f"' "'" '! grep -q after "$f"'
+    _w b19b 'echo "a' 'b <<EOT"' '! grep -q a "$f"'
+    _w b20 'foo # see <<EOT' '! grep -q a "$f"' 'cat <<EOT' 'x' 'EOT'
+    _w b21 'x=$(cat <<EOT' '! grep -q inbody "$f"' 'EOT' ')' '! grep -q after "$f"'
+    _w b22 'cat <<EOT \' '&& true' '! grep -q inbody "$f"' 'EOT'
+    _w b23 'foo \' '! grep -q x "$f"'
+    _w b24 "cat <<'! grep -q x f'" 'body' '! grep -q x f' '! grep -q after "$f"'
+    _w b25 "echo \$'it\\'s' # c \\" '! grep -q a "$f"'
+    _w b26 'x=1 # a\' 'run grep -q a "$f"' '[ "$status" -ne 0 ]'
+    : > "$B/empty"
+}
+
+# scan one corpus file (prefix SCAN_DEAD_ASSERTS_TRACE=1 for classes); exit status is always 0
+scan_b() {
+    write_boundary_corpus
+    run --separate-stderr bash "$SCAN" "$B/$1"
+    [ "$status" -eq 0 ]
+}
+
+# exact stdout: one finding <file>:<line>:<rule>:<text>
+out_is() { [ "$output" = "$B/$1:$2:$3:$4" ]; }
+has() { [[ "$stderr" == *"$1"* ]]; }
+no_unterm() { [[ "$stderr" != *unterminated* ]]; }
 
 @test "S1: a bare ! is reported as N1 with file:line" {
     run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
@@ -81,6 +135,7 @@ assert_scanned_clean() {
     printf '%s\n' '# ! grep -q a "$f"' 'cat <<EOT' '! grep -q a "$f"' 'EOT' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
     assert_scanned_clean
+    [[ "$stderr" == *"heredoc body (line 2): $BATS_TEST_TMPDIR/c.txt:3:N1:"* ]]
 }
 
 @test "S8: exit status is 0 with findings in every fixture" {
@@ -122,6 +177,7 @@ assert_scanned_clean() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
     [[ "$stderr" == *"unterminated heredoc in $FX/h2.bats.txt (opened line 2)"* ]]
+    [[ "$stderr" == *"heredoc body (line 2): $FX/h2.bats.txt:3:N1:! grep -q a"* ]]
 }
 
 @test "S15: a closed <<-'EOT' heredoc is skipped and scanning resumes after it (h3)" {
@@ -129,6 +185,114 @@ assert_scanned_clean() {
     [ "$status" -eq 0 ]
     [ "$output" = "$FX/h3.bats.txt:5:N1:! grep -q after \"\$f\"" ]
     [[ "$stderr" != *"unterminated"* ]]
+}
+
+@test "S16: a trailing comment ending in a backslash never continues (B1, B1b)" {
+    scan_b b1; out_is b1 2 N1 '! grep -q hidden "$f"'
+    scan_b b1b; out_is b1b 2 N1 '! grep -q hidden "$f"'
+}
+@test "S17: an escaped backslash at end of line does not continue (B2)" { scan_b b2; out_is b2 2 N1 '! grep -q a "$f"'; }
+@test "S18: an escaped trailing space does not continue (B3)" { scan_b b3; out_is b3 2 N1 '! grep -q a "$f"'; }
+@test "S19: backslash then CR does not continue, CR is data (B4)" { scan_b b4; out_is b4 2 N1 '! grep -q b "$f"'$'\r'; }
+
+@test "S20: a CRLF terminator does not close the heredoc (B5)" {
+    scan_b b5; [ -z "$output" ]
+    has "heredoc body (line 1): $B/b5:4:N1:! grep -q a"; has "unterminated heredoc in $B/b5 (opened line 1)"
+}
+
+@test "S21: a hash inside single quotes is no comment, the join reaches || false (B6)" { scan_b b6; assert_scanned_clean; }
+@test "S22: a hash inside double quotes is no comment, the join reaches || false (B7)" { scan_b b7; assert_scanned_clean; }
+@test "S23: a hash inside a word is no comment, the join reaches || false (B8)" { scan_b b8; assert_scanned_clean; }
+@test "S24: a hash after a semicolon starts a comment that never continues (B8b)" { scan_b b8b; out_is b8b 2 N1 '! grep -q a "$f"'; }
+@test "S25: << inside \$(( )) is no heredoc (B9)" { scan_b b9; out_is b9 2 N1 '! grep -q a "$f"'; no_unterm; }
+@test "S26: << inside (( )) is no heredoc (B10)" { scan_b b10; out_is b10 2 N1 '! grep -q a "$f"'; no_unterm; }
+@test "S27: << inside nested (( (a) )) is no heredoc (B10b)" { scan_b b10b; out_is b10b 2 N1 '! grep -q a "$f"'; no_unterm; }
+
+@test "S28: a heredoc after a closed \$(( )) on the same line is found (B11)" {
+    scan_b b11; out_is b11 4 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b11:2:N1:! grep -q inbody"
+}
+@test "S29: <<- strips tabs before the terminator compare (B12)" {
+    scan_b b12; out_is b12 4 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b12:2:N1:! grep -q inbody"
+}
+@test "S30: a single-quoted tag is unquoted for the terminator (B13)" {
+    scan_b b13; out_is b13 4 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b13:2:N1:! grep -q inbody"
+}
+@test "S31: a double-quoted tag is unquoted for the terminator (B13b)" {
+    scan_b b13b; out_is b13b 4 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b13b:2:N1:! grep -q inbody"
+}
+@test "S32: a <<< here-string opens no heredoc (B14)" { scan_b b14; out_is b14 2 N1 '! grep -q a "$f"'; no_unterm; }
+
+@test "S33: two openers on one line read their bodies in order (B15)" {
+    SCAN_DEAD_ASSERTS_TRACE=1 scan_b b15; out_is b15 6 N1 '! grep -q after "$f"'
+    has "heredoc body (line 1): $B/b15:2:N1:"; has "heredoc body (line 1): $B/b15:4:N1:"; has trace:3:term; has trace:5:term
+}
+@test "S34a: a quoted-tag body line ending in a backslash does not hide the terminator (B16b)" {
+    scan_b b16a; out_is b16a 4 N1 '! grep -q after "$f"'; no_unterm
+}
+@test "S34b: a body line after a body line ending in a backslash is still examined (B16)" {
+    scan_b b16; out_is b16 5 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b16:3:N1:! grep -q inbody"
+}
+@test "S35: an unquoted-tag body joins backslash-newline before the terminator (B16c)" {
+    SCAN_DEAD_ASSERTS_TRACE=1 scan_b b16c; out_is b16c 6 N1 '! grep -q after "$f"'
+    has trace:3:body; has trace:5:term; has "heredoc body (line 1): $B/b16c:4:N1:"
+}
+@test "S36: an unterminated heredoc body is still examined (B17)" {
+    scan_b b17; [ -z "$output" ]
+    has "heredoc body (line 1): $B/b17:2:N1:! grep -q inbody"; has "unterminated heredoc in $B/b17 (opened line 1)"
+}
+@test "S37: a last line without a newline is examined in full (B18)" { scan_b b18; out_is b18 1 N1 '! grep -q a "$f"'; }
+@test "S38: a backslash at EOF still runs the rules and is named (B18b)" {
+    scan_b b18b; out_is b18b 1 N1 '! grep -q a "$f" '; has "unterminated quote or continuation in $B/b18b (opened line 1)"
+}
+@test "S39: a line inside a multi-line single quote goes to stderr as quoted (B19)" {
+    scan_b b19; out_is b19 4 N1 '! grep -q after "$f"'; has "quoted (line 1): $B/b19:2:N1:! grep -q inq"
+}
+@test "S40: << inside a multi-line double quote opens no heredoc (B19b)" { scan_b b19b; out_is b19b 3 N1 '! grep -q a "$f"'; no_unterm; }
+@test "S41: << inside a comment opens no heredoc (B20)" { scan_b b20; out_is b20 2 N1 '! grep -q a "$f"'; no_unterm; }
+@test "S42: a heredoc opened inside \$( starts at the next newline (B21)" {
+    scan_b b21; out_is b21 5 N1 '! grep -q after "$f"'; has "heredoc body (line 1): $B/b21:2:N1:"; no_unterm
+}
+@test "S43: an opener on a continued line starts the body after the logical line (B22)" {
+    SCAN_DEAD_ASSERTS_TRACE=1 scan_b b22
+    has trace:2:joined; has trace:3:body; has trace:4:term; has "heredoc body (line 1): $B/b22:3:N1:"
+}
+@test "S44: a line joined by a real continuation goes to stderr as joined (B23)" {
+    scan_b b23; [ -z "$output" ]; has "joined (line 1): $B/b23:2:N1:! grep -q x"
+}
+@test "S45: a terminator line that is a live assert goes to stderr (B24)" {
+    scan_b b24; out_is b24 4 N1 '! grep -q after "$f"'; has "heredoc terminator (line 1): $B/b24:3:N1:! grep -q x f"
+}
+@test "S46: an ANSI-C quote with an escaped quote, then a comment backslash (B25)" { scan_b b25; out_is b25 2 N1 '! grep -q a "$f"'; }
+@test "S47: N2 after a trailing-comment backslash (B26)" { scan_b b26; out_is b26 2 N2 'run grep -q a "$f"'; }
+
+@test "S48: a failing awk is named with its exit status and not counted (B27)" {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '%s\n' '#!/bin/sh' "printf 'x:1:N1:! fake\\n'" 'exit 2' > "$BATS_TEST_TMPDIR/bin/awk"
+    chmod +x "$BATS_TEST_TMPDIR/bin/awk"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]; has "scan failed: $FX/n1.bats.txt (awk exit 2)"; has "scanned 0 files"
+}
+
+@test "S49: scanned N files counts a file read to EOF with an unterminated heredoc (B28)" {
+    scan_b b17; has "scanned 1 files"; has "unterminated heredoc"
+    grep -q 'counts files that awk read to EOF' "$SCAN"
+}
+
+@test "S50: every physical line of every corpus file is traced exactly once (INV)" {
+    write_boundary_corpus
+    local f want got
+    for f in "$B"/*; do
+        want=$(awk 'END { print NR }' "$f")
+        got=$(SCAN_DEAD_ASSERTS_TRACE=1 bash "$SCAN" "$f" 2>&1 >/dev/null | sed -n 's/^trace:\([0-9]*\):[a-z]*$/\1/p' | sort -n)
+        [ "$got" = "$(seq 1 "$want")" ] || { echo "coverage: $f want 1..$want got: $got" >&2; return 1; }
+    done
+}
+
+@test "S51: an operand that looks like an awk assignment is read as a file (B29)" {
+    cd "$BATS_TEST_TMPDIR"
+    printf '! grep -q a f\n' > 'a=b.bats'
+    run --separate-stderr bash "$SCAN" 'a=b.bats'
+    [ "$output" = 'a=b.bats:1:N1:! grep -q a f' ]
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {
