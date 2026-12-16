@@ -35,6 +35,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ### Fixed
 - `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's failure text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
+- `scripts/scan-dead-asserts.sh` (#402): a single-pass lexer decides comment, quote, continuation and heredoc state together, so no physical line is consumed by a join bash would not make (`\\`, `\ `, `\`CR, a trailing comment ending in `\`); `<<` inside arithmetic, comments or multi-line quotes opens no heredoc, and a heredoc opened inside `$(` starts at the right line. Lines inside heredoc bodies, terminators, multi-line quotes and continuations are still matched for N1 and reported on stderr with a kind prefix (`heredoc body`, `heredoc terminator`, `quoted`, `joined`). The file path reaches awk through the environment and stdin (an `a=b.bats` operand is no longer an awk assignment), and `scan failed:` names the awk exit status. Stdout on the repo tree is unchanged; still advisory, exit 0, not in CI.
 
 ## [3.0.0] — 2026-12-11
 
