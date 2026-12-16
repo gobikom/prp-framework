@@ -13,22 +13,30 @@
 #       command followed by `|| false` is the one exempt idiom.
 #   N2  `run grep ...` followed by `[ "$status" -ne 0 ]` (or `!= 0`): passes on exit 2.
 #   P1  `if grep ...; then <fail>`: the failing branch is skipped on grep exit 2.
-# A file that cannot be read is named on stderr as `cannot read: <path>`; a scan that fails is
-# `scan failed: <path>`; a heredoc still open at EOF is `unterminated heredoc in <path> (opened line N)`
-# (the rest of that file was skipped). The final `scanned N files` counts only files scanned OK.
+#
+# Two awk stages per file. The lexer joins continuations, skips comments and heredoc bodies,
+# and emits its findings as records; the net prints them. The net never lexes and keeps no window:
+# in END it re-reads the file one physical line at a time, strips NUL bytes, matches only the
+# line's head (`!`, `run grep`, `if grep`, or one of them ending the line or before a `\`), and
+# prints every candidate (line, rule) the lexer did not report on stderr as
+#   lexer-disagreement (line N): path:N:RULE:text
+# Guarantee: every candidate line appears on stdout or stderr, or the file is named as failed.
+# Comment lines and heredoc bodies are never reported on stdout, but their candidates reach stderr.
+# Other stderr lines: `cannot read: <path>`; `cannot resolve: <path> (skipped)`; `scan failed: <path> (lexer|net awk exit N)`;
+# `lexer-output: <line>` (a lexer line that is not a record); `unterminated heredoc in <path>
+# (opened line N)`. The final `scanned N files` counts files where both stages exited 0.
 #
 # Fix with refute_match (tests/helpers/refute-match.bash), which passes only on grep status 1.
-# Skipped: comment lines and heredoc bodies.
 
 set -u
 
-scan_file() {
-    awk -v file="$1" '
+# shellcheck disable=SC2016  # awk program text, not shell expansions
+lexer='# scan-dead-asserts:lexer
     function report(n, rule, text) {
         sub(/^[[:space:]]+/, "", text)
-        printf "%s:%d:%s:%s\n", file, n, rule, text
+        printf "%d\t%s\t%s\n", n, rule, text
     }
-    BEGIN { tag = ""; pend_run = 0; in_if = 0 }
+    BEGIN { file = ENVIRON["SCAN_FILE"]; tag = ""; pend_run = 0; in_if = 0 }
     {
         line = $0
         lineno = NR
@@ -39,12 +47,17 @@ scan_file() {
             if (t == tag) { tag = "" }
             next
         }
-        # join backslash continuations into one logical line
-        while (line ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
-            sub(/\\[[:space:]]*$/, "", line)
-            line = line " " nxt
-        }
+        # a full-line comment never continues (bash ends a comment at the newline)
         if (line ~ /^[[:space:]]*(#|$)/) { next }
+        # join backslash continuations; strip and test only the newest piece, stop past 8192 chars
+        piece = line
+        acc = ""
+        while (length(acc) <= 8192 && piece ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
+            sub(/\\[[:space:]]*$/, "", piece)
+            acc = acc piece " "
+            piece = nxt
+        }
+        line = acc piece
         # heredoc opener: a `<<` outside any quoted span, and not a `<<<` here-string. Walk the line
         # tracking single/double quotes, so prose like "a <<EOF heredoc" or a single-quoted cat <<EOT
         # is not an opener, while a quoted tag right after the << still is.
@@ -54,6 +67,8 @@ scan_file() {
             c = substr(line, i, 1)
             if (q != "") { if (c == q) { q = "" } ; continue }
             if (c == "\"" || c == "\x27") { q = c; continue }
+            # an unquoted word-start # begins a comment: no opener after it
+            if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;&|()]/)) break
             if (c == "<" && substr(line, i, 2) == "<<") {
                 if (substr(line, i, 3) == "<<<") { i += 2; continue }
                 rest = substr(line, i)
@@ -92,7 +107,49 @@ scan_file() {
     }
     END {
         if (tag != "") { printf "unterminated heredoc in %s (opened line %d)\n", file, open_line > "/dev/stderr" }
-    }' "$1"
+    }'
+
+# The net: prints the lexer records, then reports every unseen candidate. It must not lex and
+# makes no exemptions: a line the lexer exempts (the || idiom) reaches stderr as a disagreement.
+# shellcheck disable=SC2016
+net='# scan-dead-asserts:net
+    function cand(n, k,   s) {
+        if ((n, k) in seen) return
+        s = txt[n]
+        sub(/^[ \t]+/, "", s)
+        printf "lexer-disagreement (line %d): %s:%d:%s:%s\n", n, F, n, k, s > "/dev/stderr"
+    }
+    BEGIN { F = ENVIRON["SCAN_FILE"] }
+    {
+        if (match($0, /^[0-9]+\t(N1|N2|P1)\t/)) {
+            split(substr($0, 1, RLENGTH), h, "\t")
+            printf "%s:%d:%s:%s\n", F, h[1], h[2], substr($0, RLENGTH + 1)
+            seen[h[1] + 0, h[2]] = 1
+            next
+        }
+        print "lexer-output: " $0 > "/dev/stderr"
+    }
+    END {
+        f = ENVIRON["SCAN_PATH"]
+        n = 0
+        while ((r = (getline l < f)) > 0) {
+            n++
+            gsub(/\000/, "", l)
+            if (l ~ /^[ \t]*!([ \t;&|()<>]|\\?$)/) { txt[n] = l; cand(n, "N1") }
+            if (l ~ /^[ \t]*run([ \t]+grep|[ \t]*\\?$)/) { txt[n] = l; cand(n, "N2") }
+            if (l ~ /^[ \t]*if([ \t]+(![ \t]*)?grep|([ \t]+!)?[ \t]*\\?$)/) { txt[n] = l; cand(n, "P1") }
+        }
+        if (r < 0) exit 2
+    }'
+
+scan_file() {
+    # shellcheck disable=SC2094  # both stages only read the file
+    SCAN_FILE="$1" awk "$lexer" < "$2" | SCAN_FILE="$1" SCAN_PATH="$2" awk "$net"
+    local -a rc=("${PIPESTATUS[@]}")
+    local ok=0
+    [ "${rc[0]}" -eq 0 ] || { echo "scan failed: $1 (lexer awk exit ${rc[0]})" >&2; ok=1; }
+    [ "${rc[1]}" -eq 0 ] || { echo "scan failed: $1 (net awk exit ${rc[1]})" >&2; ok=1; }
+    return "$ok"
 }
 
 if (( $# )); then
@@ -105,7 +162,8 @@ fi
 n=0
 for f in ${files[@]+"${files[@]}"}; do
     [ -r "$f" ] && [ -f "$f" ] || { echo "cannot read: $f" >&2; continue; }
-    scan_file "$f" || { echo "scan failed: $f" >&2; continue; }
+    rp=$(readlink -f -- "$f") && [ -f "$rp" ] && [ -r "$rp" ] || { echo "cannot resolve: $f (skipped)" >&2; continue; }
+    scan_file "$f" "$rp" || continue
     n=$((n + 1))
 done
 echo "scanned $n files" >&2
