@@ -180,6 +180,32 @@ assert_scanned_clean() {
     [[ "$stderr" == *"heredoc body (opened line 2): $BATS_TEST_TMPDIR/c.txt:4:N1:! grep -q x"* ]]
 }
 
+@test "S21: a line ending in an escaped backslash or escaped space does not join the next line (#402)" {
+    printf '%s\n' '@test "x" {' '    echo foo\\' '    ! grep -q a "$f"' '    echo bar\ ' '    ! grep -q b "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q a \"\$f\""$'\n'"$BATS_TEST_TMPDIR/c.txt:5:N1:! grep -q b \"\$f\"" ]
+}
+
+@test "S22: CRLF lines: a trailing CR is stripped before the continuation test (#402)" {
+    printf '%s\r\n' '@test "x" {' '    echo foo\\' '    ! grep -q a "$f"' '    true \' '    && ! grep -q b "$f"' '    ! grep -q c "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    # `\\` CR LF does not join, so line 3 is reported; `\` CR LF joins line 4 and 5 (not a `!` line start)
+    [[ "$output" == *"$BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q a"* ]]
+    [[ "$output" == *"$BATS_TEST_TMPDIR/c.txt:6:N1:! grep -q c"* ]]
+    [[ "$output" != *":4:N1:"* && "$output" != *":5:N1:"* ]]
+}
+
+@test "S23: a << shift inside arithmetic (dollar-paren-paren or double-paren) is not a heredoc opener (#402)" {
+    printf '%s\n' '@test "x" {' '    x=$((1<<SHIFT))' '    ! grep -q a "$f"' '    (( y = 1 << BITS ))' '    ! grep -q b "$f"' '}' > "$BATS_TEST_TMPDIR/c.txt"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$BATS_TEST_TMPDIR/c.txt:3:N1:! grep -q a \"\$f\""$'\n'"$BATS_TEST_TMPDIR/c.txt:5:N1:! grep -q b \"\$f\"" ]
+    [[ "$stderr" != *"unterminated"* ]]
+    [[ "$stderr" != *"heredoc body"* ]]
+}
+
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {
     run grep -rn 'scan-dead-asserts' "$ROOT/.github"
     [ "$status" -eq 1 ]

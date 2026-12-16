@@ -21,6 +21,9 @@
 # A file that cannot be read is named on stderr as `cannot read: <path>`; a scan that fails is
 # `scan failed: <path>`; a heredoc still open at EOF is `unterminated heredoc in <path> (opened line N)`
 # (its later lines were still examined). The final `scanned N files` counts files scanned to EOF.
+# Caveat: stdout alone is not the full result. Body-routed findings, `cannot read:`,
+# `scan failed:`, the unterminated-heredoc note and `scanned N files` all go to stderr, so a
+# caller who discards stderr (2>/dev/null) loses them. Keep stderr when reading the scan.
 #
 # Fix with refute_match (tests/helpers/refute-match.bash), which passes only on grep status 1.
 
@@ -32,6 +35,10 @@ scan_file() {
         sub(/^[[:space:]]+/, "", text)
         if (body) { printf "heredoc body (opened line %d): %s:%d:%s:%s\n", open_line, file, n, rule, text > "/dev/stderr" }
         else { printf "%s:%d:%s:%s\n", file, n, rule, text }
+    }
+    function continues(s) {
+        sub(/\r$/, "", s)
+        return match(s, /\\+$/) && RLENGTH % 2 == 1
     }
     BEGIN { tag = ""; pend_run = 0; in_if = 0 }
     {
@@ -47,20 +54,26 @@ scan_file() {
         }
         # comment or blank line: skipped BEFORE the join, as bash never continues a comment line
         if (line ~ /^[[:space:]]*(#|$)/) { next }
-        # join backslash continuations into one logical line (not inside a heredoc body)
-        while (!body && line ~ /\\[[:space:]]*$/ && (getline nxt) > 0) {
-            sub(/\\[[:space:]]*$/, "", line)
-            line = line " " nxt
+        # join backslash continuations into one logical line (not inside a heredoc body). As in bash,
+        # only an ODD run of backslashes at the very end continues the line: `\\` is an escaped
+        # backslash and `\ ` an escaped space. A trailing CR (CRLF file) is stripped first.
+        while (!body && continues(line) && (getline nxt) > 0) {
+            sub(/\r$/, "", line)
+            line = substr(line, 1, length(line) - 1) " " nxt
         }
         # heredoc opener: a `<<` outside any quoted span, and not a `<<<` here-string. Walk the line
         # tracking single/double quotes, so prose like "a <<EOF heredoc" or a single-quoted cat <<EOT
         # is not an opener, while a quoted tag right after the << still is. An unquoted `#` at a word
         # start begins a comment, which ends the walk.
+        # Arithmetic `$((...))` / `((...))` is tracked by paren depth: a `<<` there is a shift, not an opener.
         q = ""
+        ar = 0
         L = body ? 0 : length(line)
         for (i = 1; i <= L; i++) {
             c = substr(line, i, 1)
             if (q != "") { if (c == q) { q = "" } ; continue }
+            if (ar) { if (c == "(") { ar++ } else if (c == ")") { ar-- } ; continue }
+            if (substr(line, i, 2) == "((") { ar = 2; i += 1; continue }
             if (c == "\"" || c == "\x27") { q = c; continue }
             if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) { break }
             if (c == "<" && substr(line, i, 2) == "<<") {
