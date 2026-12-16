@@ -544,8 +544,9 @@ if ! $_settings_ok; then
 fi
 
 # Step 1b (#391): read .claude/settings.local.json (after the write above) and .claude/settings.json
-# (never written) for any remaining mention of the hook's file name, in any case and any JSON
-# position. Each one is printed on stderr and keeps the hook script (Step 2). Warn only: nothing
+# (never written) for any remaining mention of the hook's file name, in any case, in any string
+# value or object key (jq decodes \u escapes), or, if jq cannot parse the file, as raw text or any
+# \u escape. Each one is printed on stderr and keeps the hook script (Step 2). Warn only: nothing
 # here is a ledger entry, so the exit status is unchanged. Known limitation: when jq fails on a
 # file (invalid JSON, a later document of a multi-document file, or a jq without paths(f)) the
 # forms it had already printed are dropped and the file is reported as "not valid JSON".
@@ -563,9 +564,10 @@ for _sf in "$SETTINGS_FILE" "$PROJECT_DIR/.claude/settings.json"; do
     if ! command -v jq &>/dev/null; then
         _why="jq not found"
     elif ! _forms=$(jq -r --arg n "$_RALPH_NAME" '
-            [paths(type == "string") as $p | getpath($p) as $v
-             | select($v | ascii_downcase | contains($n))
-             | "\($p | tojson) = \($v | @json)"] | .[]' "$_sf" 2>/dev/null); then
+            (paths, []) as $p | getpath($p) as $v
+            | if ($v | type) == "string" and ($v | ascii_downcase | contains($n)) then "\($p | tojson) = \($v | @json)"
+              elif ($p[-1] | type) == "string" and ($p[-1] | ascii_downcase | contains($n)) then "\($p | tojson) (key)"
+              else empty end' "$_sf" 2>/dev/null); then
         _forms=""; _why="not valid JSON"
     fi
     if [ -n "$_forms" ]; then
@@ -576,6 +578,8 @@ for _sf in "$SETTINGS_FILE" "$PROJECT_DIR/.claude/settings.json"; do
         [ "$_n" -le 20 ] || _ralph_left+="${_rel}: and $((_n - 20)) more"$'\n'
     elif [ "$_g" -eq 0 ]; then
         _ralph_left+="${_rel}: names ${_RALPH_NAME} (${_why:-outside any string value}; entry form not parsed)"$'\n'
+    elif [ -n "$_why" ] && grep -qF -- '\u' "$_sf" 2>/dev/null; then   # unparseable: a \uXXXX escape may spell the name
+        _ralph_left+="${_rel}: cannot rule out an escaped mention of ${_RALPH_NAME} (${_why})"$'\n'
     fi
 done
 if [ -n "$_ralph_left" ]; then

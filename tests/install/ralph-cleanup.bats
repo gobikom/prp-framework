@@ -5,7 +5,7 @@
 # every other hook, settings key and file is preserved (jq -S compare below).
 # prp-framework#391: while .claude/settings.local.json or .claude/settings.json still names
 # prp-ralph-stop.sh (any case, any JSON position) the script is kept and each mention is printed on
-# stderr; the exit status is never higher than before (R17-R31).
+# stderr; the exit status is never higher than before (R17-R32).
 
 setup() {
     framework=$(cd "$BATS_TEST_DIRNAME/../.." && pwd)
@@ -530,26 +530,33 @@ JSON
     [[ "$output" != *"skipped"* ]] && [[ "$output" != *"❌"* ]]
 }
 
-@test "R28 name visible only after JSON decoding: jq pass warns with the decoded value, KEPT" {
+@test "R28 name visible only after JSON decoding (value, key, nested key, scalar root, stream): warned, KEPT" {
     command -v jq >/dev/null || skip "jq not installed"
-    cat > "$settings" <<'JSON'
-{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"bash .claude/hooks/prp-ralph-stop.sh"}]}]}}
-JSON
-    printf '#!/bin/bash\n' > "$project/$RALPH"
-    run install_prp
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"$W .claude/settings.local.json: $P0 = \"bash .claude/hooks/prp-ralph-stop.sh\""* ]]
-    [ -f "$project/$RALPH" ] && [[ "$output" != *"❌"* ]]
+    local c fx want; for c in a b c d e; do
+        case $c in
+            a) fx='{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"bash .claude/hooks/\u0070rp-ralph-stop.sh"}]}]}}'; want="$P0 = \"bash .claude/hooks/prp-ralph-stop.sh\"" ;;
+            b) fx='{"\u0070rp-ralph-stop.sh":1}'; want='["prp-ralph-stop.sh"] (key)' ;;
+            c) fx='{"hooks":{"Stop":[{"\u0050RP-Ralph-Stop.sh":1}]}}'; want='["hooks","Stop",0,"PRP-Ralph-Stop.sh"] (key)' ;;
+            d) fx='"\u0070rp-ralph-stop.sh"'; want='[] = "prp-ralph-stop.sh"' ;;
+            e) fx='{"a":1} {"x":"\u0070rp-ralph-stop.sh"}'; want='["x"] = "prp-ralph-stop.sh"' ;;
+        esac
+        printf '%s\n' "$fx" > "$settings"
+        [ "$(grep -ciF prp-ralph-stop.sh "$settings")" -eq 0 ] && [ "$(grep -cF '\u00' "$settings")" -eq 1 ] || return 1   # escape, not the name
+        printf '#!/bin/bash\n' > "$project/$RALPH"
+        run install_prp
+        [ "$status" -eq 0 ] || { echo "case $c: status $status" >&2; return 1; }
+        [[ "$output" == *"$W .claude/settings.local.json: $want"* ]] && [ -f "$project/$RALPH" ] && [[ "$output" != *"❌"* ]] || { echo "case $c" >&2; return 1; }
+    done
 }
 
-@test "R29 name only in an object key: 'outside any string value' warning, KEPT, byte-unchanged" {
+@test "R29 name only in an object key: '(key)' warning, KEPT, byte-unchanged" {
     command -v jq >/dev/null || skip "jq not installed"
     printf '{"prp-ralph-stop.sh":true}\n' > "$settings"
     cp "$settings" "$BATS_TEST_TMPDIR/orig.json"
     printf '#!/bin/bash\n' > "$project/$RALPH"
     run install_prp
     [ "$status" -eq 0 ]
-    [[ "$output" == *"$W .claude/settings.local.json: names prp-ralph-stop.sh (outside any string value; entry form not parsed)"* ]]
+    [[ "$output" == *"$W .claude/settings.local.json: [\"prp-ralph-stop.sh\"] (key)"* ]]
     [ -f "$project/$RALPH" ] && [[ "$output" != *"❌"* ]]
     cmp "$settings" "$BATS_TEST_TMPDIR/orig.json"
 }
@@ -573,4 +580,25 @@ JSON
     [ "$(grep -cF "$W .claude/settings.json: [\"permissions\",\"allow\"," <<<"$output")" -eq 20 ]
     [[ "$output" == *"$W .claude/settings.json: and 5 more"* ]]
     [ -f "$project/$RALPH" ]
+}
+
+@test "R32 unparseable file with an escape that may spell the name: 'cannot rule out', KEPT; neither name nor escape: removed" {
+    local sj="$project/.claude/settings.json" c f fx want bashbin; make_nojq; bashbin=$(command -v bash)
+    for c in a b c d; do
+        rm -f "$sj" "$settings"
+        case $c in
+            a) f=$settings; fx='{bad "bash .claude/hooks/\u0070rp-ralph-stop.sh"'; want="not valid JSON" ;;
+            b) f=$settings; fx='{"a":1} {"x":"\u0070rp-ralph-stop.sh"} {bad'; want="not valid JSON" ;;
+            c) f=$sj; fx='{"x":"\u0070rp-ralph-stop.sh"}'; want="jq not found" ;;
+            d) f=$settings; fx='{bad "x"' ;;
+        esac
+        printf '%s\n' "$fx" > "$f"; cp "$f" "$BATS_TEST_TMPDIR/f.orig"
+        [ "$(grep -ciF prp-ralph-stop.sh "$f")" -eq 0 ] && [ "$(grep -cF '\u00' "$f")" -eq "$([ "$c" = d ] && echo 0 || echo 1)" ] || return 1
+        printf '#!/bin/bash\n' > "$project/$RALPH"
+        if [ "$c" = c ]; then PATH="$nojq" run "$bashbin" "$framework/scripts/install.sh" "$project" --minimal --no-inject; else run install_prp; fi
+        [ "$status" -eq 0 ] || { echo "case $c: status $status" >&2; return 1; }
+        if [ "$c" = d ]; then [ ! -e "$project/$RALPH" ] && [[ "$output" != *"still names"* ]] && [[ "$output" != *"cannot rule out"* ]] || return 1
+        else [[ "$output" == *"$W ${f#"$project"/}: cannot rule out an escaped mention of prp-ralph-stop.sh ($want)"* ]] && [ -f "$project/$RALPH" ] && [[ "$output" != *"❌"* ]] || { echo "case $c" >&2; return 1; }; fi
+        cmp "$f" "$BATS_TEST_TMPDIR/f.orig"
+    done
 }
