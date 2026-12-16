@@ -470,8 +470,8 @@ done
 # Only these exact paths are touched; every other hook, settings key and file is left as is.
 # Each action is logged; a failure is a ledger entry (never silent).
 # Order matters: the .claude/settings.local.json Stop entry is handled FIRST. The retired hook
-# script is deleted only when no entry points at it any more (the entry was removed, or there was
-# none). If the entry could not be removed the script is KEPT, so the entry never dangles.
+# script is deleted only when no entry in .claude/settings.local.json or .claude/settings.json still
+# names it (Step 1b). If an entry could not be removed the script is KEPT, so it never dangles.
 echo "→ Removing retired prp-ralph artefacts"
 _RALPH_HOOK_REL=".claude/hooks/prp-ralph-stop.sh"
 _RALPH_HOOK="$PROJECT_DIR/$_RALPH_HOOK_REL"
@@ -485,7 +485,6 @@ if [ -e "$_RALPH_HOOK" ] || [ -L "$_RALPH_HOOK" ]; then _hook_present=true; fi
 # Step 1: settings.local.json. _ref = grep status: 0 names the hook, 1 does not, 2 unreadable.
 _ref=1
 _settings_ok=true     # false: the Stop entry could not be removed, so the hook script stays
-_settings_hard=true   # false: nothing was lost by leaving the file alone (ledger only if the hook is there)
 _settings_why=""
 if [ -f "$SETTINGS_FILE" ]; then
     if grep -qF -- "$_RALPH_HOOK_REL" "$SETTINGS_FILE" 2>/dev/null; then _ref=0; else _ref=$?; fi
@@ -531,22 +530,63 @@ elif [ "$_ref" -eq 0 ]; then
                 _settings_ok=false; _settings_why="write failed (see above)"
             fi
         else
-            # The file names the hook path but no Stop entry has exactly that command: not ours to edit.
-            echo -e "${YELLOW}  ⚠️  .claude/settings.local.json mentions ${_RALPH_HOOK_REL} but no Stop hook entry has exactly that command; left unchanged${NC}" >&2
-            _settings_ok=false; _settings_hard=false
-            _settings_why="$(_path_state "$SETTINGS_FILE") (names ${_RALPH_HOOK_REL}, but no Stop entry has exactly that command)"
+            : # names the path, but no Stop entry has exactly that command: not ours to edit; Step 1b reports it
         fi
     fi
 fi
 if ! $_settings_ok; then
-    _ralph_found=true
+    _ralph_found=true; _ralph_failed=true
     if $_hook_present; then
         _ledger_add "$SETTINGS_FILE" "$_settings_why" "ralph stop hook entry not removed; retired hook ${_RALPH_HOOK_REL} kept"
-        _ralph_failed=true
-    elif $_settings_hard; then
+    else
         _ledger_add "$SETTINGS_FILE" "$_settings_why" "ralph stop hook entry not removed"
-        _ralph_failed=true
     fi
+fi
+
+# Step 1b (#391): read .claude/settings.local.json (after the write above) and .claude/settings.json
+# (never written) for any remaining mention of the hook's file name, in any case, in any string
+# value or object key (jq decodes \u escapes), or, if jq cannot parse the file, as raw text or any
+# \u escape. Each one is printed on stderr and keeps the hook script (Step 2). Warn only: nothing
+# here is a ledger entry, so the exit status is unchanged. Known limitation: when jq fails on a
+# file (invalid JSON, a later document of a multi-document file, or a jq without paths(f)) the
+# forms it had already printed are dropped and the file is reported as "not valid JSON".
+_RALPH_NAME="prp-ralph-stop.sh"
+_ralph_left=""
+for _sf in "$SETTINGS_FILE" "$PROJECT_DIR/.claude/settings.json"; do
+    [ "$_sf" = "$SETTINGS_FILE" ] && ! $_settings_ok && continue   # Step 1 already kept the script and said why
+    [ -f "$_sf" ] || continue                                        # absent, a directory or a dangling link
+    _rel=${_sf#"$PROJECT_DIR"/}
+    _g=0; grep -qiF -- "$_RALPH_NAME" "$_sf" 2>/dev/null || _g=$?
+    if [ "$_g" -ge 2 ]; then
+        _ralph_left+="${_rel}: not readable — cannot tell whether it names ${_RALPH_NAME}"$'\n'; continue
+    fi
+    _forms=""; _why=""
+    if ! command -v jq &>/dev/null; then
+        _why="jq not found"
+    elif ! _forms=$(jq -r --arg n "$_RALPH_NAME" '
+            (paths, []) as $p | getpath($p) as $v
+            | if ($v | type) == "string" and ($v | ascii_downcase | contains($n)) then "\($p | tojson) = \($v | @json)"
+              elif ($p[-1] | type) == "string" and ($p[-1] | ascii_downcase | contains($n)) then "\($p | tojson) (key)"
+              else empty end' "$_sf" 2>/dev/null); then
+        _forms=""; _why="not valid JSON"
+    fi
+    if [ -n "$_forms" ]; then
+        _n=0
+        while IFS= read -r _l; do
+            _n=$((_n + 1)); [ "$_n" -le 20 ] && _ralph_left+="${_rel}: ${_l}"$'\n'
+        done <<<"$_forms"
+        [ "$_n" -le 20 ] || _ralph_left+="${_rel}: and $((_n - 20)) more"$'\n'
+    elif [ "$_g" -eq 0 ]; then
+        _ralph_left+="${_rel}: names ${_RALPH_NAME} (${_why:-outside any string value}; entry form not parsed)"$'\n'
+    elif [ -n "$_why" ] && grep -qF -- '\u' "$_sf" 2>/dev/null; then   # unparseable: a \uXXXX escape may spell the name
+        _ralph_left+="${_rel}: cannot rule out an escaped mention of ${_RALPH_NAME} (${_why})"$'\n'
+    fi
+done
+if [ -n "$_ralph_left" ]; then
+    _ralph_found=true
+    while IFS= read -r _l; do
+        [ -n "$_l" ] && { printf '%b  ⚠️  still names %s: %s%b\n' "$YELLOW" "$_RALPH_NAME" "$_l" "$NC" >&2 || true; }
+    done <<<"$_ralph_left"
 fi
 
 # Step 2: the retired hook script, only when no settings entry still points at it
@@ -554,6 +594,10 @@ if $_hook_present; then
     _ralph_found=true
     if ! $_settings_ok; then
         echo -e "${YELLOW}  ⚠️  Kept ${_RALPH_HOOK_REL}: its settings.local.json Stop entry could not be removed${NC}" >&2
+    elif [ -n "$_ralph_left" ]; then
+        # found and not removed, so the summary line below is true; with no script there is no such line
+        _ralph_failed=true
+        echo -e "${YELLOW}  ⚠️  Kept ${_RALPH_HOOK_REL}: a settings file above still names it or could not be read — fix that file by hand, then re-run${NC}" >&2 || true
     elif ! _contained "$_RALPH_HOOK"; then
         # e.g. .claude/hooks is a link to a shared directory outside the project (accepted by earlier installs)
         echo -e "${YELLOW}  ⚠️  skipped: .claude/hooks resolves outside the project (shared dir) — retired ralph hook not removed${NC}" >&2
@@ -563,6 +607,9 @@ if $_hook_present; then
     else
         _ralph_failed=true
     fi
+fi
+if ! $_hook_present && [ -n "$_ralph_left" ]; then
+    echo -e "${YELLOW}  ⚠️  ${_RALPH_HOOK_REL} is already gone: remove the settings entries above by hand${NC}" >&2 || true
 fi
 
 # Step 3: the old per-file link to the framework's hooks README, only that exact link
@@ -603,7 +650,7 @@ for _rp in \
     fi
 done
 if $_ralph_failed; then
-    echo -e "${YELLOW}  ⚠️  Retired ralph artefacts were found but not all removed (see above)${NC}" >&2
+    echo -e "${YELLOW}  ⚠️  Retired ralph artefacts were found but not all removed (see above)${NC}" >&2 || true
 elif ! $_ralph_found; then
     echo -e "${GREEN}  ✅ No retired ralph artefacts found${NC}"
 fi
