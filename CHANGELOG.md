@@ -31,7 +31,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 3. How to update `--resume` state files if format changed
 4. Any adapter-specific differences
 
-## [Unreleased]
+## [3.0.1] — 2026-12-16
 
 ### Fixed
 - `scripts/install.sh` gitignore stage (#387): each git failure in the ledger shows stderr line 1 and the exit status of the call that failed (one run, never re-run); `--show-toplevel` failures keep git's words; when `--git-common-dir` and `--show-prefix` both fail, both are named; git's failure text is printed literally (no `echo -e` escape expansion). Write/refuse decisions are unchanged.
