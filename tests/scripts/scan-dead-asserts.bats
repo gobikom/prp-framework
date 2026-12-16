@@ -126,6 +126,7 @@ write_boundary_corpus() {
     _w a12 '! (( a || b ))'
     printf 'run\tgrep -q a f\n[ "$status" -ne 0 ]\n' > "$B/a7"
     printf 'if\tgrep -q a f; then\n  fail\nfi\n' > "$B/a8"
+    printf '!\tgrep -q a f || true\n' > "$B/a13"
     _w a9 'run  grep -q a f' '[ "$status" -ne 0 ]'
     _w full '! grep -q a f' 'foo # c \' '! grep -q b f'
     printf '! foo \\\r\n|| false\r\n' > "$B/c12"
@@ -133,6 +134,17 @@ write_boundary_corpus() {
     printf 'x=1 # a\\\nrun\tgrep -q a f\n[ "$status" -ne 0 ]\n' > "$B/t2"
     printf 'x=1 # a\\\nif\tgrep -q a f; then\n  fail\nfi\n' > "$B/t3"
     printf '! foo %s || true\n' "$(printf 'x%.0s' {1..5000})" > "$B/m3b"
+    # R1 rows (#408 R1): the net makes no exemption; every open P1 window survives
+    _w i2a '! foo; bar || baz'
+    _w i2b '! echo ${x:-||}'
+    _w i2c '! diff <(a || b) f'
+    _w i2d '! { a || b; }'
+    _w i2e '! cat f && echo; true || x'
+    _w bs '! foo \' '    || return 1'
+    _w nest 'if grep a f; then' '  if grep b f; then :; fi' '  false' 'fi'
+    _w nest2 'if grep a f; then' '  if grep b f; then' '    false' '  fi' 'fi'
+    _w seq 'if grep a f; then' '  false' 'fi' 'if grep b f; then' '  :' 'fi'
+    _w p1b 'if grep a f; then :; fi' '}' '@''test "y" {' '  false'
     # E4: review-clone.bats:35 and review-clone-wiring.bats:93, 100, 234, verbatim (real exempt idioms)
     _w e4 '  ! git -C "$root/clone" symbolic-ref -q HEAD || return 1' \
         '    ! prose "$f" | grep -qF '\''review-clone.sh" create'\'' || { echo "prose: $f kept a fenced line" >&2; return 1; }' \
@@ -166,7 +178,7 @@ check_rows() {
 }
 
 NP='5:N2 7:P1'
-ROWS_B=('b1||2:N1' 'b1b||2:N1' 'b2||2:N1' 'b3||2:N1' 'b4|2:N1|' 'b5||4:N1' 'b6||' 'b7||' 'b8||' 'b8b||2:N1'
+ROWS_B=('b1||2:N1' 'b1b||2:N1' 'b2||2:N1' 'b3||2:N1' 'b4|2:N1|' 'b5||4:N1' 'b6||1:N1' 'b7||1:N1' 'b8||1:N1' 'b8b||2:N1'
     'b9||2:N1' 'b10|2:N1|' 'b10b||2:N1' 'b11|4:N1|2:N1' 'b12|4:N1|2:N1' 'b13|4:N1|2:N1' 'b13b|4:N1|2:N1'
     'b14|2:N1|' 'b15|4:N1 6:N1|2:N1' 'b16|5:N1|3:N1' 'b16a|4:N1|' 'b16c|4:N1 6:N1|' 'b17||2:N1' 'b18|1:N1|'
     'b18b|1:N1|' 'b19|2:N1 4:N1|' 'b19b||3:N1' 'b20|2:N1|' 'b21|5:N1|2:N1' 'b22||3:N1' 'b23||2:N1'
@@ -177,7 +189,9 @@ ROWS_C=('c1|2:N1|' 'c2||2:P1' 'c3||1:N2' 'c4||2:N2' 'c5||1:N1' 'c6a|1:N2|' 'c6b|
     'c7a|1:N2|' 'c7b|2:N1|' 'c8|7:N1|' 'c8b|7:N1|5:N1' 'nr1|1:N1|' 'nr3||1:N1' 'nr6||1:N2' 'nr6b||' 'nr9|1:N1|')
 ROWS_A=('b1t||2:N1' 'p1t||2:P1' 'p1c||2:P1' 'p1c0|1:P1|' 'p1h||2:P1' 'a10||1:P1' 'n2h||2:N2' 'n2q||2:N2'
     'a1||1:N1' 'a2||1:N1' 'a3||1:N1' 'a4||1:N1' 'a5||1:N1' 'a6||1:N1' 'a11||1:N1' 'a12||1:N1'
-    'a7|1:N2|' 'a8|1:P1|' 'a9|1:N2|' 't1||2:N1' 't2||2:N2' 't3||2:P1' 'full|1:N1|3:N1' 'c12|1:N1|' 'm3b||1:N1' 'e4||')
+    'a7|1:N2|' 'a8|1:P1|' 'a13|1:N1|' 'a9|1:N2|' 't1||2:N1' 't2||2:N2' 't3||2:P1' 'full|1:N1|3:N1' 'c12|1:N1|' 'm3b||1:N1' 'e4||1:N1 2:N1 3:N1 4:N1')
+ROWS_R1=('i2a||1:N1' 'i2b||1:N1' 'i2c||1:N1' 'i2d||1:N1' 'i2e||1:N1' 'bs||1:N1'
+    'nest||1:P1 2:P1' 'nest2|2:P1|1:P1' 'seq|1:P1|' 'p1b||')
 
 # a stub awk: STUB_STAGE (lexer|net) exits 3, or with STUB_JUNK=1 prints junk and exits 0
 stub_awk() {
@@ -214,10 +228,10 @@ use_awk() {
     [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
 }
 
-@test "S4: a negated non-grep command with || false / || { / || return is not reported" {
+@test "S4: a negated non-grep command with || false / || { / || return is not reported on stdout" {
     run --separate-stderr bash "$SCAN" "$FX/clean.bats.txt"
     assert_scanned_clean
-    [[ "$stderr" == *"lexer-disagreement (line 15): $FX/clean.bats.txt:15:N1:"* ]]
+    [ "$(printf '%s\n' "$stderr" | sed -n 's/^lexer-disagreement (line \([0-9]*\)): .*/\1/p' | tr '\n' ' ')" = "4 5 6 7 15 " ]
 }
 
 @test "S4b: a negated grep/egrep is reported as N1 even with a || tail (n3)" {
@@ -230,10 +244,11 @@ use_awk() {
     [[ "$output" == *"n3.bats.txt:4:N1:! egrep -q forbidden"* ]]
 }
 
-@test "S5: a negated non-grep command guarded by || on a continuation line is not reported" {
+@test "S5: a negated non-grep command guarded by || on a continuation line is not reported on stdout" {
     printf '%s\n' '@test "x" {' '    ! some_cmd "$f" \' '        || false' '}' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
     assert_scanned_clean
+    [[ "$stderr" == "lexer-disagreement (line 2): $BATS_TEST_TMPDIR/c.txt:2:N1:"* ]]
 }
 
 @test "S6: run grep with status -eq 1 and refute_match are not reported" {
@@ -302,11 +317,11 @@ use_awk() {
 @test "S16: #406 b rows: every candidate is on stdout or stderr, never silent" { check_rows "${ROWS_B[@]}"; }
 @test "S17: #406 r rows and the empty file" { check_rows "${ROWS_R[@]}"; }
 @test "S18: c rows and NR rows (#402, #403 R2, #406 R2, red team against the net)" { check_rows "${ROWS_C[@]}"; }
-@test "S19: red-team amendment rows (I1 windows, I2 exempt stoppers, M4 blanks, L4 CRLF, G17 cap)" { check_rows "${ROWS_A[@]}"; }
+@test "S19: red-team amendment rows (I1 windows, I2 || lines, M4 blanks, L4 CRLF, long lines)" { check_rows "${ROWS_A[@]}"; }
 
 @test "S20: every corpus row gives the same streams under mawk" {
     use_awk mawk
-    check_rows "${ROWS_B[@]}" "${ROWS_R[@]}" "${ROWS_C[@]}" "${ROWS_A[@]}"
+    check_rows "${ROWS_B[@]}" "${ROWS_R[@]}" "${ROWS_C[@]}" "${ROWS_A[@]}" "${ROWS_R1[@]}"
 }
 
 @test "S21: record text with TABs and a forged record prefix is printed verbatim (NR7)" {
@@ -361,12 +376,38 @@ use_awk() {
     [ "$stderr" = "lexer-disagreement (line 2): -:2:N1:! grep -q a f"$'\n'"scanned 4 files" ]
 }
 
-@test "S27: the repo tree: stdout is byte-identical to main and stderr has no disagreement" {
+@test "S27: the repo tree: stdout is byte-identical to main and stderr has only the 4 || idioms" {
     cd "$ROOT"
     run --separate-stderr bash "$SCAN"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | sha256sum | cut -d' ' -f1)" = f90a0fe4dbdb01bac48d1e7d45c5b1aef624942f2b15e930f7043f1dd7654996 ]
-    [ "$stderr" = "scanned $(find tests -name '*.bats' -type f | wc -l | tr -d ' ') files" ]
+    [ "$(printf '%s\n' "$stderr" | sed 's/^lexer-disagreement (line [0-9]*): \([^:]*:[0-9]*:N1\):.*/\1/')" = "tests/commands/review-clone-wiring.bats:93:N1
+tests/commands/review-clone-wiring.bats:100:N1
+tests/commands/review-clone-wiring.bats:234:N1
+tests/scripts/review-clone.bats:35:N1
+scanned $(find tests -name '*.bats' -type f | wc -l | tr -d ' ') files" ]
+}
+
+@test "S29: R1 rows: the net makes no exemption and keeps every open P1 window (#408 R1)" { check_rows "${ROWS_R1[@]}"; }
+
+@test "S30: a stdin alias redirected from a file and a symlink are read through the canonical path (#408 R1)" {
+    write_boundary_corpus
+    local p
+    for p in /dev/stdin /dev/fd/0 /proc/self/fd/0; do
+        [ -e "$p" ] || continue
+        run --separate-stderr bash "$SCAN" "$p" < "$B/nest"
+        [ "$stderr" = "lexer-disagreement (line 1): $p:1:P1:if grep a f; then"$'\n'"lexer-disagreement (line 2): $p:2:P1:if grep b f; then :; fi"$'\n'"scanned 1 files" ]
+    done
+    ln -s "$B/nest2" "$B/lnk.bats"
+    run --separate-stderr bash "$SCAN" "$B/lnk.bats"
+    [ "$output" = "$B/lnk.bats:2:P1:if grep b f; then" ]
+    [ "$stderr" = "lexer-disagreement (line 1): $B/lnk.bats:1:P1:if grep a f; then"$'\n'"scanned 1 files" ]
+}
+
+@test "S31: a stdin alias on a pipe is named and not counted" {
+    run --separate-stderr bash -c 'printf "x\n" | bash "$1" /dev/stdin' _ "$SCAN"
+    [ "$status" -eq 0 ]
+    [ "$stderr" = "cannot read: /dev/stdin"$'\n'"scanned 0 files"$'\n'"warning: no files scanned" ]
 }
 
 @test "S28: big inputs finish in time under gawk and mawk (C10big, M3, c9, c11)" {

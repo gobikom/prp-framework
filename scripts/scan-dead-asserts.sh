@@ -21,7 +21,7 @@
 #   lexer-disagreement (line N): path:N:RULE:text
 # Guarantee: every candidate line appears on stdout or stderr, or the file is named as failed.
 # Comment lines and heredoc bodies are never reported on stdout, but their candidates reach stderr.
-# Other stderr lines: `cannot read: <path>`; `scan failed: <path> (lexer|net awk exit N)`;
+# Other stderr lines: `cannot read: <path>`; `cannot resolve: <path> (skipped)`; `scan failed: <path> (lexer|net awk exit N)`;
 # `lexer-output: <line>` (a lexer line that is not a record); `unterminated heredoc in <path>
 # (opened line N)`. The final `scanned N files` counts files where both stages exited 0.
 #
@@ -108,30 +108,10 @@ lexer='# scan-dead-asserts:lexer
         if (tag != "") { printf "unterminated heredoc in %s (opened line %d)\n", file, open_line > "/dev/stderr" }
     }'
 
-# The net: prints the lexer records, then reports every unseen candidate. It must not lex: a rule
-# that needs bash syntax may only add candidates, except exempt(), which says "exempt" only on
-# positive evidence (an unquoted || before any stopper).
+# The net: prints the lexer records, then reports every unseen candidate. It must not lex and
+# makes no exemptions: a line the lexer exempts (the || idiom) reaches stderr as a disagreement.
 # shellcheck disable=SC2016
 net='# scan-dead-asserts:net
-    # 0 = candidate, 1 = exempt, 2 = exempt only if the next line starts with ||. Builds no string.
-    function exempt(l,   L, i, c, q, p) {
-        L = length(l)
-        if (L > 4096) return 0
-        q = ""
-        for (i = 1; i <= L; i++) {
-            c = substr(l, i, 1)
-            if (q == "\x27") { if (c == q) q = ""; continue }
-            if (c == "\\") return (q == "" && i == L) ? 2 : 0
-            if (c == "`" || (c == "$" && substr(l, i + 1, 1) == "(")) return 0
-            if (q != "") { if (c == q) q = ""; continue }
-            if (c == "\"" || c == "\x27") { q = c; continue }
-            p = (i == 1) ? " " : substr(l, i - 1, 1)
-            if (c == "#" && p ~ /[ \t;&|()]/) return 0
-            if ((c == "[" || c == "(") && substr(l, i + 1, 1) == c) return 0
-            if (c == "|" && substr(l, i + 1, 1) == "|") return 1
-        }
-        return 0
-    }
     function cand(n, k,   s) {
         if ((n, k) in seen) return
         s = txt[n]
@@ -149,36 +129,29 @@ net='# scan-dead-asserts:net
         print "lexer-output: " $0 > "/dev/stderr"
     }
     END {
-        f = F
-        if (f !~ /^\//) f = "./" f
-        n = 0; pn1 = 0; nrun = 0; pif = 0
+        f = ENVIRON["SCAN_PATH"]
+        n = 0; nrun = 0; nif = 0; hit = 0
         while ((r = (getline l < f)) > 0) {
             n++
-            if (pn1) { if (l !~ /^[ \t]*\|\|/) cand(pn1, "N1"); pn1 = 0 }
-            if (l ~ /^[ \t]*![ \t]+(grep|egrep|fgrep)([ \t]|$)/) { txt[n] = l; cand(n, "N1") }
-            else if (l ~ /^[ \t]*![ \t]/) {
-                e = exempt(l)
-                if (e != 1) txt[n] = l
-                if (e == 0) cand(n, "N1"); else if (e == 2) pn1 = n
-            }
+            if (l ~ /^[ \t]*![ \t]/) { txt[n] = l; cand(n, "N1") }
             # N2: every pending run grep, until the next } or @test line
             if (l ~ /^}/ || l ~ /^[ \t]*@test[ \t]/) nrun = 0
             else if (nrun && l ~ /\[ "\$status" (-ne|!=) 0 \]/) { for (i = 1; i <= nrun; i++) cand(run[i], "N2"); nrun = 0 }
             if (l ~ /^[ \t]*run[ \t]+grep/) { run[++nrun] = n; txt[n] = l }
-            # P1: fi is ignored; the window ends at the next if-grep, } or EOF
+            # P1: every if-grep opens a window; fi is ignored; a fail token hits every open window;
+            # windows are flushed at the next } or @test line and at EOF
             isif = (l ~ /^[ \t]*if[ \t]+(![ \t]*)?grep/)
-            if (pif && (isif || l ~ /^}/)) { if (phit) cand(pif, "P1"); pif = 0 }
-            if (isif) { pif = n; phit = 0; txt[n] = l }
-            if (pif && l ~ /(return 1|[ \t;]false([ \t;]|$)|[ \t;]fail([ \t;]|$))/) phit = 1
+            if (l ~ /^}/ || l ~ /^[ \t]*@test[ \t]/) { for (i = 1; i <= hit; i++) cand(ifs[i], "P1"); nif = 0; hit = 0 }
+            if (isif) { ifs[++nif] = n; txt[n] = l }
+            if (nif && l ~ /(return 1|[ \t;]false([ \t;]|$)|[ \t;]fail([ \t;]|$))/) hit = nif
         }
-        if (pn1) cand(pn1, "N1")
-        if (pif && phit) cand(pif, "P1")
+        for (i = 1; i <= hit; i++) cand(ifs[i], "P1")
         if (r < 0) exit 2
     }'
 
 scan_file() {
-    # shellcheck disable=SC2094  # both stages only read "$1"
-    SCAN_FILE="$1" awk "$lexer" < "$1" | SCAN_FILE="$1" awk "$net"
+    # shellcheck disable=SC2094  # both stages only read the file
+    SCAN_FILE="$1" awk "$lexer" < "$2" | SCAN_FILE="$1" SCAN_PATH="$2" awk "$net"
     local -a rc=("${PIPESTATUS[@]}")
     local ok=0
     [ "${rc[0]}" -eq 0 ] || { echo "scan failed: $1 (lexer awk exit ${rc[0]})" >&2; ok=1; }
@@ -196,7 +169,8 @@ fi
 n=0
 for f in ${files[@]+"${files[@]}"}; do
     [ -r "$f" ] && [ -f "$f" ] || { echo "cannot read: $f" >&2; continue; }
-    scan_file "$f" || continue
+    rp=$(readlink -f -- "$f") && [ -f "$rp" ] && [ -r "$rp" ] || { echo "cannot resolve: $f (skipped)" >&2; continue; }
+    scan_file "$f" "$rp" || continue
     n=$((n + 1))
 done
 echo "scanned $n files" >&2
