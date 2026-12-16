@@ -31,6 +31,170 @@ assert_scanned_clean() {
     [[ "$stderr" != *"unterminated"* ]]
 }
 
+# Boundary corpus (#402): the #406 b/r rows verbatim, then the c, NR and red-team rows of the v3 plan.
+write_boundary_corpus() {
+    B="$BATS_TEST_TMPDIR/b"
+    mkdir -p "$B"
+    _w() { local f=$1; shift; printf '%s\n' "$@" > "$B/$f"; }
+    _w b1 'echo hi # note \' '! grep -q hidden "$f"'
+    _w b1b 'foo # see C:\dir\' '! grep -q hidden "$f"'
+    _w b2 'echo foo\\' '! grep -q a "$f"'
+    _w b3 'echo foo\ ' '! grep -q a "$f"'
+    printf 'true \\\r\n! grep -q b "$f"\r\n' > "$B/b4"
+    printf 'cat <<EOT\r\nbody\r\nEOT\r\n! grep -q a "$f"\r\n' > "$B/b5"
+    _w b6 "! foo 'a # b' \\" '    || false'
+    _w b7 '! foo "a # b" \' '    || false'
+    _w b8 '! foo a#b \' '    || false'
+    _w b8b 'echo a;# c \' '! grep -q a "$f"'
+    _w b9 'x=$((1<<SHIFT))' '! grep -q a "$f"'
+    _w b10 '(( a << 2 ))' '! grep -q a "$f"'
+    _w b10b '(( (a) << B ))' '! grep -q a "$f"'
+    _w b11 'x=$((1+2)); cat <<EOT' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    printf 'cat <<-EOT\n\t! grep -q inbody "$f"\n\tEOT\n! grep -q after "$f"\n' > "$B/b12"
+    _w b13 "cat <<'Q'" '! grep -q inbody "$f"' 'Q' '! grep -q after "$f"'
+    _w b13b 'cat <<"Q"' '! grep -q inbody "$f"' 'Q' '! grep -q after "$f"'
+    _w b14 'cat <<<EOT' '! grep -q a "$f"'
+    _w b15 'cat <<A <<B' '! grep -q inA "$f"' 'A' '! grep -q inB "$f"' 'B' '! grep -q after "$f"'
+    _w b16 "cat <<'EOT'" 'foo \' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    _w b16a "cat <<'EOT'" 'foo \' 'EOT' '! grep -q after "$f"'
+    _w b16c 'cat <<EOT' 'foo \' 'EOT' '! grep -q inbody "$f"' 'EOT' '! grep -q after "$f"'
+    _w b17 'cat <<EOT' '! grep -q inbody "$f"'
+    printf '! grep -q a "$f"' > "$B/b18"
+    printf '! grep -q a "$f" \\' > "$B/b18b"
+    _w b19 "run bash -c '" '! grep -q inq "$f"' "'" '! grep -q after "$f"'
+    _w b19b 'echo "a' 'b <<EOT"' '! grep -q a "$f"'
+    _w b20 'foo # see <<EOT' '! grep -q a "$f"' 'cat <<EOT' 'x' 'EOT'
+    _w b21 'x=$(cat <<EOT' '! grep -q inbody "$f"' 'EOT' ')' '! grep -q after "$f"'
+    _w b22 'cat <<EOT \' '&& true' '! grep -q inbody "$f"' 'EOT'
+    _w b23 'foo \' '! grep -q x "$f"'
+    _w b24 "cat <<'! grep -q x f'" 'body' '! grep -q x f' '! grep -q after "$f"'
+    _w b25 "echo \$'it\\'s' # c \\" '! grep -q a "$f"'
+    _w b26 'x=1 # a\' 'run grep -q a "$f"' '[ "$status" -ne 0 ]'
+    # R1 rows (#406): each opener level is followed by an N2 pair and a P1 block, T
+    local T=('run grep -q a f' '[ "$status" -ne 0 ]' 'if grep -q b f; then fail; fi') q="it's \"q"
+    _w r1 'x="$(cat <<EOF' "$q" 'EOF' ')"' "${T[@]}"
+    _w r2 'x=$(cat <<EOF' "$q" 'EOF' ')' "${T[@]}"
+    _w r3a 'x="`cat <<EOF' "$q" 'EOF' '`"' "${T[@]}"
+    _w r3b 'x="`cat <<EOF`"' "${T[@]}"
+    _w r4 'x="$( echo $(cat <<A) )"' "$q" 'A' "${T[@]}"
+    _w r4b 'x="$( echo $(cat <<A' "$q" 'A' ') )"' "${T[@]}"
+    _w r6 'x=$(cat <<EOF)' "$q" 'EOF' "${T[@]}"
+    _w r7 'cat <<EOF "a' 'b"' "$q" 'EOF' "${T[@]}"
+    _w r8 'cat <<EOF $(echo' ')' "$q" 'EOF' "${T[@]}"
+    _w r9 'x="$(cat <<EOF)' "$q" 'EOF' '"' "${T[@]}"
+    _w r10 'cat <<EOF' "${T[@]}" 'EOF'
+    _w r11 'x=$(echo $((1+2))' ')' '! foo bar'
+    _w r12 "cat <<A <<'B'" 'a' 'A' 'x \' 'B' '! grep -q after f'
+    _w r13 '# c' '' 'x=$(cat <<EOF' 'b' 'EOF' ')' 'a \' 'b'
+    : > "$B/empty"
+    # c rows (v3 plan): #402 Medium, #403 R2, probes, #406 R2 comments 7780098563 / 7780100289
+    _w c1 '# note \' '! grep -q y f'
+    _w c2 'x=1 # a\' 'if grep -q a f; then' '  fail' 'fi'
+    _w c3 'run grep -q a f' '[ "$output" = "" ]' '[ "$status" -ne 0 ]'
+    _w c4 'cat <<EOT' 'run grep -q a f' '[ "$status" -ne 0 ]' 'EOT'
+    _w c5 '! run_check "a||b"'
+    _w c6a "run grep -q x f \`#'\`" '[ "$status" -ne 0 ] # '"'\`"
+    _w c6b "run grep -q x f; echo \"\${m:-\"it's\"}\"" '[ "$status" -ne 0 ]' "# '"
+    _w c6c "run grep -q x f; true || echo \$(( ')' ))" '[ "$status" -ne 0 ]' "# '"
+    _w c6d 'run grep -q x f; : $[1<<2]' '[ "$status" -ne 0 ]'
+    _w c7a 'run grep -q x f`' '[ "$status" -ne 0 ]' '#| `'
+    _w c7b 'x=`echo a #c`' '! grep -q x f'
+    _w c8 'cat <<A $(cat <<B' 'inB' 'B' ')' 'inA' 'A' '! grep -q x f'
+    _w c8b 'cat <<A $(cat <<B' 'inB' 'B' ')' '! grep inA' 'A' '! grep -q x f'
+    # NR rows (red team against the net); NR3 and c12 are syntax-error inputs for bash
+    printf '!\tgrep -q x f\n' > "$B/nr1"
+    _w nr3 '! foo \\' '|| false'
+    _w nr6 'run grep -q a f' 'run true' '[ "$status" -ne 0 ]'
+    _w nr6b 'run grep -q a f' '}' '@''test "y" {' '[ "$status" -ne 0 ]'
+    printf '! foo \xff\xfe bar\n' > "$B/nr9"
+    # amendment rows (red team 2026-12-17)
+    _w b1t 'echo hi # note \' '! grep -q hidden "$f" || true'
+    _w p1t 'x=1 # a\' 'if grep -q a f; then' '  true # no fi yet' '  fail' 'fi'
+    _w p1c 'x=1 # a\' 'if grep -q a f; then' '  # see fi below' '  fail' 'fi'
+    _w p1c0 'if grep -q a f; then' '  # fi below' '  fail' 'fi'
+    _w p1h 'x=1 # a\' 'if grep -q a f; then' '  cat <<EOT' 'fi' 'EOT' '  fail' 'fi'
+    _w a10 'if grep -q a f; then' '  if true; then' '    :' '  fi' '  fail' 'fi'
+    _w n2h 'x=1 # a\' 'run grep -q a f' 'cat <<EOT' 'run foo' 'EOT' '[ "$status" -ne 0 ]'
+    _w n2q 'x=1 # a\' 'run grep -q a f' 'msg="' 'run foo' '"' '[ "$status" -ne 0 ]'
+    _w a1 "! foo 'x\\" "|| y'"
+    _w a2 '! foo "a\' '|| b"'
+    _w a3 '! foo "a\"||b"'
+    _w a4 '! foo $(a || b)'
+    _w a5 '! [[ $x == a || $x == b ]]'
+    _w a6 '! foo # note || x'
+    _w a11 '! foo `a || b`'
+    _w a12 '! (( a || b ))'
+    printf 'run\tgrep -q a f\n[ "$status" -ne 0 ]\n' > "$B/a7"
+    printf 'if\tgrep -q a f; then\n  fail\nfi\n' > "$B/a8"
+    _w a9 'run  grep -q a f' '[ "$status" -ne 0 ]'
+    _w full '! grep -q a f' 'foo # c \' '! grep -q b f'
+    printf '! foo \\\r\n|| false\r\n' > "$B/c12"
+    printf 'x=1 # a\\\n!\tgrep -q a f\n' > "$B/t1"
+    printf 'x=1 # a\\\nrun\tgrep -q a f\n[ "$status" -ne 0 ]\n' > "$B/t2"
+    printf 'x=1 # a\\\nif\tgrep -q a f; then\n  fail\nfi\n' > "$B/t3"
+    printf '! foo %s || true\n' "$(printf 'x%.0s' {1..5000})" > "$B/m3b"
+    # E4: review-clone.bats:35 and review-clone-wiring.bats:93, 100, 234, verbatim (real exempt idioms)
+    _w e4 '  ! git -C "$root/clone" symbolic-ref -q HEAD || return 1' \
+        '    ! prose "$f" | grep -qF '\''review-clone.sh" create'\'' || { echo "prose: $f kept a fenced line" >&2; return 1; }' \
+        '    ! text "$f" | grep -nF '\''git worktree'\'' || { echo "b1: $f mentions git worktree" >&2; return 1; }' \
+        '    ! prose "$f" all | grep -E '\''\$REVIEW_CLONE([^_]|$)'\'' || { echo "b11: $f prose names a bare \$REVIEW_CLONE" >&2; return 1; }'
+}
+
+# expect ROW STDOUT STDERR: exit 0, each n:RULE in STDOUT is a stdout finding, each in STDERR a
+# lexer-disagreement, and neither stream reports anything else.
+expect() {
+    local f=$B/$1 k no=0 ne=0
+    run --separate-stderr bash "$SCAN" "$f"
+    [ "$status" -eq 0 ] && [[ "$stderr" == *"scanned 1 files"* ]] || { echo "$1: status $status: $stderr" >&2; return 1; }
+    for k in $2; do
+        no=$((no + 1))
+        [[ $'\n'"$output" == *$'\n'"$f:${k%%:*}:${k#*:}:"* ]] || { echo "$1: $k not on stdout: $output" >&2; return 1; }
+    done
+    for k in $3; do
+        ne=$((ne + 1))
+        [[ "$stderr" == *"lexer-disagreement (line ${k%%:*}): $f:${k%%:*}:${k#*:}:"* ]] || { echo "$1: $k not on stderr: $stderr" >&2; return 1; }
+    done
+    [ "$(printf '%s' "$output" | grep -cF "$f:")" -eq "$no" ] || { echo "$1: stdout is not exactly '$2': $output" >&2; return 1; }
+    [ "$(printf '%s' "$stderr" | grep -c '^lexer-disagreement')" -eq "$ne" ] || { echo "$1: stderr is not exactly '$3': $stderr" >&2; return 1; }
+}
+
+# rows are ROW|STDOUT|STDERR
+check_rows() {
+    write_boundary_corpus
+    local r f o e
+    for r in "$@"; do IFS='|' read -r f o e <<< "$r"; expect "$f" "$o" "$e" || return 1; done
+}
+
+NP='5:N2 7:P1'
+ROWS_B=('b1||2:N1' 'b1b||2:N1' 'b2||2:N1' 'b3||2:N1' 'b4|2:N1|' 'b5||4:N1' 'b6||' 'b7||' 'b8||' 'b8b||2:N1'
+    'b9||2:N1' 'b10|2:N1|' 'b10b||2:N1' 'b11|4:N1|2:N1' 'b12|4:N1|2:N1' 'b13|4:N1|2:N1' 'b13b|4:N1|2:N1'
+    'b14|2:N1|' 'b15|4:N1 6:N1|2:N1' 'b16|5:N1|3:N1' 'b16a|4:N1|' 'b16c|4:N1 6:N1|' 'b17||2:N1' 'b18|1:N1|'
+    'b18b|1:N1|' 'b19|2:N1 4:N1|' 'b19b||3:N1' 'b20|2:N1|' 'b21|5:N1|2:N1' 'b22||3:N1' 'b23||2:N1'
+    'b24|3:N1 4:N1|' 'b25||2:N1' 'b26||2:N2')
+ROWS_R=("r1|$NP|" "r2|$NP|" "r3a|$NP|" 'r3b|2:N2 4:P1|' 'r4|4:N2 6:P1|' "r4b|$NP|" 'r6|4:N2 6:P1|' "r7|$NP|"
+    "r8|$NP|" "r9|$NP|" 'r10||2:N2 4:P1' 'r11|3:N1|' 'r12|6:N1|' 'r13||' 'empty||')
+ROWS_C=('c1|2:N1|' 'c2||2:P1' 'c3||1:N2' 'c4||2:N2' 'c5||1:N1' 'c6a|1:N2|' 'c6b|1:N2|' 'c6c|1:N2|' 'c6d|1:N2|'
+    'c7a|1:N2|' 'c7b|2:N1|' 'c8|7:N1|' 'c8b|7:N1|5:N1' 'nr1|1:N1|' 'nr3||1:N1' 'nr6||1:N2' 'nr6b||' 'nr9|1:N1|')
+ROWS_A=('b1t||2:N1' 'p1t||2:P1' 'p1c||2:P1' 'p1c0|1:P1|' 'p1h||2:P1' 'a10||1:P1' 'n2h||2:N2' 'n2q||2:N2'
+    'a1||1:N1' 'a2||1:N1' 'a3||1:N1' 'a4||1:N1' 'a5||1:N1' 'a6||1:N1' 'a11||1:N1' 'a12||1:N1'
+    'a7|1:N2|' 'a8|1:P1|' 'a9|1:N2|' 't1||2:N1' 't2||2:N2' 't3||2:P1' 'full|1:N1|3:N1' 'c12|1:N1|' 'm3b||1:N1' 'e4||')
+
+# a stub awk: STUB_STAGE (lexer|net) exits 3, or with STUB_JUNK=1 prints junk and exits 0
+stub_awk() {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '%s\n' '#!/bin/sh' 'case "$*" in *"scan-dead-asserts:$STUB_STAGE"*)' \
+        '  [ -n "${STUB_JUNK:-}" ] && { echo junk; exit 0; }; exit 3;; esac' 'exec "$REAL_AWK" "$@"' > "$BATS_TEST_TMPDIR/bin/awk"
+    chmod +x "$BATS_TEST_TMPDIR/bin/awk"
+    export REAL_AWK; REAL_AWK=$(command -v awk)
+}
+
+# put awk $1 first on PATH (a symlink), or skip
+use_awk() {
+    local a; a=$(command -v "$1") || skip "$1 not installed"
+    mkdir -p "$BATS_TEST_TMPDIR/$1"; ln -sf "$a" "$BATS_TEST_TMPDIR/$1/awk"
+    PATH="$BATS_TEST_TMPDIR/$1:$PATH"
+}
+
 @test "S1: a bare ! is reported as N1 with file:line" {
     run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
     [ "$status" -eq 0 ]
@@ -53,6 +217,7 @@ assert_scanned_clean() {
 @test "S4: a negated non-grep command with || false / || { / || return is not reported" {
     run --separate-stderr bash "$SCAN" "$FX/clean.bats.txt"
     assert_scanned_clean
+    [[ "$stderr" == *"lexer-disagreement (line 15): $FX/clean.bats.txt:15:N1:"* ]]
 }
 
 @test "S4b: a negated grep/egrep is reported as N1 even with a || tail (n3)" {
@@ -81,6 +246,7 @@ assert_scanned_clean() {
     printf '%s\n' '# ! grep -q a "$f"' 'cat <<EOT' '! grep -q a "$f"' 'EOT' > "$BATS_TEST_TMPDIR/c.txt"
     run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/c.txt"
     assert_scanned_clean
+    [[ "$stderr" == *"lexer-disagreement (line 3): $BATS_TEST_TMPDIR/c.txt:3:N1:"* ]]
 }
 
 @test "S8: exit status is 0 with findings in every fixture" {
@@ -122,6 +288,7 @@ assert_scanned_clean() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
     [[ "$stderr" == *"unterminated heredoc in $FX/h2.bats.txt (opened line 2)"* ]]
+    [[ "$stderr" == *"lexer-disagreement (line 3): $FX/h2.bats.txt:3:N1:"* ]]
 }
 
 @test "S15: a closed <<-'EOT' heredoc is skipped and scanning resumes after it (h3)" {
@@ -129,6 +296,95 @@ assert_scanned_clean() {
     [ "$status" -eq 0 ]
     [ "$output" = "$FX/h3.bats.txt:5:N1:! grep -q after \"\$f\"" ]
     [[ "$stderr" != *"unterminated"* ]]
+    [[ "$stderr" == *"lexer-disagreement (line 3): $FX/h3.bats.txt:3:N1:"* ]]
+}
+
+@test "S16: #406 b rows: every candidate is on stdout or stderr, never silent" { check_rows "${ROWS_B[@]}"; }
+@test "S17: #406 r rows and the empty file" { check_rows "${ROWS_R[@]}"; }
+@test "S18: c rows and NR rows (#402, #403 R2, #406 R2, red team against the net)" { check_rows "${ROWS_C[@]}"; }
+@test "S19: red-team amendment rows (I1 windows, I2 exempt stoppers, M4 blanks, L4 CRLF, G17 cap)" { check_rows "${ROWS_A[@]}"; }
+
+@test "S20: every corpus row gives the same streams under mawk" {
+    use_awk mawk
+    check_rows "${ROWS_B[@]}" "${ROWS_R[@]}" "${ROWS_C[@]}" "${ROWS_A[@]}"
+}
+
+@test "S21: record text with TABs and a forged record prefix is printed verbatim (NR7)" {
+    printf '! foo\tO\t9\tN1\tz\n' > "$BATS_TEST_TMPDIR/nr7"
+    run --separate-stderr bash "$SCAN" "$BATS_TEST_TMPDIR/nr7"
+    [ "$output" = "$BATS_TEST_TMPDIR/nr7:1:N1:! foo"$'\t'O$'\t'9$'\t'N1$'\t'z ]
+    [ "$stderr" = "scanned 1 files" ]
+}
+
+@test "S22: a lexer crash is named, not counted, and every candidate still reaches stderr (NR5)" {
+    stub_awk
+    STUB_STAGE=lexer PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]; [ -z "$output" ]
+    [[ "$stderr" == *"scan failed: $FX/n1.bats.txt (lexer awk exit 3)"* ]]
+    [[ "$stderr" == *"lexer-disagreement (line 2): $FX/n1.bats.txt:2:N1:! grep -q forbidden"* ]]
+    [[ "$stderr" == *"scanned 0 files"* ]]
+}
+
+@test "S23: a net crash is named and not counted" {
+    stub_awk
+    STUB_STAGE=net PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"scan failed: $FX/n1.bats.txt (net awk exit 3)"* ]]
+    [[ "$stderr" == *"scanned 0 files"* ]]
+}
+
+@test "S24: a lexer line that is not a record is passed to stderr, never dropped" {
+    stub_awk
+    STUB_STAGE=lexer STUB_JUNK=1 PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr bash "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]; [ -z "$output" ]
+    [[ "$stderr" == *"lexer-output: junk"* ]]
+    [[ "$stderr" == *"lexer-disagreement (line 2): $FX/n1.bats.txt:2:N1:"* ]]
+    [[ "$stderr" == *"scanned 1 files"* ]]
+}
+
+@test "S25: a stdout write failure is a net failure, not a silent success (NR4)" {
+    [ -w /dev/full ] || skip "no /dev/full"
+    run --separate-stderr bash -c 'bash "$1" "$2" > /dev/full' _ "$SCAN" "$FX/n1.bats.txt"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"scan failed: $FX/n1.bats.txt (net awk exit "* ]]
+    [[ "$stderr" == *"scanned 0 files"* ]]
+}
+
+@test "S26: operands that look like awk assignments, stdin or options are read as files (NR8)" {
+    cd "$BATS_TEST_TMPDIR"
+    local f
+    for f in 'a=b.bats' 'x y.bats' '-n.bats'; do printf '! grep -q a f\n' > "./$f"; done
+    printf 'x=1 # a\\\n! grep -q a f\n' > ./-
+    run --separate-stderr bash "$SCAN" 'a=b.bats' - 'x y.bats' '-n.bats'
+    [ "$status" -eq 0 ]
+    [ "$output" = "a=b.bats:1:N1:! grep -q a f"$'\n'"x y.bats:1:N1:! grep -q a f"$'\n'"-n.bats:1:N1:! grep -q a f" ]
+    [ "$stderr" = "lexer-disagreement (line 2): -:2:N1:! grep -q a f"$'\n'"scanned 4 files" ]
+}
+
+@test "S27: the repo tree: stdout is byte-identical to main and stderr has no disagreement" {
+    cd "$ROOT"
+    run --separate-stderr bash "$SCAN"
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s\n' "$output" | sha256sum | cut -d' ' -f1)" = f90a0fe4dbdb01bac48d1e7d45c5b1aef624942f2b15e930f7043f1dd7654996 ]
+    [ "$stderr" = "scanned $(find tests -name '*.bats' -type f | wc -l | tr -d ' ') files" ]
+}
+
+@test "S28: big inputs finish in time under gawk and mawk (C10big, M3, c9, c11)" {
+    command -v timeout > /dev/null && command -v gawk > /dev/null && command -v mawk > /dev/null || skip "needs timeout, gawk, mawk"
+    local P=$BATS_TEST_TMPDIR/p a r
+    mkdir -p "$P"
+    awk 'BEGIN { x = "xxxxxxxxxx"; x = x x x x x x x; for (i = 0; i < 20000; i++) print "echo " x " \\"; print "true" }' > "$P/c10big"
+    awk 'BEGIN { printf "! foo"; for (i = 0; i < 100000; i++) printf " abcde"; print "" }' > "$P/m3"
+    awk 'BEGIN { printf "cat"; for (i = 0; i < 2000; i++) printf " <<a"; print ""; for (i = 0; i < 2000; i++) print "a" }' > "$P/c9"
+    awk 'BEGIN { for (i = 0; i < 100000; i++) printf "abcde "; print "" }' > "$P/c11"
+    for a in gawk mawk; do
+        ( use_awk "$a"
+          for r in c10big:15:0 m3:10:1 c9:15:0 c11:10:0; do
+              run --separate-stderr timeout "$(echo "$r" | cut -d: -f2)" bash "$SCAN" "$P/${r%%:*}"
+              [ "$status" -eq 0 ] && [ "$stderr" = "scanned 1 files" ] && [ "$(printf '%s' "$output" | grep -c ':N1:')" -eq "${r##*:}" ] ||
+                  { echo "$a ${r%%:*}: status $status: $stderr" >&2; exit 1; }
+          done ) || return 1
+    done
 }
 
 @test "S9: the scanner is not referenced from any workflow (advisory only)" {

@@ -31,6 +31,11 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 3. How to update `--resume` state files if format changed
 4. Any adapter-specific differences
 
+## [Unreleased]
+
+### Fixed
+- `scripts/scan-dead-asserts.sh` (#402): a second awk stage, the net, prints the lexer's findings and re-reads each file one physical line at a time with the same N1/N2/P1 rules and no lexing. Every candidate the lexer did not report goes to stderr as `lexer-disagreement (line N): path:N:RULE:text`, so a lexer quirk can move a finding to stderr but never hide it. Lexer fixes: a full-line comment never continues, a word-start `#` ends the heredoc-opener walk, continuations join in linear time, and blanks are `[ \t]` (a tab after `!`, `run` or `if` is matched). A failing stage is named as `scan failed: <path> (lexer|net awk exit N)`. Stdout on the repo tree is unchanged; the scanner stays advisory, exit 0, not in CI.
+
 ## [3.0.1] — 2026-12-16
 
 ### Fixed
