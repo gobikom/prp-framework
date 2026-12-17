@@ -33,6 +33,13 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#367): every scanned name or value (directory, file, `bin/` entry, route match, `package.json`, `go.mod`, `pyproject.toml`, project directory name) now reaches `PROJECT.md` only through `emit_line`/`emit_code` and the terminal only through `term_clean`. Control characters (LF, ESC, BEL, C1), Unicode line/paragraph separators, bidi, zero-width, BOM and tag characters become a space, so a hostile name can no longer forge an `<!-- AUTO-GEN:END -->` marker, a heading or a terminal escape. Log helpers use `printf '%s'`, not `echo -e`, so a backslash in a name is shown literally. Route matches are read NUL-delimited (route-line TAB and one trailing CR are kept). Tests: `tests/scripts/gen-ai-context-sandbox.bats` X-B1..X-B24, lint L1-L4.
+- `scripts/gen-ai-context.sh` (#367): a failed read (unreadable or malformed `package.json`/`go.mod`/`pyproject.toml`, unlistable `bin/`/`src/`, a route grep that exits 2) warns on stderr (also under `--quiet`) instead of being treated as "not found". `--update` then keeps the whole existing AUTO-GEN block unchanged and exits 0; `--init` still writes a fresh block; `--check` skips the Stack comparison with a `Stack not compared` note and its verdict is unchanged.
+
+### Changed
+- Trade-off: a directory or file that stays unreadable freezes the stored AUTO-GEN block (with a warning on every run) until it is readable again. Valid-input output is byte-identical to the previous script (golden files under `tests/scripts/fixtures/gen-ai-context/`).
+
 ## [3.0.2] — 2026-12-17
 
 ### Fixed
