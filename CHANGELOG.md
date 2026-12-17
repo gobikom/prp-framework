@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#367, part 1 of 3): every line the generators write to `PROJECT.md` now goes through `emit_s` (literal), `emit_line` (data) or `emit_code` (route lines), and every terminal message through `term_clean`. Control characters (LF, ESC, BEL, C1), Unicode line/paragraph separators, bidi, zero-width, BOM and tag characters in a directory, file or `bin/` name, a `package.json`, `pyproject.toml` or project-directory value become a space, so a hostile name can no longer forge an `<!-- AUTO-GEN:END -->` marker, a heading or a terminal escape. The log helpers use `printf '%s'`, not `echo -e`, so a backslash in a name is shown literally. `--check` compares the Stack line and each directory the way `--update` writes them. Valid-input output is byte-identical to the previous script (goldens under `tests/scripts/fixtures/gen-ai-context/`). Route-record splitting and read failures are part 3. Tests: `tests/scripts/gen-ai-context-sandbox.bats` X-B1, B2, B2b, B3, B4, B6, B7, B8, B16 to B23, X-L3b, X-L4 (the lint tests X-L3 are part 2). Lone 8-bit C1 bytes (invalid UTF-8) are dropped, a marker-shaped route file name cannot reach column 1, `iconv` is now a required tool, and a sanitizer self-test refuses to write when iconv, sed or tr is broken. Sinks fail closed (I-SINK-FC): a sink or generator that fails at runtime aborts with exit 1, and PROJECT.md is replaced only after the whole generated block passes a final validator (no C0/DEL, strict UTF-8, one BEGIN, no inner marker, text outside the block unchanged); the temp file is removed on every exit, including SIGINT/SIGTERM. Accepted residual: if `iconv -c` returns 1 because of a real runtime error rather than dropped input, a line can be truncated; it passes the validator only if the remaining bytes are valid. Stated, not prevented.
+
 ## [3.0.2] — 2026-12-17
 
 ### Fixed

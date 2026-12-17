@@ -39,26 +39,112 @@ done
 PROJECT_NAME=$(basename "$PROJECT_DIR")
 PROJECT_MD="$PROJECT_DIR/PROJECT.md"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
+# Colors — real escape bytes. They are only ever printf FORMAT ARGUMENTS in the log
+# helpers below, never part of a message (I-SINK, terminal: #367).
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+NC=$'\033[0m'
 
-log() { $QUIET || echo -e "$@"; }
-log_ok() { log "  ${GREEN}✓${NC} $1"; }
-# Invariant W (r4 of #245): every warning reaches stderr because log_warn itself
-# writes there — no call site adds its own redirect. Fatal refusals (log_fatal)
-# write stderr unconditionally: a refusal stays visible under --quiet too.
-log_warn() { $QUIET || echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
+# ─────────────────────────────────────────────────
+# Sanitizers — the ONLY way scanned bytes reach PROJECT.md or the terminal (#367).
+#   one_line STR   one line, no control character: C0, DEL, C1 characters, U+2028/2029
+#                  and the Unicode format characters (bidi, zero-width, tags, BOM)
+#                  become a space. UTF-8 such as Thai is untouched. No trailing newline.
+#   term_clean STR the same, for anything printed to a terminal.
+#   emit_line STR  PROJECT.md line from data (one_line).
+#   emit_code STR  PROJECT.md line inside a code fence: TAB and ONE trailing CR kept.
+#   emit_s LIT     PROJECT.md line from a literal (structure); never pass data.
+# Multi-byte characters are matched as BYTE sequences in the C locale ($'' octal
+# literals, so GNU and BSD sed/tr behave the same).
+# ─────────────────────────────────────────────────
+_mb_strip() {
+    LC_ALL=C sed \
+        -e $'s/\302[\200-\237\255]/ /g' \
+        -e $'s/\330\234/ /g' \
+        -e $'s/\341\240\216/ /g' \
+        -e $'s/\342\200[\213-\217\250-\256]/ /g' \
+        -e $'s/\342\201[\240-\244\246-\257]/ /g' \
+        -e $'s/\357\273\277/ /g' \
+        -e $'s/\363\240\200\201/ /g' \
+        -e $'s/\363\240\200[\240-\277]/ /g' \
+        -e $'s/\363\240\201[\200-\277]/ /g'
+}
+# _utf8_clean drops bytes that are not valid UTF-8 (a lone 0x80-0x9F byte is an 8-bit
+# C1 control on some terminals). Valid UTF-8, Thai included, passes unchanged. iconv -c
+# exits 1 when it dropped something, which is the normal case here, so its status is
+# not an error; its presence and behaviour are proven by the self-test below.
+_utf8_clean() {
+    local rc=0
+    iconv -f UTF-8 -t UTF-8 -c 2>/dev/null || rc=$?
+    [ "$rc" -le 1 ]   # 1 = invalid bytes dropped (normal); anything else (missing, signal) is a failure
+}
+# Fail-closed sinks (I-SINK-FC, #367 v4): a sink returns non-zero when a stage failed and the
+# CALLER (in its own shell, never in a pipe or $( )) records _SINK_FAIL=1. PROJECT.md is
+# replaced only when no sink failed and _validate_generated passes.
+_SINK_FAIL=0
+_TMP_MD=""
+_sink_fatal() { # runtime sink failure where no output can be produced (exit 97 -> 1 at EXIT)
+    printf 'ERROR: output sanitizer failed at runtime (need iconv, sed, tr); aborting\n' >&2
+    exit 97
+}
+one_line() {
+    printf '%s' "$1" | _utf8_clean | LC_ALL=C tr '\000-\037\177' ' ' | _mb_strip
+}
+term_clean() { one_line "$1"; }
+# Invariant (#367 R1): no line a DATA sink writes (emit_line, emit_code) starts with '<!--'
+# (marker text is matched at column 1); only emit_s, which prints constants, may.
+emit_line() {
+    local s
+    s=$(one_line "$1") || { _SINK_FAIL=1; return 1; }
+    case "$s" in '<!--'*) s=" $s" ;; esac
+    printf '%s\n' "$s"
+}
+emit_code() {
+    local s=$1 cr=""
+    case "$s" in *$'\r') cr=$'\r'; s=${s%$'\r'} ;; esac
+    s=$(printf '%s' "$s" | _utf8_clean | LC_ALL=C tr '\000-\010\012-\037\177' ' ' | _mb_strip) || { _SINK_FAIL=1; return 1; }
+    # A route line starts with a scanned file name: keep a marker-shaped name off column 1
+    # (autogen_span/autogen_begin_count match the marker there). Only hostile input changes.
+    case "$s" in '<!--'*) s=" $s" ;; esac
+    printf '%s%s\n' "$s" "$cr"
+}
+emit_s() { printf '%s\n' "$1"; }
+
+# Self-test: every sink class must work before anything is written. A missing or broken
+# iconv/sed/tr would otherwise blank every line and still exit 0. One input holds C0, a raw
+# 0x9B, a bidi override, a leading marker and Thai; the expected bytes are pinned.
+_sanitizer_selftest() {
+    local in want a b c
+    in=$'<!--a\001b\233c\342\200\256d\340\270\227'
+    want='a bc d'
+    a=$(LC_ALL=C one_line "$in") || a=""
+    b=$(LC_ALL=C emit_line "$in") || b=""
+    c=$(LC_ALL=C emit_code "$in") || c=""
+    [ "$a" = "<!--$want"$'\340\270\227' ] && [ "$b" = " <!--$want"$'\340\270\227' ] \
+        && [ "$c" = "$b" ] && [ "$_SINK_FAIL" -eq 0 ] || {
+        printf 'ERROR: output sanitizer self-test failed (need iconv, sed, tr); nothing written\n' >&2
+        exit 1
+    }
+}
+_sanitizer_selftest
+
+# Log helpers: data is printed with %s after term_clean, colours are format
+# arguments. Invariant W (r4 of #245): every warning reaches stderr because the
+# helper itself writes there — no call site adds its own redirect. Fatal refusals
+# (log_fatal) write stderr unconditionally: a refusal stays visible under --quiet.
+# A failed term_clean is fatal (_sink_fatal): an empty result must never be printed as if clean.
+_tc() { _TC=$(term_clean "$1") || _sink_fatal; }
+log() { if $QUIET; then return 0; fi; _tc "$1"; printf '%s\n' "$_TC"; }
+log_c() { if $QUIET; then return 0; fi; _tc "$2"; printf '%s%s%s\n' "$1" "$_TC" "$NC"; }
+log_ok() { if $QUIET; then return 0; fi; _tc "$1"; printf '  %s✓%s %s\n' "$GREEN" "$NC" "$_TC"; }
+log_warn() { if $QUIET; then return 0; fi; _tc "$1"; printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$_TC" >&2; }
 # A scan error (stack, routes, npm scripts) is shown even under --quiet: it never
 # changes the --check verdict, so the warning is the only signal (#247, #248).
-log_warn_always() { echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
-# Same, but $1 is data (e.g. grep's error text carrying a scanned path): printed
-# verbatim with %s, never through echo -e, so a path cannot inject escapes (#248).
-log_warn_inert() { printf '  %b⚠%b %s\n' "$YELLOW" "$NC" "$1" >&2; }
-log_err() { log "  ${RED}✗${NC} $1"; }
-log_fatal() { echo -e "  ${RED}✗${NC} $1" >&2; }
+log_warn_always() { _tc "$1"; printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$_TC" >&2; }
+log_warn_inert() { log_warn_always "$1"; }
+log_err() { if $QUIET; then return 0; fi; _tc "$1"; printf '  %s✗%s %s\n' "$RED" "$NC" "$_TC"; }
+log_fatal() { _tc "$1"; printf '  %s✗%s %s\n' "$RED" "$NC" "$_TC" >&2; }
 
 # ─────────────────────────────────────────────────
 # AUTO-GEN marker predicate (Invariant M, r4 of #245): the ONLY place marker
@@ -112,6 +198,12 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
     printf '%s\n' "$n"
 }
 
+autogen_inner_marker() { # FILE B E -> rc 0 = a marker line sits strictly inside B..E; 1 = none; other = error
+    local inner
+    inner=$(sed -n "$(($2 + 1)),$(($3 - 1))p" "$1") || return 3
+    grep -q '^<!-- AUTO-GEN:' <<< "$inner"
+}
+
 # ─────────────────────────────────────────────────
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
@@ -133,6 +225,7 @@ stack_scan() {
 }
 
 # Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
+# Returns 97 when a sink failed (fatal for every caller, never "keep the old Stack").
 # Callers: --update keeps the stored Stack line; --check skips the Stack comparison.
 detect_stack() {
     local stack=() scan_failed=0
@@ -176,7 +269,8 @@ detect_stack() {
         s=$(echo "$s" | xargs)  # trim
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
-    echo "${result:-Unknown}"
+    emit_line "${result:-Unknown}"
+    [ "$_SINK_FAIL" -eq 0 ] || return 97
     return "$scan_failed"
 }
 
@@ -256,47 +350,49 @@ detect_entry_points() {
     for e in "${entries[@]}"; do
         result="${result:+$result, }$e"
     done
-    echo "${result:-(none detected)}"
+    emit_line "${result:-(none detected)}"
+    [ "$_SINK_FAIL" -eq 0 ] || return 97
+    return 0
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Context Map
 # ─────────────────────────────────────────────────
 generate_context_map() {
-    echo "| Task Type | Read These First |"
-    echo "|-----------|-----------------|"
+    emit_s '| Task Type | Read These First |'
+    emit_s '|-----------|-----------------|'
 
     # Common directory patterns → task types (use if/then to avoid operator precedence issues)
     if [ -d "src/routes" ] || [ -d "src/api" ] || [ -d "routes" ]; then
-        echo "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
+        emit_line "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/components" ] || [ -d "components" ]; then
-        echo "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
+        emit_line "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/services" ] || [ -d "services" ]; then
-        echo "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
+        emit_line "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/models" ] || [ -d "models" ]; then
-        echo "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
+        emit_line "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/middleware" ] || [ -d "middleware" ]; then
-        echo "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
+        emit_line "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
     fi
-    [ -d "prisma" ] && echo "| Database schema | \`prisma/\` |"
+    [ -d "prisma" ] && emit_s '| Database schema | `prisma/` |'
     if [ -d "src/db" ] || [ -d "db" ]; then
-        echo "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
+        emit_line "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "test" ] || [ -d "tests" ] || [ -d "__tests__" ]; then
-        echo "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
+        emit_line "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
     fi
-    [ -d "docs" ] && echo "| Documentation | \`docs/\` |"
-    [ -d "scripts" ] && echo "| Scripts/CLI | \`scripts/\` |"
-    [ -d "bin" ] && echo "| CLI entry | \`bin/\` |"
+    [ -d "docs" ] && emit_s '| Documentation | `docs/` |'
+    [ -d "scripts" ] && emit_s '| Scripts/CLI | `scripts/` |'
+    [ -d "bin" ] && emit_s '| CLI entry | `bin/` |'
     if [ -d "deploy" ] || [ -d ".github/workflows" ]; then
-        echo "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
+        emit_line "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "config" ] || [ -d "conf" ]; then
-        echo "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
+        emit_line "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
     fi
 
     # Fallback: if src/ exists but no known sub-patterns matched, add generic src/ entry
@@ -309,7 +405,7 @@ generate_context_map() {
             fi
         done
         if [ "$src_in_map" = false ]; then
-            echo "| Source code | \`src/\` |"
+            emit_s '| Source code | `src/` |'
         fi
     fi
 
@@ -332,16 +428,18 @@ generate_context_map() {
             continue
         fi
         if [ -n "$dir_scan" ]; then
-            echo "| ${dir} | \`${dir}/\` |"
+            emit_line "| ${dir} | \`${dir}/\` |"
         fi
     done
+    [ "$_SINK_FAIL" -eq 0 ] || return 97
+    return 0
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Exports (API endpoints, CLI commands)
 # ─────────────────────────────────────────────────
 detect_exports() {
-    local found=false
+    local found=false line
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
     # Scans capture full output, then keep the first lines with sed on a
@@ -361,14 +459,15 @@ detect_exports() {
     fi
     fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$fastapi_routes" | sed 's|^\./||' | while IFS= read -r line; do
-            echo "$line"
-        done
-        echo '```'
-        echo ""
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        fastapi_routes=$(sed 's|^\./||' <<< "$fastapi_routes")
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$fastapi_routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
@@ -383,23 +482,26 @@ detect_exports() {
     fi
     express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$express_routes" | sed 's|^\./||'
-        echo '```'
-        echo ""
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        express_routes=$(sed 's|^\./||' <<< "$express_routes")
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$express_routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
     # CLI commands (from bin/)
     if [ -d "bin" ]; then
-        echo "### CLI Commands"
-        echo ""
+        emit_s '### CLI Commands'
+        emit_s ''
         for f in bin/*; do
-            [ -x "$f" ] && echo "- \`$(basename "$f")\`"
+            [ -x "$f" ] && emit_line "- \`$(basename "$f")\`"
         done
-        echo ""
+        emit_s ''
         found=true
     fi
 
@@ -414,15 +516,91 @@ detect_exports() {
         [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
-            echo "### npm Scripts"
-            echo ""
-            echo "$scripts"
-            echo ""
+            emit_s '### npm Scripts'
+            emit_s ''
+            while IFS= read -r line; do
+                emit_line "$line"
+            done <<< "$scripts"
+            emit_s ''
             found=true
         fi
     fi
 
-    $found || echo "(no exports detected — add manually)"
+    $found || emit_s '(no exports detected — add manually)'
+    [ "$_SINK_FAIL" -eq 0 ] || return 97
+    return 0
+}
+
+# ─────────────────────────────────────────────────
+# Fail-closed generation (I-SINK-FC, #367 v4)
+# ─────────────────────────────────────────────────
+_gen_fail() { # NAME: a generator returned non-zero (97 = a sink failed)
+    printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "$1" >&2
+    exit 1
+}
+_on_exit() {
+    local rc=$?
+    [ -n "$_TMP_MD" ] && rm -f -- "$_TMP_MD"
+    [ "$rc" -eq 97 ] && exit 1
+    return 0
+}
+trap _on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Test-only fault injection (GEN_AI_CONTEXT_TEST=1 AND GEN_AI_CONTEXT_TEST_CORRUPT=a|b|c|d|e);
+# fixed payloads, right before the validator, ignored otherwise. Never document as a feature.
+_test_corrupt() { # TMP
+    [ "${GEN_AI_CONTEXT_TEST:-}" = "1" ] || return 0
+    local arm="${GEN_AI_CONTEXT_TEST_CORRUPT:-}" payload="" sp b e
+    case "$arm" in
+        a) _SINK_FAIL=1; return 0 ;;
+        b) payload=$'x\001y' ;;
+        c) payload=$'x\300y' ;;
+        d) payload='<!-- AUTO-GEN:BEGIN injected -->' ;;
+        e) printf 'appended\n' >> "$1"; return 0 ;;
+        *) return 0 ;;
+    esac
+    sp=$(autogen_span "$1") || return 0
+    read -r b e <<< "$sp"
+    P=$payload LC_ALL=C awk -v e="$e" 'NR==e{print ENVIRON["P"]} {print}' "$1" > "$1.c" && mv -- "$1.c" "$1"
+}
+
+# _validate_generated TMP BEFORE AFTER NBLOCKS — the whole temp file must be sound before it
+# replaces PROJECT.md. Explicit status codes only (no set -e, no bare `if grep`): grep rc 0 =
+# found, 1 = clean, anything else is a failure. On failure: ERROR naming the check, the
+# script's own temp file removed, return 1 (the caller exits). Checks:
+#   (a) no sink failed  (b) no C0/DEL in the block  (c) the block is strict UTF-8
+#   (d) BEGIN count equals the original's and the block holds no other marker line
+#   (e) non-empty, and the text before BEGIN / after END equals the original byte for byte
+_vg_fail() { # CHECK DETAIL TMP
+    printf 'ERROR: generated PROJECT.md failed check (%s): %s; PROJECT.md not changed\n' "$1" "$2" >&2
+    rm -f -- "$3"
+    _TMP_MD=""
+    return 1
+}
+_validate_generated() {
+    local tmp=$1 before=$2 after=$3 want_blocks=$4
+    local span rc=0 b e blk got
+    [ "$_SINK_FAIL" -eq 0 ] || { _vg_fail a "a sanitizer stage failed" "$tmp"; return 1; }
+    [ -s "$tmp" ] || { _vg_fail e "generated file is empty" "$tmp"; return 1; }
+    span=$(autogen_span "$tmp") || rc=$?
+    [ "$rc" -eq 0 ] || { _vg_fail d "no readable AUTO-GEN block in the generated file" "$tmp"; return 1; }
+    read -r b e <<< "$span"
+    blk=$(sed -n "${b},${e}p" "$tmp") || { _vg_fail b "cannot read the generated block" "$tmp"; return 1; }
+    rc=0; LC_ALL=C grep -q $'[\001-\010\013\014\016-\037\177]' <<< "$blk" || rc=$?
+    [ "$rc" -eq 1 ] || { _vg_fail b "control character in the generated block" "$tmp"; return 1; }
+    rc=0; iconv -f UTF-8 -t UTF-8 <<< "$blk" > /dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 0 ] || { _vg_fail c "invalid UTF-8 in the generated block" "$tmp"; return 1; }
+    rc=0; got=$(autogen_begin_count "$tmp") || rc=$?
+    { [ "$rc" -eq 0 ] && [ "$got" = "$want_blocks" ]; } || { _vg_fail d "AUTO-GEN BEGIN count changed" "$tmp"; return 1; }
+    rc=0; autogen_inner_marker "$tmp" "$b" "$e" || rc=$?
+    [ "$rc" -eq 1 ] || { _vg_fail d "marker line inside the generated block" "$tmp"; return 1; }
+    if [ "$b" -gt 1 ]; then got=$(sed -n "1,$((b - 1))p" "$tmp") || got="?"; else got=""; fi
+    [ "$got" = "$before" ] || { _vg_fail e "text before the block changed" "$tmp"; return 1; }
+    got=$(sed -n "$((e + 1)),\$p" "$tmp") || got="?"
+    [ "$got" = "$after" ] || { _vg_fail e "text after the block changed" "$tmp"; return 1; }
+    return 0
 }
 
 # ─────────────────────────────────────────────────
@@ -430,7 +608,7 @@ detect_exports() {
 # ─────────────────────────────────────────────────
 do_init() {
     if [ -f "$PROJECT_MD" ]; then
-        log "${YELLOW}PROJECT.md already exists. Use --update to refresh AUTO-GEN sections.${NC}"
+        log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
 
@@ -440,15 +618,16 @@ do_init() {
     [ -f "$PROJECT_DIR/templates/PROJECT.md.tmpl" ] && tmpl="$PROJECT_DIR/templates/PROJECT.md.tmpl"
 
     if [ -z "$tmpl" ]; then
-        log "${RED}Template not found. Expected .prp/templates/PROJECT.md.tmpl${NC}"
+        log_c "$RED" "Template not found. Expected .prp/templates/PROJECT.md.tmpl"
         exit 1
     fi
 
     # Copy template and replace project name (escape sed metacharacters in name)
     local safe_name
-    safe_name=$(printf '%s\n' "$PROJECT_NAME" | sed 's/[&/\\]/\\&/g')
+    safe_name=$(one_line "$PROJECT_NAME") || _sink_fatal
+    safe_name=$(printf '%s' "$safe_name" | sed 's/[&/\\]/\\&/g')
     sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$PROJECT_MD" || {
-        log "${RED}Failed to create PROJECT.md from template${NC}"
+        log_c "$RED" "Failed to create PROJECT.md from template"
         exit 1
     }
 
@@ -456,7 +635,7 @@ do_init() {
     do_update
 
     log ""
-    log "${GREEN}✅ Created PROJECT.md for $PROJECT_NAME${NC}"
+    log_c "$GREEN" "✅ Created PROJECT.md for $PROJECT_NAME"
     log "   Review and edit the {TODO} sections (What & Why, Problem, Requirements, Key Decisions)"
 }
 
@@ -478,7 +657,7 @@ do_update() {
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
-        log "${YELLOW}No AUTO-GEN markers found in PROJECT.md. Skipping update.${NC}"
+        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -505,8 +684,10 @@ do_update() {
     after=$(sed -n "$((end + 1)),\$p" "$PROJECT_MD")
 
     # Generate new AUTO-GEN content
-    local stack entry_points context_map exports stack_failed=0
-    stack=$(detect_stack) || stack_failed=1   # a failed scan already warned on stderr (#248)
+    local stack entry_points context_map exports stack_failed=0 grc=0
+    # A generator returns 97 when a sink failed: fatal, never "keep the old Stack" (RV1).
+    stack=$(detect_stack) || grc=$?   # 1 = a failed scan, already warned on stderr (#248)
+    case "$grc" in 0) ;; 1) stack_failed=1 ;; *) _gen_fail "Stack" ;; esac
     if [ "$stack_failed" -eq 1 ]; then
         # The partial result could drop a correct entry: keep the stored line
         # (the template placeholder is not a stored line); exit stays 0.
@@ -521,37 +702,50 @@ do_update() {
                 fi ;;
         esac
     fi
-    entry_points=$(detect_entry_points)
-    context_map=$(generate_context_map)
-    exports=$(detect_exports)
+    entry_points=$(detect_entry_points) || _gen_fail "Entry points"
+    context_map=$(generate_context_map) || _gen_fail "Context Map"
+    exports=$(detect_exports) || _gen_fail "Exports"
 
-    # Rebuild PROJECT.md atomically (write to temp, then move)
-    local tmp_md
-    tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX")
+    # Rebuild PROJECT.md atomically (write to temp, validate the whole file, then move)
+    local tmp_md gen_rc=0
+    tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX") || { log_fatal "cannot create a temp file next to PROJECT.md"; exit 1; }
+    _TMP_MD=$tmp_md
+    _SINK_FAIL=0
     {
-        echo "$before"
-        echo "<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->"
-        echo "## Architecture (Brief)"
-        echo ""
-        echo "- **Stack:** $stack"
-        echo "- **Entry points:** $entry_points"
-        echo ""
-        echo "## Context Map"
-        echo ""
-        echo "$context_map"
-        echo ""
-        echo "## Exports"
-        echo ""
-        echo "$exports"
-        echo "<!-- AUTO-GEN:END -->"
-        echo "$after"
-    } > "$tmp_md" && mv "$tmp_md" "$PROJECT_MD" || {
+        printf '%s\n' "$before"
+        emit_s '<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->'
+        emit_s '## Architecture (Brief)'
+        emit_s ''
+        emit_line "- **Stack:** $stack"
+        emit_line "- **Entry points:** $entry_points"
+        emit_s ''
+        emit_s '## Context Map'
+        emit_s ''
+        printf '%s\n' "$context_map"
+        emit_s ''
+        emit_s '## Exports'
+        emit_s ''
+        printf '%s\n' "$exports"
+        emit_s '<!-- AUTO-GEN:END -->'
+        printf '%s\n' "$after"
+    } > "$tmp_md" || gen_rc=$?
+    # Inside an && / || list set -e is off, so the group's status and _SINK_FAIL are checked
+    # here, explicitly, before anything replaces PROJECT.md (I-SINK-FC).
+    if [ "$gen_rc" -ne 0 ]; then
         log_fatal "Failed to write PROJECT.md — original preserved"
-        rm -f "$tmp_md"
         exit 1
-    }
+    fi
+    _test_corrupt "$tmp_md"
+    if ! _validate_generated "$tmp_md" "$before" "$after" "$nblocks"; then
+        exit 1
+    fi
+    if ! mv -- "$tmp_md" "$PROJECT_MD"; then
+        log_fatal "Failed to write PROJECT.md — original preserved"
+        exit 1
+    fi
+    _TMP_MD=""
 
-    log "${GREEN}✅ Updated AUTO-GEN sections in PROJECT.md${NC}"
+    log_c "$GREEN" "✅ Updated AUTO-GEN sections in PROJECT.md"
 }
 
 # ─────────────────────────────────────────────────
@@ -614,10 +808,11 @@ do_check() {
     # actually reachable: marker text in prose cannot satisfy any of this.)
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
-        local stack_failed=0
+        local stack_failed=0 grc=0 cur_line
         # A failed scan already warned on stderr (#248); the Stack comparison is
-        # skipped below, never read as a difference.
-        current_stack=$(detect_stack) || stack_failed=1
+        # skipped below, never read as a difference. Any other status is a sink failure.
+        current_stack=$(detect_stack) || grc=$?
+        case "$grc" in 0) ;; 1) stack_failed=1 ;; *) _gen_fail "Stack" ;; esac
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
@@ -630,7 +825,8 @@ do_check() {
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
             if [ "$stack_failed" -eq 1 ]; then
                 log_warn_always "Stack not compared: a stack scan failed (see warnings above)"
-            elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
+            elif cur_line=$(one_line "$current_stack") || _sink_fatal
+                 grep -qxF -- "- **Stack:** $cur_line" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else
                 log_warn "Stack may be outdated (current: $current_stack)"
@@ -651,14 +847,16 @@ do_check() {
                 node_modules|.git|.prp|.prp-output|.claude|.codex|.opencode|.gemini|.agents|dist|build|__pycache__|.venv|venv|.env|coverage|.nyc_output|logs|output|tmp|temp|.claude-plugin|public|static|assets|backup|old|.sandbox-home|.sandbox-tmp|.sandbox-root|.sandbox-*) continue ;;  # .sandbox-* = agent sandboxes (chela), defense-in-depth vs dotglob — find below prunes them at depth
                 *.backup|*.backup.*|*.bak|*.old|*.orig|*~|*-backup) continue ;;  # backup/stale dir conventions (#72)
             esac
-            local dir_scan
+            local dir_scan dir_line
             if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
                 log_warn "could not scan '${dir}/' (find failed)"
                 stale=1
                 continue
             fi
-            # Fixed-string match: a dir name is data, never a regex (#247)
-            if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
+            # Fixed-string match: a dir name is data, never a regex (#247); compared
+            # as --update writes it (one_line), so update then check agree (#367)
+            dir_line=$(one_line "$dir") || _sink_fatal
+            if [ -n "$dir_scan" ] && ! grep -qF -- "$dir_line/" "$PROJECT_MD" 2>/dev/null; then
                 log_warn "Directory '$dir/' not in Context Map"
                 stale=1
             fi
@@ -684,13 +882,13 @@ do_check() {
     # Summary
     log ""
     if [ "$stale" -eq 1 ]; then
-        log "${YELLOW}⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update"
         exit 1
     elif [ "$issues" -gt 0 ]; then
-        log "${YELLOW}⚠ PROJECT.md has $issues issue(s) — review manually${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md has $issues issue(s) — review manually"
         exit 0  # issues but not stale (human needs to fill TODOs)
     else
-        log "${GREEN}✅ PROJECT.md is up-to-date${NC}"
+        log_c "$GREEN" "✅ PROJECT.md is up-to-date"
         exit 0
     fi
 }
