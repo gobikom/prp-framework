@@ -966,3 +966,213 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
 }
+# ─── #367: one chokepoint per defect family (I-SINK / I-READ / I-SAME) ───
+
+GEN() { bash "$REPO_ROOT/scripts/gen-ai-context.sh" "$@"; }
+FX="$BATS_TEST_DIRNAME/fixtures/gen-ai-context"
+ENDLINE='<!-- AUTO-GEN:END -->'
+
+# count lines that are exactly the marker / start with BEGIN at column 1
+n_end() { grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md || true; }
+n_begin() { grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md || true; }
+# stderr with the script's own colour sequences removed has no ESC and no BEL
+no_raw_ctl() { # FILE
+  local clean
+  clean=$(sed $'s/\033\\[[0-9;]*m//g' "$1")
+  [[ "$clean" != *$'\033'* ]] && [[ "$clean" != *$'\a'* ]]
+}
+# `! grep` in the middle of a test never fails it (errexit ignores a negated command); absent() does
+absent() { ! grep "$@"; }
+skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 is still readable"; fi; }
+
+@test "X-B1: dir name with LF + END marker is one Context Map row; END/BEGIN count 1" {
+  mkdir -p $'d\n<!-- AUTO-GEN:END -->'
+  echo 'x=1' > $'d\n<!-- AUTO-GEN:END -->/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(grep -c '^| d <!-- AUTO-GEN:END --> | ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B2: ESC/BEL dir name never reaches stderr raw; --quiet is silent about it" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p $'tt\033]0;owned\a\033[2Jx'
+  echo 'x=1' > $'tt\033]0;owned\a\033[2Jx/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  grep -q 'not in Context Map' stderr.log
+  no_raw_ctl stderr.log
+  no_raw_ctl stdout.log
+  GEN --check --quiet >stdout.log 2>stderr.log || true
+  absent -q 'not in Context Map' stderr.log
+  no_raw_ctl stderr.log
+}
+
+@test "X-B2b: dir name with LF keeps each warning on one stderr line" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p $'nn\nsecond line'
+  echo 'x=1' > $'nn\nsecond line/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  [ "$(grep -c "not in Context Map" stderr.log)" -eq 1 ]
+  grep -q "^  .*Directory 'nn second line/' not in Context Map" stderr.log
+}
+
+@test "X-B3: executable bin/ name with LF + END marker: CLI Commands and Entry points stay one line each" {
+  mkdir -p bin
+  printf '#!/bin/sh\n' > $'bin/b\n<!-- AUTO-GEN:END -->'
+  chmod +x $'bin/b\n<!-- AUTO-GEN:END -->'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  [ "$(grep -c '^- `b <!-- AUTO-GEN:END -->`$' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^- \*\*Entry points:\*\* ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B4: cmd/, src/bin/ and */__main__.py names cannot forge a heading" {
+  mkdir -p $'cmd/c\n## Forged' $'src/bin' $'p\n## F'
+  echo 'package main' > $'cmd/c\n## Forged/main.go'
+  echo 'fn main(){}' > $'src/bin/r\n## F.rs'
+  : > $'p\n## F/__main__.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  absent -qE '^## (Forged|F)' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B6: ESC in a route content line is stripped" {
+  printf '@app.get("/x\033]0;t\007")\n' > r.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -q '^r.py:1:@app.get("/x' PROJECT.md
+  absent -q $'\033' PROJECT.md
+  absent -q $'\a' PROJECT.md
+}
+
+@test "X-B7: package.json main / scripts.start / engines.node with LF+END+ESC stay one line" {
+  local bs='\' v
+  v="x\\n<!-- AUTO-GEN:END -->\\n## Forged${bs}u001b]0;t${bs}u0007"
+  printf '{"main":"%s","scripts":{"start":"%s"},"engines":{"node":"%s"}}\n' "$v" "$v" "$v" > package.json
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  absent -q '^## Forged' PROJECT.md
+  absent -q $'\033' PROJECT.md
+  absent -q $'\a' PROJECT.md
+  [ "$(grep -c '^- \*\*Stack:\*\* ' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^- \*\*Entry points:\*\* ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B8: pyproject [project.scripts] key with ESC is stripped" {
+  printf '[project.scripts]\nfo\033o = "a:b"\n' > pyproject.toml
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -q 'pyproject.toml → fo o' PROJECT.md
+  absent -q $'\033' PROJECT.md
+}
+
+@test "X-B16 G-GOLDEN: valid input is byte-identical to the origin/main goldens (init, update, check, check --quiet)" {
+  if ! grep --version 2>/dev/null | head -1 | grep -q 'GNU grep'; then skip "goldens were generated with GNU grep"; fi
+  local work="$TEST_TMPDIR/gold" out="$TEST_TMPDIR/goldout"
+  mkdir -p "$work" "$out"
+  LC_ALL=C bash "$FX/make-goldens.sh" "$REPO_ROOT/scripts/gen-ai-context.sh" "$out" "$REPO_ROOT/templates" "$work"
+  local f bad=0
+  for f in "$FX"/golden-*; do
+    cmp -s "$f" "$out/$(basename "$f")" || { echo "DIFF $(basename "$f")" >&2; diff "$f" "$out/$(basename "$f")" >&2 || true; bad=1; }
+  done
+  [ "$bad" -eq 0 ]
+}
+
+@test "X-B17: dir named with literal backslash text is shown literally, no ESC" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p 'a\033[2Jb'
+  echo 'x=1' > 'a\033[2Jb/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  grep -qF 'a\033[2Jb/' stderr.log
+  no_raw_ctl stderr.log
+}
+
+@test "X-B18: C1 and line/paragraph separators in a value become a space" {
+  local v
+  v=$'x\xc2\x85y\xc2\x9bz\xe2\x80\xa8p\xe2\x80\xa9q'
+  mkdir -p "$v"
+  echo 'x=1' > "$v/a.py"
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qF '| x y z p q |' PROJECT.md
+}
+
+@test "X-B18b: bidi/zero-width/BOM/tag characters become a space" {
+  local v
+  v=$'a\xe2\x80\xaeb\xe2\x80\x8bc\xef\xbb\xbfd\xe2\x81\xa6e\xc2\xadf\xf3\xa0\x80\x81g\xf3\xa0\x80\xa1h'
+  [ "$(source <(sed -n '/^_mb_strip()/,/^}/p;/^one_line()/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh"); one_line "$v")" = "a b c d e f g h" ]
+}
+
+@test "X-B18c: Thai names are byte-identical" {
+  mkdir -p 'ไทย'
+  echo 'x=1' > 'ไทย/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qF '| ไทย | `ไทย/` |' PROJECT.md
+}
+
+@test "X-B19: route content keeps TAB and a trailing CR" {
+  printf '@app.get("/a\tb")\r\n' > t.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qP '^t.py:1:@app.get\("/a\tb"\)\r$' PROJECT.md
+}
+
+@test "X-B20: --check right after --update does not report LF/ESC dirs missing" {
+  mkdir -p $'e\n<!-- AUTO-GEN:END -->' $'f\033]0;x\a'
+  echo 'x=1' > $'e\n<!-- AUTO-GEN:END -->/a.py'
+  echo 'x=1' > $'f\033]0;x\a/a.py'
+  GEN --init >/dev/null 2>&1
+  run GEN --check
+  absent -q 'not in Context Map' <<< "$output"
+}
+
+@test "X-B21: project dir name with LF gives one-line title text on --init" {
+  local d="$TEST_TMPDIR/proj"$'\n''## Forged'
+  mkdir -p "$d/.prp"
+  cp -r "$REPO_ROOT/templates" "$d/.prp/templates"
+  ( cd "$d" && git init -q . && GEN --init >/dev/null 2>&1 )
+  absent -q '^## Forged' "$d/PROJECT.md"
+  grep -q 'proj ## Forged' "$d/PROJECT.md"
+}
+
+@test "X-L3b: no echo -e, and colour variables only as log_c's first argument or in the log helpers" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh"
+  absent -nE '^[^#]*echo -e' "$script"
+  local stray
+  stray=$(grep -nE '\$\{?(RED|GREEN|YELLOW|NC)\}?' "$script" \
+    | grep -vE '^[0-9]+:\s*(log_c\(\)|log_ok\(\)|log_warn\(\)|log_warn_always\(\)|log_err\(\)|log_fatal\(\))' \
+    | grep -vE 'log_c "\$(RED|GREEN|YELLOW)" ' || true)
+  [ -z "$stray" ] || { echo "$stray" >&2; return 1; }
+}
+
+@test "X-L4: no bash-4-only syntax in the script" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh"
+  absent -nE '^[^#]*(declare -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)\}|\|&|;;&|local -[[:space:]]|coproc)' "$script"
+}
+
+@test "X-L3: generator bodies write only through emit_s/emit_line/emit_code" {
+  run python3 -I "$FX/lint-bodies.py" "$REPO_ROOT/scripts/gen-ai-context.sh"
+  echo "$output" >&2
+  [ "$status" -eq 0 ]
+}
+
+@test "X-L3 self-test: the lint rejects a raw echo, a raw printf and emit_s with data, and accepts a captured printf" {
+  local f="$TEST_TMPDIR/body"
+  printf '%s\n' '    echo hi' > "$f"
+  run python3 -I "$FX/lint-bodies.py" --body "$f"
+  [ "$status" -eq 1 ]; grep -q "L3a line 1: raw 'echo'" <<< "$output"
+  printf '%s\n' '    printf "%s\n" "$x"' > "$f"
+  run python3 -I "$FX/lint-bodies.py" --body "$f"
+  [ "$status" -eq 1 ]; grep -q "L3a line 1: raw 'printf'" <<< "$output"
+  printf '%s\n' '    emit_s "- $x"' > "$f"
+  run python3 -I "$FX/lint-bodies.py" --body "$f"
+  [ "$status" -eq 1 ]; grep -q 'L3b line 1' <<< "$output"
+  printf '%s\n' '    x=$(printf %s a)' '    emit_s "lit"' > "$f"
+  run python3 -I "$FX/lint-bodies.py" --body "$f"
+  [ "$status" -eq 0 ]
+}

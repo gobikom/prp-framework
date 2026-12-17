@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#367, part 1 of 2): every line the generators write to `PROJECT.md` now goes through `emit_s` (literal), `emit_line` (data) or `emit_code` (route lines), and every terminal message through `term_clean`. Control characters (LF, ESC, BEL, C1), Unicode line/paragraph separators, bidi, zero-width, BOM and tag characters in a directory, file or `bin/` name, a `package.json`, `pyproject.toml` or project-directory value become a space, so a hostile name can no longer forge an `<!-- AUTO-GEN:END -->` marker, a heading or a terminal escape. The log helpers use `printf '%s'`, not `echo -e`, so a backslash in a name is shown literally. `--check` compares the Stack line and each directory the way `--update` writes them. Valid-input output is byte-identical to the previous script (goldens under `tests/scripts/fixtures/gen-ai-context/`). Route-record splitting and read failures are part 2. Tests: `tests/scripts/gen-ai-context-sandbox.bats` X-B1..X-B21, X-L3, X-L3b, X-L4.
+
 ## [3.0.2] — 2026-12-17
 
 ### Fixed

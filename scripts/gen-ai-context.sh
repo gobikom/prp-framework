@@ -39,26 +39,64 @@ done
 PROJECT_NAME=$(basename "$PROJECT_DIR")
 PROJECT_MD="$PROJECT_DIR/PROJECT.md"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
+# Colors — real escape bytes. They are only ever printf FORMAT ARGUMENTS in the log
+# helpers below, never part of a message (I-SINK, terminal: #367).
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+NC=$'\033[0m'
 
-log() { $QUIET || echo -e "$@"; }
-log_ok() { log "  ${GREEN}✓${NC} $1"; }
-# Invariant W (r4 of #245): every warning reaches stderr because log_warn itself
-# writes there — no call site adds its own redirect. Fatal refusals (log_fatal)
-# write stderr unconditionally: a refusal stays visible under --quiet too.
-log_warn() { $QUIET || echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
+# ─────────────────────────────────────────────────
+# Sanitizers — the ONLY way scanned bytes reach PROJECT.md or the terminal (#367).
+#   one_line STR   one line, no control character: C0, DEL, C1 characters, U+2028/2029
+#                  and the Unicode format characters (bidi, zero-width, tags, BOM)
+#                  become a space. UTF-8 such as Thai is untouched. No trailing newline.
+#   term_clean STR the same, for anything printed to a terminal.
+#   emit_line STR  PROJECT.md line from data (one_line).
+#   emit_code STR  PROJECT.md line inside a code fence: TAB and ONE trailing CR kept.
+#   emit_s LIT     PROJECT.md line from a literal (structure); never pass data.
+# Multi-byte characters are matched as BYTE sequences in the C locale ($'' octal
+# literals, so GNU and BSD sed/tr behave the same).
+# ─────────────────────────────────────────────────
+_mb_strip() {
+    LC_ALL=C sed \
+        -e $'s/\302[\200-\237\255]/ /g' \
+        -e $'s/\330\234/ /g' \
+        -e $'s/\341\240\216/ /g' \
+        -e $'s/\342\200[\213-\217\250-\256]/ /g' \
+        -e $'s/\342\201[\240-\244\246-\257]/ /g' \
+        -e $'s/\357\273\277/ /g' \
+        -e $'s/\363\240\200\201/ /g' \
+        -e $'s/\363\240\200[\240-\277]/ /g' \
+        -e $'s/\363\240\201[\200-\277]/ /g'
+}
+one_line() {
+    printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ' | _mb_strip
+}
+term_clean() { one_line "$1"; }
+emit_line() { printf '%s\n' "$(one_line "$1")"; }
+emit_code() {
+    local s=$1 cr=""
+    case "$s" in *$'\r') cr=$'\r'; s=${s%$'\r'} ;; esac
+    s=$(printf '%s' "$s" | LC_ALL=C tr '\000-\010\012-\037\177' ' ' | _mb_strip)
+    printf '%s%s\n' "$s" "$cr"
+}
+emit_s() { printf '%s\n' "$1"; }
+
+# Log helpers: data is printed with %s after term_clean, colours are format
+# arguments. Invariant W (r4 of #245): every warning reaches stderr because the
+# helper itself writes there — no call site adds its own redirect. Fatal refusals
+# (log_fatal) write stderr unconditionally: a refusal stays visible under --quiet.
+log() { $QUIET || printf '%s\n' "$(term_clean "$1")"; }
+log_c() { $QUIET || printf '%s%s%s\n' "$1" "$(term_clean "$2")" "$NC"; }
+log_ok() { $QUIET || printf '  %s✓%s %s\n' "$GREEN" "$NC" "$(term_clean "$1")"; }
+log_warn() { $QUIET || printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$(term_clean "$1")" >&2; }
 # A scan error (stack, routes, npm scripts) is shown even under --quiet: it never
 # changes the --check verdict, so the warning is the only signal (#247, #248).
-log_warn_always() { echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
-# Same, but $1 is data (e.g. grep's error text carrying a scanned path): printed
-# verbatim with %s, never through echo -e, so a path cannot inject escapes (#248).
-log_warn_inert() { printf '  %b⚠%b %s\n' "$YELLOW" "$NC" "$1" >&2; }
-log_err() { log "  ${RED}✗${NC} $1"; }
-log_fatal() { echo -e "  ${RED}✗${NC} $1" >&2; }
+log_warn_always() { printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$(term_clean "$1")" >&2; }
+log_warn_inert() { log_warn_always "$1"; }
+log_err() { $QUIET || printf '  %s✗%s %s\n' "$RED" "$NC" "$(term_clean "$1")"; }
+log_fatal() { printf '  %s✗%s %s\n' "$RED" "$NC" "$(term_clean "$1")" >&2; }
 
 # ─────────────────────────────────────────────────
 # AUTO-GEN marker predicate (Invariant M, r4 of #245): the ONLY place marker
@@ -176,7 +214,7 @@ detect_stack() {
         s=$(echo "$s" | xargs)  # trim
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
-    echo "${result:-Unknown}"
+    emit_line "${result:-Unknown}"
     return "$scan_failed"
 }
 
@@ -256,47 +294,47 @@ detect_entry_points() {
     for e in "${entries[@]}"; do
         result="${result:+$result, }$e"
     done
-    echo "${result:-(none detected)}"
+    emit_line "${result:-(none detected)}"
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Context Map
 # ─────────────────────────────────────────────────
 generate_context_map() {
-    echo "| Task Type | Read These First |"
-    echo "|-----------|-----------------|"
+    emit_s '| Task Type | Read These First |'
+    emit_s '|-----------|-----------------|'
 
     # Common directory patterns → task types (use if/then to avoid operator precedence issues)
     if [ -d "src/routes" ] || [ -d "src/api" ] || [ -d "routes" ]; then
-        echo "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
+        emit_line "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/components" ] || [ -d "components" ]; then
-        echo "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
+        emit_line "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/services" ] || [ -d "services" ]; then
-        echo "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
+        emit_line "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/models" ] || [ -d "models" ]; then
-        echo "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
+        emit_line "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "src/middleware" ] || [ -d "middleware" ]; then
-        echo "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
+        emit_line "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
     fi
-    [ -d "prisma" ] && echo "| Database schema | \`prisma/\` |"
+    [ -d "prisma" ] && emit_s '| Database schema | `prisma/` |'
     if [ -d "src/db" ] || [ -d "db" ]; then
-        echo "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
+        emit_line "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "test" ] || [ -d "tests" ] || [ -d "__tests__" ]; then
-        echo "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
+        emit_line "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
     fi
-    [ -d "docs" ] && echo "| Documentation | \`docs/\` |"
-    [ -d "scripts" ] && echo "| Scripts/CLI | \`scripts/\` |"
-    [ -d "bin" ] && echo "| CLI entry | \`bin/\` |"
+    [ -d "docs" ] && emit_s '| Documentation | `docs/` |'
+    [ -d "scripts" ] && emit_s '| Scripts/CLI | `scripts/` |'
+    [ -d "bin" ] && emit_s '| CLI entry | `bin/` |'
     if [ -d "deploy" ] || [ -d ".github/workflows" ]; then
-        echo "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
+        emit_line "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
     fi
     if [ -d "config" ] || [ -d "conf" ]; then
-        echo "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
+        emit_line "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
     fi
 
     # Fallback: if src/ exists but no known sub-patterns matched, add generic src/ entry
@@ -309,7 +347,7 @@ generate_context_map() {
             fi
         done
         if [ "$src_in_map" = false ]; then
-            echo "| Source code | \`src/\` |"
+            emit_s '| Source code | `src/` |'
         fi
     fi
 
@@ -332,7 +370,7 @@ generate_context_map() {
             continue
         fi
         if [ -n "$dir_scan" ]; then
-            echo "| ${dir} | \`${dir}/\` |"
+            emit_line "| ${dir} | \`${dir}/\` |"
         fi
     done
 }
@@ -341,7 +379,7 @@ generate_context_map() {
 # Auto-detect: Exports (API endpoints, CLI commands)
 # ─────────────────────────────────────────────────
 detect_exports() {
-    local found=false
+    local found=false line
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
     # Scans capture full output, then keep the first lines with sed on a
@@ -361,14 +399,15 @@ detect_exports() {
     fi
     fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
     if [ -n "$fastapi_routes" ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$fastapi_routes" | sed 's|^\./||' | while IFS= read -r line; do
-            echo "$line"
-        done
-        echo '```'
-        echo ""
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        fastapi_routes=$(sed 's|^\./||' <<< "$fastapi_routes")
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$fastapi_routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
@@ -383,23 +422,26 @@ detect_exports() {
     fi
     express_routes=$(sed -n '1,20p' <<< "$express_routes")
     if [ -n "$express_routes" ] && [ "$found" = false ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$express_routes" | sed 's|^\./||'
-        echo '```'
-        echo ""
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        express_routes=$(sed 's|^\./||' <<< "$express_routes")
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$express_routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
     # CLI commands (from bin/)
     if [ -d "bin" ]; then
-        echo "### CLI Commands"
-        echo ""
+        emit_s '### CLI Commands'
+        emit_s ''
         for f in bin/*; do
-            [ -x "$f" ] && echo "- \`$(basename "$f")\`"
+            [ -x "$f" ] && emit_line "- \`$(basename "$f")\`"
         done
-        echo ""
+        emit_s ''
         found=true
     fi
 
@@ -414,15 +456,17 @@ detect_exports() {
         [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
-            echo "### npm Scripts"
-            echo ""
-            echo "$scripts"
-            echo ""
+            emit_s '### npm Scripts'
+            emit_s ''
+            while IFS= read -r line; do
+                emit_line "$line"
+            done <<< "$scripts"
+            emit_s ''
             found=true
         fi
     fi
 
-    $found || echo "(no exports detected — add manually)"
+    $found || emit_s '(no exports detected — add manually)'
 }
 
 # ─────────────────────────────────────────────────
@@ -430,7 +474,7 @@ detect_exports() {
 # ─────────────────────────────────────────────────
 do_init() {
     if [ -f "$PROJECT_MD" ]; then
-        log "${YELLOW}PROJECT.md already exists. Use --update to refresh AUTO-GEN sections.${NC}"
+        log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
 
@@ -440,15 +484,15 @@ do_init() {
     [ -f "$PROJECT_DIR/templates/PROJECT.md.tmpl" ] && tmpl="$PROJECT_DIR/templates/PROJECT.md.tmpl"
 
     if [ -z "$tmpl" ]; then
-        log "${RED}Template not found. Expected .prp/templates/PROJECT.md.tmpl${NC}"
+        log_c "$RED" "Template not found. Expected .prp/templates/PROJECT.md.tmpl"
         exit 1
     fi
 
     # Copy template and replace project name (escape sed metacharacters in name)
     local safe_name
-    safe_name=$(printf '%s\n' "$PROJECT_NAME" | sed 's/[&/\\]/\\&/g')
+    safe_name=$(one_line "$PROJECT_NAME" | sed 's/[&/\\]/\\&/g')
     sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$PROJECT_MD" || {
-        log "${RED}Failed to create PROJECT.md from template${NC}"
+        log_c "$RED" "Failed to create PROJECT.md from template"
         exit 1
     }
 
@@ -456,7 +500,7 @@ do_init() {
     do_update
 
     log ""
-    log "${GREEN}✅ Created PROJECT.md for $PROJECT_NAME${NC}"
+    log_c "$GREEN" "✅ Created PROJECT.md for $PROJECT_NAME"
     log "   Review and edit the {TODO} sections (What & Why, Problem, Requirements, Key Decisions)"
 }
 
@@ -478,7 +522,7 @@ do_update() {
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
-        log "${YELLOW}No AUTO-GEN markers found in PROJECT.md. Skipping update.${NC}"
+        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -529,29 +573,29 @@ do_update() {
     local tmp_md
     tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX")
     {
-        echo "$before"
-        echo "<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->"
-        echo "## Architecture (Brief)"
-        echo ""
-        echo "- **Stack:** $stack"
-        echo "- **Entry points:** $entry_points"
-        echo ""
-        echo "## Context Map"
-        echo ""
-        echo "$context_map"
-        echo ""
-        echo "## Exports"
-        echo ""
-        echo "$exports"
-        echo "<!-- AUTO-GEN:END -->"
-        echo "$after"
+        printf '%s\n' "$before"
+        emit_s '<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->'
+        emit_s '## Architecture (Brief)'
+        emit_s ''
+        emit_line "- **Stack:** $stack"
+        emit_line "- **Entry points:** $entry_points"
+        emit_s ''
+        emit_s '## Context Map'
+        emit_s ''
+        printf '%s\n' "$context_map"
+        emit_s ''
+        emit_s '## Exports'
+        emit_s ''
+        printf '%s\n' "$exports"
+        emit_s '<!-- AUTO-GEN:END -->'
+        printf '%s\n' "$after"
     } > "$tmp_md" && mv "$tmp_md" "$PROJECT_MD" || {
         log_fatal "Failed to write PROJECT.md — original preserved"
         rm -f "$tmp_md"
         exit 1
     }
 
-    log "${GREEN}✅ Updated AUTO-GEN sections in PROJECT.md${NC}"
+    log_c "$GREEN" "✅ Updated AUTO-GEN sections in PROJECT.md"
 }
 
 # ─────────────────────────────────────────────────
@@ -630,7 +674,7 @@ do_check() {
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
             if [ "$stack_failed" -eq 1 ]; then
                 log_warn_always "Stack not compared: a stack scan failed (see warnings above)"
-            elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
+            elif grep -qxF -- "- **Stack:** $(one_line "$current_stack")" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else
                 log_warn "Stack may be outdated (current: $current_stack)"
@@ -657,8 +701,9 @@ do_check() {
                 stale=1
                 continue
             fi
-            # Fixed-string match: a dir name is data, never a regex (#247)
-            if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
+            # Fixed-string match: a dir name is data, never a regex (#247); compared
+            # as --update writes it (one_line), so update then check agree (#367)
+            if [ -n "$dir_scan" ] && ! grep -qF -- "$(one_line "$dir")/" "$PROJECT_MD" 2>/dev/null; then
                 log_warn "Directory '$dir/' not in Context Map"
                 stale=1
             fi
@@ -684,13 +729,13 @@ do_check() {
     # Summary
     log ""
     if [ "$stale" -eq 1 ]; then
-        log "${YELLOW}⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update"
         exit 1
     elif [ "$issues" -gt 0 ]; then
-        log "${YELLOW}⚠ PROJECT.md has $issues issue(s) — review manually${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md has $issues issue(s) — review manually"
         exit 0  # issues but not stale (human needs to fill TODOs)
     else
-        log "${GREEN}✅ PROJECT.md is up-to-date${NC}"
+        log_c "$GREEN" "✅ PROJECT.md is up-to-date"
         exit 0
     fi
 }
