@@ -1,0 +1,12 @@
+=== PROJECT.md Health Check: fixture-repo ===
+
+  [0;32m✓[0m PROJECT.md exists (79 lines)
+  [0;32m✓[0m What & Why section present
+  [0;32m✓[0m Problem section present
+  [0;32m✓[0m Requirements section present
+  [0;32m✓[0m Key Decisions section present
+  [0;32m✓[0m Constraints section present
+  [0;32m✓[0m AUTO-GEN markers present
+  [0;32m✓[0m Stack is up-to-date
+
+[1;33m⚠ PROJECT.md has 1 issue(s) — review manually[0m
