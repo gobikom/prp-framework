@@ -1493,6 +1493,63 @@ fc_clean() {
   fc_clean
 }
 
+# ─── #412: a PROJECT.md symlink is refused by --init/--update ───
+
+@test "X-B67: --init on a dangling PROJECT.md symlink refuses (rc 1), link and missing target untouched (#412)" {
+  local d target
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/bi.XXXXXX"); cd "$d"
+  git init -q . && mkdir -p .prp src && cp -r "$REPO_ROOT/templates" .prp/templates
+  target="$d/outside-target.md"
+  ln -s "$target" PROJECT.md
+  run GEN --init < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is a symlink"* ]]
+  [ -L PROJECT.md ]
+  [ "$(readlink PROJECT.md)" = "$target" ]
+  [ ! -e "$target" ]
+  fc_clean
+}
+
+@test "X-B68: --init on a live PROJECT.md symlink refuses (rc 1), target bytes unchanged" {
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/bi.XXXXXX"); cd "$d"
+  git init -q . && mkdir -p .prp src && cp -r "$REPO_ROOT/templates" .prp/templates
+  printf '# Real\nbody\n' > real.md
+  cp real.md "$BATS_TEST_TMPDIR/real-before.md"
+  ln -s "$d/real.md" PROJECT.md
+  run GEN --init < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is a symlink"* ]]
+  [ -L PROJECT.md ]
+  [ "$(readlink PROJECT.md)" = "$d/real.md" ]
+  cmp real.md "$BATS_TEST_TMPDIR/real-before.md"
+  fc_clean
+}
+
+@test "X-B69: --update on a live PROJECT.md symlink refuses (rc 1), link and target unchanged, no temps" {
+  local d
+  d=$(fc_new); cd "$d"
+  mv PROJECT.md real.md
+  cp real.md "$BATS_TEST_TMPDIR/real-before.md"
+  ln -s "$d/real.md" PROJECT.md
+  run GEN --update < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is a symlink"* ]]
+  [ -L PROJECT.md ]
+  [ "$(readlink PROJECT.md)" = "$d/real.md" ]
+  cmp real.md "$BATS_TEST_TMPDIR/real-before.md"
+  fc_clean
+  run GEN --update --quiet < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is a symlink"* ]]
+  [ -L PROJECT.md ]
+  fc_clean
+}
+
 mk_markerless() { # DIR: a project whose template has no AUTO-GEN markers
   mkdir -p "$1/.prp/templates" && cd "$1" && git init -q .
   printf '# {PROJECT_NAME}\nplain body\n' > .prp/templates/PROJECT.md.tmpl

@@ -715,6 +715,10 @@ _validate_generated() {
 # Mode: --init
 # ─────────────────────────────────────────────────
 do_init() {
+    if [ -L "$PROJECT_MD" ]; then
+        log_fatal "PROJECT.md is a symlink — refusing to create it (replace it with a regular file first)"
+        exit 1
+    fi
     if [ -f "$PROJECT_MD" ]; then
         log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
@@ -752,6 +756,10 @@ do_init() {
 # Mode: --update
 # ─────────────────────────────────────────────────
 do_update() {
+    if [ -L "$PROJECT_MD" ]; then
+        log_fatal "PROJECT.md is a symlink — refusing to update it (replace it with a regular file first)"
+        exit 1
+    fi
     if [ ! -f "$PROJECT_MD" ]; then
         log_fatal "PROJECT.md not found. Use --init to create it first."
         exit 1
