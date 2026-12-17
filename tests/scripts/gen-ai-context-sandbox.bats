@@ -1598,7 +1598,7 @@ hostile_dir() {
 }
 
 @test "X-B59: a Context Map entry starting with - does not break basename in --check" {
-  # ed85121: basename: missing operand, ERR trap, rc 1
+  # ed85121: basename: missing operand, ERR trap, rc 1; now rc 0 (intended, RT1)
   local d
   d=$(fc_new); cd "$d"
   sed -i 's#^| Source code | `src/` |#| x | `-a/` |\n&#' PROJECT.md
@@ -1606,7 +1606,7 @@ hostile_dir() {
   run GEN --check
   echo "status=$status output=$output" >&2
   [[ "$output" != *"basename:"* ]]
-  [ "$status" -le 1 ]
+  [ "$status" -eq 0 ]
 }
 
 @test "X-B60: a dir named -s holding __main__.py: --update rc 0 and the entry point is listed" {
@@ -1722,6 +1722,21 @@ x_l6_lint() {
     | grep -vE ' -- "\$' | grep -vE '"\$(PROJECT_DIR|PROJECT_MD|_GEN_DIR)' | grep -vE 'dir=\$\(dirname "\$dir"\)') || return 0
   printf '%s\n' "$hits"
   return 1
+}
+
+@test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
+  # ed85121: --update wrote the Stack line with no version and --check rc 0 afterwards; a read failure must not flip this (#418 R1, I-VERDICT)
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"engines":"node 18","dependencies":{"react":"1"}}' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"could not read package.json"* ]]
+  grep -qE -- '^- \*\*Stack:\*\* Node\.js,? ?React' PROJECT.md
+  run GEN --check
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
 }
 
 @test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {

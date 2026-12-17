@@ -255,8 +255,9 @@ detect_stack() {
 
     if [ -f "package.json" ]; then
         node_ver=""; jrc=0
-        node_ver=$(jq -r '.engines.node // ""' package.json 2>/dev/null) || jrc=$?
-        # a failed read (unreadable file, malformed JSON) warns and is never "no version" (#367)
+        node_ver=$(jq -r '.engines.node? // ""' package.json 2>/dev/null) || jrc=$?
+        # a failed read (unreadable file, malformed JSON) warns and is never "no version" (#367); valid JSON whose
+        # "engines" is not an object is readable, it simply has no version, as at ed85121
         if [ "$jrc" -ne 0 ]; then _read_fail package.json "$jrc"; STACK_READ_FAILED=1; node_ver=""; fi
         node_ver=${node_ver%%$'\n'*}
         stack+=("Node.js $node_ver")

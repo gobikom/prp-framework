@@ -42,7 +42,7 @@ so that PROJECT.md never silently loses a stack entry or a Context Map row.
 
 - **I-OPERAND:** each path operand the script passes to `find`, `ls`, `grep`, `basename`, `dirname`, `cat`, `head` or `tail` is a literal in the script source, starts with `./` or `/`, or follows `--`. A name taken from the filesystem or from PROJECT.md is never passed bare.
   **Verified by:** bats B25–B30 (hostile dir names, each `--update` then `--check`) and X-L6 (a static lint over the script, with negative self-tests).
-- **I-READ:** a failed read of `package.json`, `go.mod` or `pyproject.toml` prints a warning naming the file. The warning is shown even under `--quiet`, and the failure is never read as "absent".
+- **I-READ:** a failed read of `package.json`, `go.mod` or `pyproject.toml` prints a warning naming the file. The warning is shown even under `--quiet`, and the failure is never read as "absent" for the Stack line (Entry points and Exports only warn; keeping them is a follow-up).
   **Verified by:** B31–B34.
 - **I-VERDICT (no gate made stricter or looser):** for any tree, `--check`'s exit code equals origin/main ed85121's exit code on the same tree. This PR adds warnings only.
   **Verified by:** B31–B34 each run ed85121's script (`git -C "$REPO_ROOT" show ed85121:scripts/gen-ai-context.sh`) on the same tree and assert equal rc. G-GOLDEN stays byte-identical.
