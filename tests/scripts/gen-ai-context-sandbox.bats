@@ -1493,6 +1493,59 @@ fc_clean() {
   fc_clean
 }
 
+mk_markerless() { # DIR: a project whose template has no AUTO-GEN markers
+  mkdir -p "$1/.prp/templates" && cd "$1" && git init -q .
+  printf '# {PROJECT_NAME}\nplain body\n' > .prp/templates/PROJECT.md.tmpl
+}
+
+@test "X-B51: markerless --init template is validated: a control byte is refused, no PROJECT.md" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  printf 'bad \001 line\n' >> .prp/templates/PROJECT.md.tmpl
+  run GEN --init < /dev/null
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  [ -z "$(ls -A | grep 'PROJECT.md\.' || true)" ]
+}
+
+@test "X-B52: markerless --init template with invalid UTF-8 is refused, no PROJECT.md" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  printf 'bad \300 byte\n' >> .prp/templates/PROJECT.md.tmpl
+  run GEN --init < /dev/null
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+}
+
+@test "X-B53: a clean markerless --init template still succeeds, mode 0644" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  umask 077
+  run GEN --init < /dev/null
+  [ "$status" -eq 0 ]
+  grep -qF 'plain body' PROJECT.md
+  [ "$(stat -c %a PROJECT.md)" = "644" ]
+}
+
+@test "X-B54: --init with markers creates PROJECT.md with mode 0644" {
+  export LC_ALL=C
+  local d; d=$(fc_new); cd "$d"
+  [ "$(stat -c %a PROJECT.md)" = "644" ]
+  fc_clean
+}
+
+@test "X-B55: --check works in a read-only project directory" {
+  skip_root
+  export LC_ALL=C
+  local d; d=$(fc_new); cd "$d"
+  chmod 555 .
+  run GEN --check < /dev/null
+  chmod 755 .
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  fc_clean
+}
+
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
   local script="$REPO_ROOT/scripts/gen-ai-context.sh" names
   names=$(grep -o 'GEN_AI_CONTEXT_TEST[A-Z_]*' "$script" | sort -u | tr '\n' ' ')

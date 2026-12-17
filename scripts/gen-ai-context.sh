@@ -605,8 +605,14 @@ trap 'exit 143' TERM
 trap '_on_err $LINENO' ERR
 
 # _mk_gen_dir: a private temp directory next to PROJECT.md (hidden: the Context Map never lists it)
-_mk_gen_dir() {
-    _GEN_DIR=$(mktemp -d "$PROJECT_DIR/.PROJECT.md.gen.XXXXXX") || { _GEN_DIR=""; log_fatal "cannot create a temp directory next to PROJECT.md"; exit 1; }
+_mk_gen_dir() { # [check]: --check never needs the project dir writable: TMPDIR first, then the project dir
+    _GEN_DIR=""
+    if [ "${1:-}" = "check" ]; then
+        _GEN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/.PROJECT.md.gen.XXXXXX" 2> /dev/null) || _GEN_DIR=""
+    fi
+    if [ -z "$_GEN_DIR" ]; then
+        _GEN_DIR=$(mktemp -d "$PROJECT_DIR/.PROJECT.md.gen.XXXXXX") || { _GEN_DIR=""; log_fatal "cannot create a temp directory next to PROJECT.md"; exit 1; }
+    fi
 }
 # _run_gens: each generator writes to a temp file as a plain statement (best effort; see the header).
 _run_gens() {
@@ -655,6 +661,16 @@ _validate_generated() {
     local span rc=0 b e blk got
     [ "$_SINK_FAIL" -eq 0 ] || { _vg_fail a "a sanitizer stage failed" "$tmp"; return 1; }
     [ -s "$tmp" ] || { _vg_fail e "generated file is empty" "$tmp"; return 1; }
+    if [ "$want_blocks" = "plain" ]; then
+        # --init with a markerless template: the whole file is the content (no block, no before/after)
+        rc=0; LC_ALL=C grep -q $'[\001-\010\013\014\016-\037\177]' "$tmp" || rc=$?
+        [ "$rc" -eq 1 ] || { _vg_fail b "control character in the file" "$tmp"; return 1; }
+        rc=0; iconv -f UTF-8 -t UTF-8 < "$tmp" > /dev/null 2>&1 || rc=$?
+        [ "$rc" -eq 0 ] || { _vg_fail c "invalid UTF-8 in the file" "$tmp"; return 1; }
+        rc=0; got=$(autogen_begin_count "$tmp") || rc=$?
+        { [ "$rc" -eq 0 ] && [ "$got" = "0" ]; } || { _vg_fail d "AUTO-GEN marker in a file that had none" "$tmp"; return 1; }
+        return 0
+    fi
     span=$(autogen_span "$tmp") || rc=$?
     [ "$rc" -eq 0 ] || { _vg_fail d "no readable AUTO-GEN block in the generated file" "$tmp"; return 1; }
     read -r b e <<< "$span"
@@ -738,8 +754,11 @@ _build_project_md() {
     if [ "$rc" -eq 1 ]; then
         log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         if [ "$src" != "$PROJECT_MD" ]; then   # --init: the markerless template becomes PROJECT.md as is
+            _TMP_MD=$src
+            _validate_generated "$src" "" "" plain || exit 1
+            chmod 0644 -- "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
             mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
-            _INIT_TMP=""
+            _TMP_MD=""; _INIT_TMP=""
         fi
         exit 0
     fi
@@ -768,6 +787,7 @@ _build_project_md() {
 
     # Generate new AUTO-GEN content (plain statements, errexit live: a failure aborts here)
     local stack entry_points context_map exports
+    _SINK_FAIL=0   # reset once, BEFORE the generators, so a generator-phase sink failure reaches check (a)
     _run_gens
     stack=$(cat -- "$_GEN_DIR/stack")
     entry_points=$(cat -- "$_GEN_DIR/entry")
@@ -793,7 +813,6 @@ _build_project_md() {
     local tmp_md
     tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX") || { log_fatal "cannot create a temp file next to PROJECT.md"; exit 1; }
     _TMP_MD=$tmp_md
-    _SINK_FAIL=0
     _GEN_NAME="PROJECT.md"
     {
         printf '%s\n' "$before"
@@ -817,6 +836,9 @@ _build_project_md() {
     _test_corrupt "$tmp_md"
     if ! _validate_generated "$tmp_md" "$before" "$after" "$nblocks"; then
         exit 1
+    fi
+    if [ "$src" != "$PROJECT_MD" ]; then   # --init: 0644, not mktemp's 0600
+        chmod 0644 -- "$tmp_md" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
     fi
     if ! mv -- "$tmp_md" "$PROJECT_MD"; then
         log_fatal "Failed to write PROJECT.md — original preserved"
@@ -892,7 +914,7 @@ do_check() {
         local stack_failed=0 cur_line
         # A failed scan already warned on stderr (#248); the Stack comparison is
         # skipped below, never read as a difference. Any command or sink failure aborts.
-        _mk_gen_dir
+        _mk_gen_dir check
         STACK_SCAN_FAILED=0
         _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"; _GEN_NAME=""
         current_stack=$(cat -- "$_GEN_DIR/stack")
