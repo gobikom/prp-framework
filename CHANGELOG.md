@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#412): `--init` and `--update` refuse a `PROJECT.md` symlink (dangling or live) with exit 1, the link and its target unchanged and no temp files left behind. Stricter by design: before, the run replaced the link silently.
+
 ## [3.0.3] — 2026-12-17
 
 ### Fixed
