@@ -1778,7 +1778,9 @@ x_l6_lint() {
   awk '
   function strip_arith(s,    p, depth, i, c, n) {
     # remove each $(( ... )) arithmetic segment so its parens do not count
-    while ((p = index(s, "$((")) > 0) {
+    while (1) {
+      p = index(s, "$((")
+      if (p == 0) break
       n = length(s); depth = 2; i = p + 3
       while (i <= n && depth > 0) {
         c = substr(s, i, 1)
@@ -1859,6 +1861,7 @@ x_l6_lint() {
       e = find_cmd(s)
       if (e == 0) break
       rest = substr(s, e)
+      rest = strip_arith(rest)
       n = split(rest, toks, /[ \t]+/)
       pos = pos + e - 1
       if (walk(toks, n)) { print NR ":" line; bad = 1; break }
@@ -1939,6 +1942,24 @@ entry_pkg() {
   fc_clean
 }
 
+@test "X-B74: stored Exports block with no blank line after the heading is kept in full on a failed package.json read (#419)" {
+  entry_pkg
+  # remove the blank line immediately after the ## Exports heading
+  local before
+  before=$(sed -n '/^## Exports$/,/^<!-- AUTO-GEN:END -->$/p' PROJECT.md)
+  printf '%s\n' "$before" > "$BATS_TEST_TMPDIR/exports-before.txt"
+  sed -i '/^## Exports$/ { n; /^$/d; }' PROJECT.md
+  grep -qxF -- '### npm Scripts' PROJECT.md
+  echo '{"main":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"kept the existing Exports section unchanged"* ]]
+  grep -qxF -- '### npm Scripts' PROJECT.md
+  grep -qF -- 'npm run build' PROJECT.md
+  fc_clean
+}
+
 @test "X-B73: a Stack-only grep failure does not freeze Entry points/Exports" {
   entry_pkg
   local real; real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shim"
@@ -1983,6 +2004,11 @@ SH
   printf 'x=$(head -n "$((n))" "$e")\n' > "$d/bad7b2"
   if x_l6_lint "$d/bad7b1" > /dev/null; then false; fi
   if x_l6_lint "$d/bad7b2" > /dev/null; then false; fi
+  # unquoted multi-token arithmetic: the walk must not stop at the ) of $(( ... ))
+  printf 'tail -n +$((b + 1)) "$e"\n' > "$d/bad7b3"
+  printf 'x=$(head -n $(( n )) "$e")\n' > "$d/bad7b4"
+  if x_l6_lint "$d/bad7b3" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad7b4" > /dev/null; then false; fi
   # #419: unquoted $f and ${f} are operands too
   printf 'cat $f\n' > "$d/bad7c1"
   printf 'cat ${f}\n' > "$d/bad7c2"

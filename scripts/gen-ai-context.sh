@@ -869,7 +869,7 @@ _build_project_md() {
         exports_n=$(grep -c '^## Exports$' <<< "$old_block") || true
         old_exports=""
         if [ "$exports_n" = 1 ]; then
-            old_exports=$(sed -n '/^## Exports$/,$p' <<< "$old_block" | sed '1,2d;$d')
+            old_exports=$(sed -n '/^## Exports$/,$p' <<< "$old_block" | sed '$d' | sed '1d' | sed '1{/^$/d}')
         fi
         if [ -n "$old_exports" ] && [ "$old_exports" != "(auto-generated from code — endpoints, public functions, CLI commands)" ]; then
             exports=$old_exports
