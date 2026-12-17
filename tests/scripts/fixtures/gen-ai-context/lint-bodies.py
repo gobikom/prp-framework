@@ -16,7 +16,7 @@ GENERATORS = ("detect_stack", "detect_entry_points", "generate_context_map", "de
 ALLOW = {
     "emit_s", "emit_line", "emit_code", "first_dir", "first_file", "head_lines",
     "parse_records", "one_line", "trim_ws", "stack_scan", "stack_has", "local", "return",
-    "[", "[[", "read", "true", "false", "continue", "break", "log_warn", "log_warn_always",
+    "[", "[[", "read", "true", "false", "continue", "break", "log_warn_always",
     "log_warn_inert", ":",
 }
 PRE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}

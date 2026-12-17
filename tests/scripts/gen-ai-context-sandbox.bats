@@ -1329,3 +1329,75 @@ SH
   [ ! -s stderr.log ]
   grep -q 'Updated AUTO-GEN' stdout.log
 }
+
+# ─── #367 R1 fixes: find failures warn under --quiet; dash-named dirs are paths ───
+
+@test "X-R1: a failed find warns even under --init --quiet (unreadable dir grep excludes by name)" {
+  skip_root
+  mkdir -p lib/dist
+  echo 'x=1' > lib/a.py
+  chmod 000 lib/dist
+  GEN --init --quiet >stdout.log 2>stderr.log
+  chmod 755 lib/dist
+  grep -q "could not scan 'lib/'" stderr.log
+}
+
+# a find that exits 2 when its first argument is $SHIM_PATTERN, else the real find
+find_shim() {
+  local real_find
+  real_find=$(command -v find)
+  mkdir -p .shim-bin
+  cat > .shim-bin/find <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = "\${SHIM_PATTERN:-}" ]; then echo "find: '\$1': Permission denied" >&2; exit 2; fi
+exec "$real_find" "\$@"
+SH
+  chmod +x .shim-bin/find
+  export PATH="$PWD/.shim-bin:$PATH"
+}
+
+@test "X-R2: a failed context-map find keeps the stored block (--update), also under --quiet" {
+  mkdir -p svc
+  echo 'x=1' > svc/a.py
+  GEN --init >/dev/null 2>&1
+  cp PROJECT.md before.md
+  mkdir -p newsvc
+  echo 'x=1' > newsvc/a.py
+  printf '@app.get("/changed")\n' > changed.py   # a rewrite would show this route
+  find_shim
+  SHIM_PATTERN=newsvc GEN --update --quiet >stdout.log 2>stderr.log
+  cmp before.md PROJECT.md
+  grep -q "could not scan 'newsvc/'" stderr.log
+}
+
+@test "X-R3: a failed java find keeps the stored block (--update)" {
+  mkdir -p src/main/java
+  echo 'class Main {}' > src/main/java/Main.java
+  GEN --init >/dev/null 2>&1
+  cp PROJECT.md before.md
+  printf '@app.get("/changed")\n' > changed.py   # a rewrite would show this route
+  find_shim
+  SHIM_PATTERN=src/main/java GEN --update >stdout.log 2>stderr.log
+  cmp before.md PROJECT.md
+  grep -q "could not scan 'src/main/java/'" stderr.log
+}
+
+@test "X-R4: a dir named -x is scanned as a path; --update still refreshes the block" {
+  mkdir -- -x
+  echo 'x=1' > ./-x/m.py
+  GEN --init >/dev/null 2>&1
+  mkdir newsvc
+  echo 'x=1' > newsvc/a.py
+  GEN --update >stdout.log 2>stderr.log
+  ! grep -q 'could not' stderr.log
+  grep -q '^| newsvc | `newsvc/` |' PROJECT.md
+  grep -q '^| -x | `-x/` |' PROJECT.md
+}
+
+@test "X-R5: lint rejects log_warn (quiet-suppressed) inside a generator body" {
+  local f="$TEST_TMPDIR/body"
+  printf '%s\n' '    log_warn "x"' > "$f"
+  run python3 -I "$FX/lint-bodies.py" --body "$f"
+  [ "$status" -eq 1 ]
+  grep -q "command word 'log_warn'" <<< "$output"
+}

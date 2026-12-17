@@ -227,18 +227,20 @@ scan_dir() { # DIR -> rc 2 + warning when DIR exists but cannot be listed/entere
     return 2
 }
 
-scan_find() { # DEPTH DIR NAME... -> first matching file under DIR (prunes .sandbox-*); rc 2 + log_warn on failure
-    local depth=$1 d=$2 expr=() n rc=0 out err first
+scan_find() { # DEPTH DIR NAME... -> first matching file under DIR (prunes .sandbox-*); rc 2 + log_warn_always on failure
+    local depth=$1 d=$2 expr=() n rc=0 out err first fd
     shift 2
+    fd=$d
+    case $d in -*) fd=./$d ;; esac   # a dir named -x is a path, never a find option
     for n in "$@"; do
         if [ "${#expr[@]}" -gt 0 ]; then expr+=(-o); fi
         expr+=(-name "$n")
     done
-    out=$(find "$d" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>/dev/null) || rc=$?
+    out=$(find "$fd" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>/dev/null) || rc=$?
     if [ "$rc" -ne 0 ]; then
-        err=$(find "$d" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>&1 >/dev/null) || true
+        err=$(find "$fd" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>&1 >/dev/null) || true
         first=$(_first_line "$err")
-        log_warn "could not scan '${d}/' (find failed)${first:+: $first}"
+        log_warn_always "could not scan '${d}/' (find failed)${first:+: $first}"
         return 2
     fi
     printf '%s\n' "$out"
