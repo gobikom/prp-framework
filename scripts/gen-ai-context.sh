@@ -70,18 +70,45 @@ _mb_strip() {
         -e $'s/\363\240\200[\240-\277]/ /g' \
         -e $'s/\363\240\201[\200-\277]/ /g'
 }
+# _utf8_clean drops bytes that are not valid UTF-8 (a lone 0x80-0x9F byte is an 8-bit
+# C1 control on some terminals). Valid UTF-8, Thai included, passes unchanged. iconv -c
+# exits 1 when it dropped something, which is the normal case here, so its status is
+# not an error; its presence and behaviour are proven by the self-test below.
+_utf8_clean() { iconv -f UTF-8 -t UTF-8 -c 2>/dev/null || :; }
 one_line() {
-    printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ' | _mb_strip
+    printf '%s' "$1" | _utf8_clean | LC_ALL=C tr '\000-\037\177' ' ' | _mb_strip
 }
 term_clean() { one_line "$1"; }
-emit_line() { printf '%s\n' "$(one_line "$1")"; }
+# Invariant (#367 R1): no line a DATA sink writes (emit_line, emit_code) starts with '<!--'
+# (marker text is matched at column 1); only emit_s, which prints constants, may.
+emit_line() {
+    local s
+    s=$(one_line "$1")
+    case "$s" in '<!--'*) s=" $s" ;; esac
+    printf '%s\n' "$s"
+}
 emit_code() {
     local s=$1 cr=""
     case "$s" in *$'\r') cr=$'\r'; s=${s%$'\r'} ;; esac
-    s=$(printf '%s' "$s" | LC_ALL=C tr '\000-\010\012-\037\177' ' ' | _mb_strip)
+    s=$(printf '%s' "$s" | _utf8_clean | LC_ALL=C tr '\000-\010\012-\037\177' ' ' | _mb_strip)
+    # A route line starts with a scanned file name: keep a marker-shaped name off column 1
+    # (autogen_span/autogen_begin_count match the marker there). Only hostile input changes.
+    case "$s" in '<!--'*) s=" $s" ;; esac
     printf '%s%s\n' "$s" "$cr"
 }
 emit_s() { printf '%s\n' "$1"; }
+
+# Self-test: the sanitizers must work before anything is written. A missing or broken
+# iconv/sed/tr would otherwise blank every line and still exit 0.
+_sanitizer_selftest() {
+    local got
+    got=$(one_line $'a\001b\342\200\256c\233d') || got=""
+    [ "$got" = "a b cd" ] || {
+        printf 'ERROR: output sanitizer self-test failed (need iconv, sed, tr); nothing written\n' >&2
+        exit 1
+    }
+}
+_sanitizer_selftest
 
 # Log helpers: data is printed with %s after term_clean, colours are format
 # arguments. Invariant W (r4 of #245): every warning reaches stderr because the

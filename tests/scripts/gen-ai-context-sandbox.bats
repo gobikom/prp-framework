@@ -982,7 +982,7 @@ no_raw_ctl() { # FILE
   [[ "$clean" != *$'\033'* ]] && [[ "$clean" != *$'\a'* ]]
 }
 # `! grep` in the middle of a test never fails it (errexit ignores a negated command); absent() does
-absent() { ! grep "$@"; }
+absent() { local rc=0; grep "$@" || rc=$?; [ "$rc" -eq 1 ]; }  # rc 2 (missing file/bad pattern) is a failure, not "absent"
 skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 is still readable"; fi; }
 
 @test "X-B1: dir name with LF + END marker is one Context Map row; END/BEGIN count 1" {
@@ -1071,7 +1071,10 @@ skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 
 }
 
 @test "X-B16 G-GOLDEN: valid input is byte-identical to the origin/main goldens (init, update, check, check --quiet)" {
-  if ! grep --version 2>/dev/null | head -1 | grep -q 'GNU grep'; then skip "goldens were generated with GNU grep"; fi
+  if ! grep --version 2>/dev/null | head -1 | grep -q 'GNU grep'; then
+    [ -z "${CI:-}" ] || { echo "CI runner has no GNU grep: the I-SAME goldens cannot run" >&2; return 1; }
+    skip "goldens were generated with GNU grep"
+  fi
   local work="$TEST_TMPDIR/gold" out="$TEST_TMPDIR/goldout"
   mkdir -p "$work" "$out"
   LC_ALL=C bash "$FX/make-goldens.sh" "$REPO_ROOT/scripts/gen-ai-context.sh" "$out" "$REPO_ROOT/templates" "$work"
@@ -1104,7 +1107,7 @@ skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 
 @test "X-B18b: bidi/zero-width/BOM/tag characters become a space" {
   local v
   v=$'a\xe2\x80\xaeb\xe2\x80\x8bc\xef\xbb\xbfd\xe2\x81\xa6e\xc2\xadf\xf3\xa0\x80\x81g\xf3\xa0\x80\xa1h'
-  [ "$(source <(sed -n '/^_mb_strip()/,/^}/p;/^one_line()/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh"); one_line "$v")" = "a b c d e f g h" ]
+  [ "$(source <(sed -n '/^_mb_strip()/,/^}/p;/^_utf8_clean()/p;/^one_line()/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh"); one_line "$v")" = "a b c d e f g h" ]
 }
 
 @test "X-B18c: Thai names are byte-identical" {
@@ -1128,6 +1131,7 @@ skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 
   echo 'x=1' > $'f\033]0;x\a/a.py'
   GEN --init >/dev/null 2>&1
   run GEN --check
+  [ "$status" -eq 0 ]
   absent -q 'not in Context Map' <<< "$output"
 }
 
@@ -1143,11 +1147,77 @@ skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 
 @test "X-L3b: no echo -e, and colour variables only as log_c's first argument or in the log helpers" {
   local script="$REPO_ROOT/scripts/gen-ai-context.sh"
   absent -nE '^[^#]*echo -e' "$script"
+  [ -r "$script" ]
   local stray
   stray=$(grep -nE '\$\{?(RED|GREEN|YELLOW|NC)\}?' "$script" \
     | grep -vE '^[0-9]+:\s*(log_c\(\)|log_ok\(\)|log_warn\(\)|log_warn_always\(\)|log_err\(\)|log_fatal\(\))' \
     | grep -vE 'log_c "\$(RED|GREEN|YELLOW)" ' || true)
   [ -z "$stray" ] || { echo "$stray" >&2; return 1; }
+}
+
+@test "X-B35a: route file name that is an AUTO-GEN BEGIN marker cannot reach column 1" {
+  printf '@app.get("/x")\n' > $'<!-- AUTO-GEN:BEGIN x.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  absent -q 'extra AUTO-GEN' <<< "$output"
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B35b: directory named like an AUTO-GEN END marker cannot reach column 1" {
+  mkdir -p '<!-- AUTO-GEN:END -->'
+  echo 'x=1' > '<!-- AUTO-GEN:END -->/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B36: lone 8-bit C1 bytes never reach PROJECT.md or the terminal" {
+  mkdir -p $'c\233]52;c;x\235'
+  echo 'x=1' > $'c\233]52;c;x\235/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  GEN --check >stdout.log 2>stderr.log
+  [ -s PROJECT.md ]
+  [ "$(n_begin)" -eq 1 ]
+  absent -qaP '\x9b|\x9d' PROJECT.md stdout.log stderr.log
+}
+
+@test "X-B37: a Thai-named file is preserved byte-identically" {
+  mkdir -p src
+  printf '@app.get("/t")\n' > 'src/ทดสอบ.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  grep -qF 'ทดสอบ.py' PROJECT.md
+  [ "$(n_begin)" -eq 1 ]
+}
+
+@test "X-B38: a failing iconv stops the script with the self-test error and leaves PROJECT.md untouched" {
+  GEN --init >/dev/null 2>&1
+  cp PROJECT.md before.md
+  mkdir -p shim
+  printf '#!/bin/sh\nexit 3\n' > shim/iconv
+  chmod +x shim/iconv
+  echo 'x=1' > newdir.py
+  PATH="$PWD/shim:$PATH" run GEN --update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sanitizer self-test failed"* ]]
+  cmp -s PROJECT.md before.md
 }
 
 @test "X-L4: no bash-4-only syntax in the script" {
