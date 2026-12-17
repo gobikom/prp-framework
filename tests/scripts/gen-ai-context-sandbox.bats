@@ -271,16 +271,18 @@ PRE
   # pin case/[[ ]]/perl/rg or indirected matchers — the invariant itself is
   # the plan's; this test only guards its grep/sed/awk surface.
   local script="$REPO_ROOT/scripts/gen-ai-context.sh"
-  local s1 e1 s2 e2
+  local s1 e1 s2 e2 s3 e3
+  s3=$(grep -n '^autogen_inner_marker() {' "$script" | cut -d: -f1)
+  e3=$(awk -v s="$s3" 'NR>s && /^}/{print NR; exit}' "$script")
   s1=$(grep -n '^autogen_span() {' "$script" | cut -d: -f1)
   e1=$(awk -v s="$s1" 'NR>s && /^}/{print NR; exit}' "$script")
   s2=$(grep -n '^autogen_begin_count() {' "$script" | cut -d: -f1)
   e2=$(awk -v s="$s2" 'NR>s && /^}/{print NR; exit}' "$script")
-  [ -n "$s1" ] && [ -n "$e1" ] && [ -n "$s2" ] && [ -n "$e2" ]
+  [ -n "$s1" ] && [ -n "$e1" ] && [ -n "$s2" ] && [ -n "$e2" ] && [ -n "$s3" ] && [ -n "$e3" ]
   local bad=0 ln
   while IFS= read -r ln; do
     [ -n "$ln" ] || continue
-    if ! { [ "$ln" -ge "$s1" ] && [ "$ln" -le "$e1" ]; } && ! { [ "$ln" -ge "$s2" ] && [ "$ln" -le "$e2" ]; }; then
+    if ! { [ "$ln" -ge "$s1" ] && [ "$ln" -le "$e1" ]; } && ! { [ "$ln" -ge "$s2" ] && [ "$ln" -le "$e2" ]; } && ! { [ "$ln" -ge "$s3" ] && [ "$ln" -le "$e3" ]; }; then
       echo "raw AUTO-GEN match outside the helpers at line $ln"
       bad=1
     fi
@@ -965,4 +967,592 @@ SH
   grep -qF '`a[b/`' PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
+}
+# ─── #367: one chokepoint per defect family (I-SINK / I-READ / I-SAME) ───
+
+GEN() { bash "$REPO_ROOT/scripts/gen-ai-context.sh" "$@"; }
+FX="$BATS_TEST_DIRNAME/fixtures/gen-ai-context"
+ENDLINE='<!-- AUTO-GEN:END -->'
+
+# count lines that are exactly the marker / start with BEGIN at column 1
+n_end() { grep -c '^<!-- AUTO-GEN:END -->$' PROJECT.md || true; }
+n_begin() { grep -c '^<!-- AUTO-GEN:BEGIN' PROJECT.md || true; }
+# stderr with the script's own colour sequences removed has no ESC and no BEL
+no_raw_ctl() { # FILE
+  local clean
+  clean=$(sed $'s/\033\\[[0-9;]*m//g' "$1")
+  [[ "$clean" != *$'\033'* ]] && [[ "$clean" != *$'\a'* ]]
+}
+# `! grep` in the middle of a test never fails it (errexit ignores a negated command); absent() does
+absent() { local rc=0; grep "$@" || rc=$?; [ "$rc" -eq 1 ]; }  # rc 2 (missing file/bad pattern) is a failure, not "absent"
+skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 is still readable"; fi; }
+
+@test "X-B1: dir name with LF + END marker is one Context Map row; END/BEGIN count 1" {
+  mkdir -p $'d\n<!-- AUTO-GEN:END -->'
+  echo 'x=1' > $'d\n<!-- AUTO-GEN:END -->/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(grep -c '^| d <!-- AUTO-GEN:END --> | ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B2: ESC/BEL dir name never reaches stderr raw; --quiet is silent about it" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p $'tt\033]0;owned\a\033[2Jx'
+  echo 'x=1' > $'tt\033]0;owned\a\033[2Jx/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  grep -q 'not in Context Map' stderr.log
+  no_raw_ctl stderr.log
+  no_raw_ctl stdout.log
+  GEN --check --quiet >stdout.log 2>stderr.log || true
+  absent -q 'not in Context Map' stderr.log
+  no_raw_ctl stderr.log
+}
+
+@test "X-B2b: dir name with LF keeps each warning on one stderr line" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p $'nn\nsecond line'
+  echo 'x=1' > $'nn\nsecond line/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  [ "$(grep -c "not in Context Map" stderr.log)" -eq 1 ]
+  grep -q "^  .*Directory 'nn second line/' not in Context Map" stderr.log
+}
+
+@test "X-B3: executable bin/ name with LF + END marker: CLI Commands and Entry points stay one line each" {
+  mkdir -p bin
+  printf '#!/bin/sh\n' > $'bin/b\n<!-- AUTO-GEN:END -->'
+  chmod +x $'bin/b\n<!-- AUTO-GEN:END -->'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  [ "$(grep -c '^- `b <!-- AUTO-GEN:END -->`$' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^- \*\*Entry points:\*\* ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B4: cmd/, src/bin/ and */__main__.py names cannot forge a heading" {
+  mkdir -p $'cmd/c\n## Forged' $'src/bin' $'p\n## F'
+  echo 'package main' > $'cmd/c\n## Forged/main.go'
+  echo 'fn main(){}' > $'src/bin/r\n## F.rs'
+  : > $'p\n## F/__main__.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  absent -qE '^## (Forged|F)' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B6: ESC in a route content line is stripped" {
+  printf '@app.get("/x\033]0;t\007")\n' > r.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -q '^r.py:1:@app.get("/x' PROJECT.md
+  absent -q $'\033' PROJECT.md
+  absent -q $'\a' PROJECT.md
+}
+
+@test "X-B7: package.json main / scripts.start / engines.node with LF+END+ESC stay one line" {
+  local bs='\' v
+  v="x\\n<!-- AUTO-GEN:END -->\\n## Forged${bs}u001b]0;t${bs}u0007"
+  printf '{"main":"%s","scripts":{"start":"%s"},"engines":{"node":"%s"}}\n' "$v" "$v" "$v" > package.json
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ "$(n_end)" -eq 1 ]
+  absent -q '^## Forged' PROJECT.md
+  absent -q $'\033' PROJECT.md
+  absent -q $'\a' PROJECT.md
+  [ "$(grep -c '^- \*\*Stack:\*\* ' PROJECT.md)" -eq 1 ]
+  [ "$(grep -c '^- \*\*Entry points:\*\* ' PROJECT.md)" -eq 1 ]
+}
+
+@test "X-B8: pyproject [project.scripts] key with ESC is stripped" {
+  printf '[project.scripts]\nfo\033o = "a:b"\n' > pyproject.toml
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -q 'pyproject.toml → fo o' PROJECT.md
+  absent -q $'\033' PROJECT.md
+}
+
+@test "X-B16 G-GOLDEN: valid input is byte-identical to the origin/main goldens (init, update, check, check --quiet)" {
+  if ! grep --version 2>/dev/null | head -1 | grep -q 'GNU grep'; then
+    [ -z "${CI:-}" ] || { echo "CI runner has no GNU grep: the I-SAME goldens cannot run" >&2; return 1; }
+    skip "goldens were generated with GNU grep"
+  fi
+  local work="$TEST_TMPDIR/gold" out="$TEST_TMPDIR/goldout"
+  mkdir -p "$work" "$out"
+  LC_ALL=C bash "$FX/make-goldens.sh" "$REPO_ROOT/scripts/gen-ai-context.sh" "$out" "$REPO_ROOT/templates" "$work"
+  local f bad=0
+  for f in "$FX"/golden-*; do
+    cmp -s "$f" "$out/$(basename "$f")" || { echo "DIFF $(basename "$f")" >&2; diff "$f" "$out/$(basename "$f")" >&2 || true; bad=1; }
+  done
+  [ "$bad" -eq 0 ]
+}
+
+@test "X-B17: dir named with literal backslash text is shown literally, no ESC" {
+  GEN --init >/dev/null 2>&1
+  mkdir -p 'a\033[2Jb'
+  echo 'x=1' > 'a\033[2Jb/a.py'
+  GEN --check >stdout.log 2>stderr.log || true
+  grep -qF 'a\033[2Jb/' stderr.log
+  no_raw_ctl stderr.log
+}
+
+@test "X-B18: C1 and line/paragraph separators in a value become a space" {
+  local v
+  v=$'x\xc2\x85y\xc2\x9bz\xe2\x80\xa8p\xe2\x80\xa9q'
+  mkdir -p "$v"
+  echo 'x=1' > "$v/a.py"
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qF '| x y z p q |' PROJECT.md
+}
+
+@test "X-B18b: bidi/zero-width/BOM/tag characters become a space" {
+  local v
+  v=$'a\xe2\x80\xaeb\xe2\x80\x8bc\xef\xbb\xbfd\xe2\x81\xa6e\xc2\xadf\xf3\xa0\x80\x81g\xf3\xa0\x80\xa1h'
+  [ "$(source <(sed -n '/^_mb_strip()/,/^}/p;/^_utf8_clean()/,/^}/p;/^one_line()/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh"); one_line "$v")" = "a b c d e f g h" ]
+}
+
+@test "X-B18c: Thai names are byte-identical" {
+  mkdir -p 'ไทย'
+  echo 'x=1' > 'ไทย/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qF '| ไทย | `ไทย/` |' PROJECT.md
+}
+
+@test "X-B19: route content keeps TAB and a trailing CR" {
+  printf '@app.get("/a\tb")\r\n' > t.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  grep -qP '^t.py:1:@app.get\("/a\tb"\)\r$' PROJECT.md
+}
+
+@test "X-B20: --check right after --update does not report LF/ESC dirs missing" {
+  mkdir -p $'e\n<!-- AUTO-GEN:END -->' $'f\033]0;x\a'
+  echo 'x=1' > $'e\n<!-- AUTO-GEN:END -->/a.py'
+  echo 'x=1' > $'f\033]0;x\a/a.py'
+  GEN --init >/dev/null 2>&1
+  run GEN --check
+  [ "$status" -eq 0 ]
+  absent -q 'not in Context Map' <<< "$output"
+}
+
+@test "X-B21: project dir name with LF gives one-line title text on --init" {
+  local d="$TEST_TMPDIR/proj"$'\n''## Forged'
+  mkdir -p "$d/.prp"
+  cp -r "$REPO_ROOT/templates" "$d/.prp/templates"
+  ( cd "$d" && git init -q . && GEN --init >/dev/null 2>&1 )
+  absent -q '^## Forged' "$d/PROJECT.md"
+  grep -q 'proj ## Forged' "$d/PROJECT.md"
+}
+
+@test "X-L3b: no echo -e, and colour variables only as log_c's first argument or in the log helpers" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh"
+  absent -nE '^[^#]*echo -e' "$script"
+  [ -r "$script" ]
+  local stray
+  stray=$(grep -nE '\$\{?(RED|GREEN|YELLOW|NC)\}?' "$script" \
+    | grep -vE '^[0-9]+:\s*(log_c\(\)|log_ok\(\)|log_warn\(\)|log_warn_always\(\)|log_err\(\)|log_fatal\(\))' \
+    | grep -vE 'log_c "\$(RED|GREEN|YELLOW)" ' || true)
+  [ -z "$stray" ] || { echo "$stray" >&2; return 1; }
+}
+
+@test "X-B35a: route file name that is an AUTO-GEN BEGIN marker cannot reach column 1" {
+  printf '@app.get("/x")\n' > $'<!-- AUTO-GEN:BEGIN x.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  absent -q 'extra AUTO-GEN' <<< "$output"
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B35b: directory named like an AUTO-GEN END marker cannot reach column 1" {
+  mkdir -p '<!-- AUTO-GEN:END -->'
+  echo 'x=1' > '<!-- AUTO-GEN:END -->/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  [ "$(n_begin)" -eq 1 ]
+  [ "$(n_end)" -eq 1 ]
+}
+
+# Every byte-level assertion below runs under LC_ALL=C and reads `od` output, never a grep
+# under the caller's locale (a UTF-8 locale would make a byte-range grep vacuous).
+obytes() { LC_ALL=C od -An -v -tx1 -w1 "$1" | LC_ALL=C tr -d ' '; }  # one hex byte per line
+
+@test "X-B36: lone 8-bit C1 bytes never reach PROJECT.md or the terminal" {
+  export LC_ALL=C
+  mkdir -p $'c\233]52;c;x\235'
+  echo 'x=1' > $'c\233]52;c;x\235/a.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  GEN --check >stdout.log 2>stderr.log
+  [ -s PROJECT.md ]
+  [ "$(n_begin)" -eq 1 ]
+  local f
+  for f in PROJECT.md stdout.log stderr.log; do
+    # a raw 0x9B/0x9D byte is invalid UTF-8 (strict iconv refuses it); a C1 CHARACTER is c2 80-9f
+    iconv -f UTF-8 -t UTF-8 "$f" > /dev/null
+    absent -qaP '\xc2[\x80-\x9f]' "$f"
+  done
+  [ -s PROJECT.md ] && grep -qF '`c' PROJECT.md
+}
+
+@test "X-B37: a Thai-named file is preserved byte-identically" {
+  mkdir -p src
+  printf '@app.get("/t")\n' > 'src/ทดสอบ.py'
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  grep -qF 'ทดสอบ.py' PROJECT.md
+  [ "$(n_begin)" -eq 1 ]
+}
+
+@test "X-B38: a failing iconv stops the script with the self-test error and leaves PROJECT.md untouched" {
+  GEN --init >/dev/null 2>&1
+  cp PROJECT.md before.md
+  mkdir -p shim
+  printf '#!/bin/sh\nexit 3\n' > shim/iconv
+  chmod +x shim/iconv
+  echo 'x=1' > newdir.py
+  PATH="$PWD/shim:$PATH" run GEN --update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sanitizer self-test failed"* ]]
+  cmp -s PROJECT.md before.md
+}
+
+# ─── #367: sanitising sinks (I-SAN) and the final validator (I-VAL) ───
+
+# fc_shim NAME: a shim for the tool NAME that fails (rc 2) only when its STDIN contains FAILHERE
+# (input-selected, never by call count) and otherwise passes the bytes through to the real tool.
+fc_shim() {
+  local real
+  real=$(command -v "$1")
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat > "$BATS_TEST_TMPDIR/shim/$1" <<SH
+#!/bin/sh
+t=\$(mktemp "$BATS_TEST_TMPDIR/shim/in.XXXXXX") || exit 3
+cat > "\$t"
+if grep -q FAILHERE "\$t"; then rm -f "\$t"; exit 2; fi
+"$real" "\$@" < "\$t"; rc=\$?
+rm -f "\$t"
+exit \$rc
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shim/$1"
+}
+
+# fc_new: a fresh repo with a valid PROJECT.md; prints its path
+fc_new() {
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/fc.XXXXXX")
+  ( cd "$d" && git init -q . && mkdir -p .prp src && cp -r "$REPO_ROOT/templates" .prp/templates \
+      && echo 'x=1' > src/a.py && GEN --init >/dev/null 2>&1 )
+  printf '%s' "$d"
+}
+
+# fc_fixture GEN: add input that only generator GEN reads, with FAILHERE in the data
+fc_fixture() {
+  case "$1" in
+    stack)  echo '{"engines":{"node":"FAILHERE"}}' > package.json ;;
+    entry)  mkdir -p cmd/FAILHERE; echo 'package main' > cmd/FAILHERE/main.go ;;
+    map)    mkdir -p FAILHERE; echo 'x=1' > FAILHERE/a.py ;;
+    routes) echo '@app.get("/x")' > FAILHERE.py ;;
+    npm)    echo '{"scripts":{"FAILHERE":"x"}}' > package.json ;;
+  esac
+}
+
+@test "X-B38b: iconv that fails at runtime on one input, per generator: rc 1, PROJECT.md byte-identical, no temp file, error names the generator" {
+  export LC_ALL=C
+  fc_shim iconv
+  local g d name
+  for g in stack:Stack entry:"Entry points" map:"Context Map" routes:Exports npm:Exports; do
+    name=${g#*:}; g=${g%%:*}
+    d=$(fc_new); cd "$d"
+    cp PROJECT.md before.md
+    fc_fixture "$g"
+    PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update
+    echo "# $g: status=$status output=$output" >&2
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"sanitizer failed while generating $name"* ]]
+    cmp -s PROJECT.md before.md
+    [ -z "$(ls PROJECT.md.tmp.* 2>/dev/null)" ]
+  done
+}
+
+@test "X-B39: tr that fails at runtime on one input, per generator: same outcome as an iconv failure" {
+  export LC_ALL=C
+  fc_shim tr
+  local g d name
+  for g in stack:Stack entry:"Entry points" map:"Context Map" routes:Exports npm:Exports; do
+    name=${g#*:}; g=${g%%:*}
+    d=$(fc_new); cd "$d"
+    cp PROJECT.md before.md
+    fc_fixture "$g"
+    PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update
+    echo "# $g: status=$status output=$output" >&2
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"sanitizer failed while generating $name"* ]]
+    cmp -s PROJECT.md before.md
+    [ -z "$(ls PROJECT.md.tmp.* 2>/dev/null)" ]
+  done
+}
+
+@test "X-B39b: the --check path refuses when a sink fails (no empty pattern reaches grep)" {
+  export LC_ALL=C
+  fc_shim iconv
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"engines":{"node":"FAILHERE"}}' > package.json
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sanitizer failed"* ]]
+  mkdir -p FAILHERE; echo 'x=1' > FAILHERE/a.py; rm package.json
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sanitizer failed"* ]]
+}
+
+@test "X-B40: each validator arm (a)-(e) refuses: rc 1, the check is named, PROJECT.md byte-identical, no temp file" {
+  export LC_ALL=C
+  local arm
+  GEN --init >/dev/null 2>&1
+  cp PROJECT.md before.md
+  for arm in a b c d e; do
+    GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_CORRUPT=$arm run GEN --update
+    echo "# arm $arm: status=$status output=$output" >&2
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"failed check ($arm)"* ]]
+    cmp -s PROJECT.md before.md
+    [ -z "$(ls PROJECT.md.tmp.* 2>/dev/null)" ]
+  done
+}
+
+@test "X-B40b: the test hook is inert without GEN_AI_CONTEXT_TEST=1, and an unknown arm does nothing" {
+  export LC_ALL=C
+  GEN --init >/dev/null 2>&1
+  GEN_AI_CONTEXT_TEST_CORRUPT=a run GEN --update
+  [ "$status" -eq 0 ]
+  GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_CORRUPT=zzz run GEN --update
+  [ "$status" -eq 0 ]
+  GEN_AI_CONTEXT_TEST=yes GEN_AI_CONTEXT_TEST_CORRUPT=a run GEN --update
+  [ "$status" -eq 0 ]
+}
+
+@test "X-B41: names with 0xF5, 0xC0 and an encoded surrogate never reach PROJECT.md; strict UTF-8 passes" {
+  export LC_ALL=C
+  local n
+  for n in $'d\365x' $'d\300x' $'d\355\240\200x'; do
+    mkdir -p "$n"; echo 'x=1' > "$n/a.py"
+  done
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  obytes PROJECT.md > bytes.all
+  absent -qxE 'f5|c0' bytes.all
+  iconv -f UTF-8 -t UTF-8 PROJECT.md > /dev/null
+  [ "$(n_begin)" -eq 1 ]
+}
+
+@test "X-B42: Thai, emoji and accented Latin directory names are preserved byte-identically" {
+  export LC_ALL=C
+  local n
+  for n in 'ไทย' $'\360\237\230\200' 'café'; do
+    mkdir -p "$n"; echo 'x=1' > "$n/a.py"
+  done
+  run GEN --init
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  run GEN --check
+  [ "$status" -eq 0 ]
+  grep -qF '| ไทย | `ไทย/` |' PROJECT.md
+  grep -qF '| café | `café/` |' PROJECT.md
+  grep -qF "| $(printf '\360\237\230\200') |" PROJECT.md
+}
+
+@test "X-B43: a multi-block PROJECT.md updates the first block and keeps the others byte for byte" {
+  export LC_ALL=C
+  GEN --init >/dev/null 2>&1
+  printf '\n<!-- AUTO-GEN:BEGIN second -->\nkeep me\n<!-- AUTO-GEN:END -->\ntail\n' >> PROJECT.md
+  cp PROJECT.md before.md
+  echo 'x=1' > newdir.py; mkdir -p extra; echo 'x=1' > extra/a.py
+  run GEN --update
+  [ "$status" -eq 0 ]
+  [ "$(n_begin)" -eq 2 ]
+  grep -qx 'keep me' PROJECT.md
+  grep -qF '`extra/`' PROJECT.md
+  [ "$(tail -n 5 PROJECT.md)" = "$(tail -n 5 before.md)" ]
+}
+
+@test "X-B44: ESC and Latin-1 bytes in prose outside the block behave as on origin/main (kept)" {
+  export LC_ALL=C
+  GEN --init >/dev/null 2>&1
+  { printf 'pre \033[1m \351\n'; cat PROJECT.md; printf 'post \033[2m \351\n'; } > new.md
+  mv new.md PROJECT.md
+  run GEN --update
+  [ "$status" -eq 0 ]
+  grep -qaF -- "$(printf 'pre \033[1m \351')" PROJECT.md
+  grep -qaF -- "$(printf 'post \033[2m \351')" PROJECT.md
+}
+
+@test "X-B45: SIGTERM mid-run leaves no PROJECT.md.tmp.* behind" {
+  export LC_ALL=C
+  local real
+  real=$(command -v iconv)
+  mkdir -p "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/started"
+  cat > "$BATS_TEST_TMPDIR/shim/iconv" <<SH
+#!/bin/sh
+t=\$(mktemp "$BATS_TEST_TMPDIR/shim/in.XXXXXX") || exit 3
+cat > "\$t"
+if grep -q SLOWHERE "\$t"; then : > "$BATS_TEST_TMPDIR/started/\$\$"; sleep 2; fi
+"$real" "\$@" < "\$t"; rc=\$?
+rm -f "\$t"
+exit \$rc
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shim/iconv"
+  GEN --init >/dev/null 2>&1
+  echo '{"main":"SLOWHERE.js"}' > package.json   # entry text reaches a sink in the generator, then in the file group
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >/dev/null 2>&1 &
+  local pid=$! i=0
+  while [ "$(ls "$BATS_TEST_TMPDIR/started" | wc -l)" -lt 2 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  [ "$(ls "$BATS_TEST_TMPDIR/started" | wc -l)" -ge 2 ]
+  ls PROJECT.md.tmp.* > /dev/null   # the temp file exists while the run is in flight
+  kill -TERM "$pid"
+  local rc=0; wait "$pid" || rc=$?
+  [ "$rc" -eq 143 ]
+  [ -z "$(ls PROJECT.md.tmp.* 2>/dev/null)" ]
+}
+
+# fc_clean: nothing the script created is left behind
+fc_clean() {
+  [ -z "$(ls PROJECT.md.tmp.* PROJECT.md.init.* 2>/dev/null)" ]
+  [ -z "$(ls -d .PROJECT.md.gen.* 2>/dev/null)" ]
+}
+
+@test "X-B48: --init with a failing sink leaves no PROJECT.md, and a second --init without the fault succeeds" {
+  export LC_ALL=C
+  fc_shim iconv
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/fi.XXXXXX"); cd "$d"
+  git init -q . && mkdir -p .prp src && cp -r "$REPO_ROOT/templates" .prp/templates
+  echo '@app.get("/x")' > FAILHERE.py
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --init < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  fc_clean
+  rm FAILHERE.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ -s PROJECT.md ]
+  [ "$(n_begin)" -eq 1 ]
+  fc_clean
+}
+
+@test "X-B49: a failed stack scan keeps the stored Stack line and exits 0 (behaviour unchanged)" {
+  export LC_ALL=C
+  local d real
+  d=$(fc_new); cd "$d"
+  grep -q '^- \*\*Stack:\*\* ' PROJECT.md
+  sed -i 's/^- \*\*Stack:\*\* .*/- **Stack:** Kept, Line/' PROJECT.md
+  real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shim"
+  printf '#!/bin/sh\ncase "$*" in *"from fastapi"*) echo boom >&2; exit 2;; esac\nexec "%s" "$@"\n' "$real" > "$BATS_TEST_TMPDIR/shim/grep"
+  chmod +x "$BATS_TEST_TMPDIR/shim/grep"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qx -- '- \*\*Stack:\*\* Kept, Line' PROJECT.md
+  [[ "$output" == *"kept the existing Stack line"* ]]
+  fc_clean
+}
+
+@test "X-B50: a quote in engines.node does not abort the run (pure-bash trim, no xargs)" {
+  export LC_ALL=C
+  local d
+  d=$(fc_new); cd "$d"
+  printf '%s\n' '{"engines":{"node":">=18 \"x"}}' > package.json
+  run GEN --update < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qF -- 'Node.js >=18 "x' PROJECT.md
+  fc_clean
+}
+
+mk_markerless() { # DIR: a project whose template has no AUTO-GEN markers
+  mkdir -p "$1/.prp/templates" && cd "$1" && git init -q .
+  printf '# {PROJECT_NAME}\nplain body\n' > .prp/templates/PROJECT.md.tmpl
+}
+
+@test "X-B51: markerless --init template is validated: a control byte is refused, no PROJECT.md" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  printf 'bad \001 line\n' >> .prp/templates/PROJECT.md.tmpl
+  run GEN --init < /dev/null
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  [ -z "$(ls -A | grep 'PROJECT.md\.' || true)" ]
+}
+
+@test "X-B52: markerless --init template with invalid UTF-8 is refused, no PROJECT.md" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  printf 'bad \300 byte\n' >> .prp/templates/PROJECT.md.tmpl
+  run GEN --init < /dev/null
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+}
+
+@test "X-B53: a clean markerless --init template still succeeds, mode 0644" {
+  export LC_ALL=C
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  umask 077
+  run GEN --init < /dev/null
+  [ "$status" -eq 0 ]
+  grep -qF 'plain body' PROJECT.md
+  [ "$(stat -c %a PROJECT.md)" = "644" ]
+}
+
+@test "X-B54: --init with markers creates PROJECT.md with mode 0644" {
+  export LC_ALL=C
+  local d; d=$(fc_new); cd "$d"
+  [ "$(stat -c %a PROJECT.md)" = "644" ]
+  fc_clean
+}
+
+@test "X-B55: --check works in a read-only project directory" {
+  skip_root
+  export LC_ALL=C
+  local d; d=$(fc_new); cd "$d"
+  chmod 555 .
+  run GEN --check < /dev/null
+  chmod 755 .
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  fc_clean
+}
+
+@test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" names
+  names=$(grep -o 'GEN_AI_CONTEXT_TEST[A-Z_]*' "$script" | sort -u | tr '\n' ' ')
+  [ "$names" = "GEN_AI_CONTEXT_TEST GEN_AI_CONTEXT_TEST_CORRUPT " ]
+}
+
+@test "X-L4: no bash-4-only syntax in the script" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh"
+  absent -nE '^[^#]*(declare -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)\}|\|&|;;&|local -[[:space:]]|coproc)' "$script"
 }
