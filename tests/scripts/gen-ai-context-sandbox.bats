@@ -1687,6 +1687,23 @@ stack_pkg() {
   grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
 }
 
+# entry_pkg: repo with a package.json (main + scripts.start/build) and a bin/ tool, initialised, sections stored
+entry_pkg() {
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"main":"dist/index.js","scripts":{"start":"node dist/index.js","build":"tsc"}}' > package.json
+  mkdir -p bin; printf '#!/bin/sh\necho tool\n' > bin/tool; chmod +x bin/tool
+  GEN --update >/dev/null 2>&1
+  grep -qF -- '- **Entry points:** dist/index.js, npm start → node dist/index.js, bin/tool' PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+}
+
+# sect FILE: prints the Entry points line and the Exports section (heading through the END marker)
+sect() {
+  sed -n '/^- \*\*Entry points:\*\* /p' "$1"
+  sed -n '/^## Exports$/,/^<!-- AUTO-GEN:END -->$/p' "$1"
+}
+
 @test "X-B61: unreadable package.json: warning (also --quiet), --update keeps the stored Stack line, --check rc 1" {
   skip_root
   # ed85121: --update rewrote the line to 'Node.js' with no warning; --check rc 1, silent
@@ -1735,6 +1752,150 @@ SH
   [ "$status" -eq 0 ]
   [[ "$output" == *"could not read package.json (grep exit 2)"* ]]
   grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+
+@test "X-B70 K1: unreadable package.json: --update keeps stored Entry points and Exports byte-identical, warns, rc 0" {
+  skip_root
+  entry_pkg
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  chmod 000 package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # mutant self-check: with the keep skipped the stored sections change, so the cmp above is real
+  GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_NOKEEP=1 run GEN --update
+  [ "$status" -eq 0 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/nokeep.sect"
+  if cmp -s "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/nokeep.sect"; then false; fi
+}
+
+@test "X-B71 K2: malformed package.json (jq exit 5): entry points + scripts warnings, both sections kept, rc 0" {
+  entry_pkg
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json entry points (jq exit 5)"* ]]
+  [[ "$output" == *"could not read package.json scripts (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # mutant self-check: with the keep skipped the stored sections change
+  GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_NOKEEP=1 run GEN --update
+  [ "$status" -eq 0 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/nokeep.sect"
+  if cmp -s "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/nokeep.sect"; then false; fi
+}
+
+@test "X-B72 K3: jq fails only on the .scripts read: Exports kept, Entry points regenerated normally" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  echo 'print(1)' > server.py
+  local real; real=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq3"
+  cat > "$BATS_TEST_TMPDIR/shimjq3/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.scripts //'*) exit 5 ;; esac; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq3/jq"
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/before.exports"
+  PATH="$BATS_TEST_TMPDIR/shimjq3:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json scripts (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  [[ "$output" != *"Entry points line unchanged"* ]]
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/after.exports"
+  cmp "$BATS_TEST_TMPDIR/before.exports" "$BATS_TEST_TMPDIR/after.exports"
+  grep -qF -- 'server.py' PROJECT.md
+  if grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md; then false; fi
+}
+
+@test "X-B73 K4: jq fails only on the .main read: Entry points kept, Exports regenerated normally" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  local real; real=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq4"
+  cat > "$BATS_TEST_TMPDIR/shimjq4/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.main'*) exit 5 ;; esac; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq4/jq"
+  PATH="$BATS_TEST_TMPDIR/shimjq4:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json entry points (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" != *"Exports section unchanged"* ]]
+  grep -qxF -- '- **Entry points:** dist/index.js, npm start → node dist/index.js, bin/tool' PROJECT.md
+  grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md
+}
+
+@test "X-B74 K5: failed read with stored Entry/Exports still the template placeholder: fresh output written, warns nothing stored to keep" {
+  local d
+  d=$(fc_new); cd "$d"
+  cp "$REPO_ROOT/templates/PROJECT.md.tmpl" PROJECT.md
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Entry points line to keep"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  grep -qxF -- '- **Entry points:** (none detected)' PROJECT.md
+  grep -qxF -- '(no exports detected — add manually)' PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+}
+
+@test "X-B75 K6: failed read keeps a golden-shape Exports section (API Endpoints fence + CLI + npm) byte-identical" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  GEN --update >/dev/null 2>&1
+  grep -qxF -- '### API Endpoints' PROJECT.md
+  grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  grep -qxF -- '### API Endpoints' PROJECT.md
+  grep -qxF -- '### CLI Commands' PROJECT.md
+  grep -qxF -- '### npm Scripts' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+  [ "$(n_begin)" -eq 1 ]
+}
+
+@test "X-B76 K7: with no read failure --update is unchanged (no keep warnings, repeated run byte-identical)" {
+  entry_pkg
+  GEN --update >/dev/null 2>&1
+  cp PROJECT.md "$BATS_TEST_TMPDIR/run1.md"
+  run GEN --update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"package.json read failed"* ]]
+  cmp "$BATS_TEST_TMPDIR/run1.md" PROJECT.md
+}
+
+@test "X-B77 K8: stored block without a ## Exports heading: failed read writes fresh output and warns, never aborts" {
+  entry_pkg
+  sed -i '/^## Exports$/d' PROJECT.md
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  grep -qxF -- '## Exports' PROJECT.md
+  grep -qF -- '### CLI Commands' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
 }
 
 @test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
@@ -1999,7 +2160,7 @@ EOF
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
   local script="$REPO_ROOT/scripts/gen-ai-context.sh" names
   names=$(grep -o 'GEN_AI_CONTEXT_TEST[A-Z_]*' "$script" | sort -u | tr '\n' ' ')
-  [ "$names" = "GEN_AI_CONTEXT_TEST GEN_AI_CONTEXT_TEST_CORRUPT " ]
+  [ "$names" = "GEN_AI_CONTEXT_TEST GEN_AI_CONTEXT_TEST_CORRUPT GEN_AI_CONTEXT_TEST_NOKEEP " ]
 }
 
 @test "X-L4: no bash-4-only syntax in the script" {
