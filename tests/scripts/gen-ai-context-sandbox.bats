@@ -1771,14 +1771,63 @@ SH
   cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
 }
 
-# x_l6_lint FILE: print every line that passes a variable straight to find/basename/dirname/cat/head/tail/ls
-# without ./, / or -- in front. Script-owned absolute paths are allowed. rc 0 = none found.
+# x_l6_lint FILE (#419 part 1, v3): fail closed, no tokenizer. On every non-comment logical line
+# (backslash continuations joined), at every command word find|basename|dirname|cat|head|tail|ls
+# (word bounds: preceded by line start or a char outside [A-Za-z0-9_-], followed by one), let REST
+# be the rest of the line. If REST contains a `$`, REST must match
+#   ^([ \t]+-[A-Za-z0-9-]+([ \t]+[0-9]+)?)*[ \t]+--([ \t]|$)
+# i.e. only option tokens (each optionally followed by a bare number) before its ` -- `;
+# otherwise the line is a hit: printed as "<lineno>: <line>" (first physical line of the logical
+# line), rc 1. There is no segment splitting, no quote tracking and no owned-name exemption: a
+# quote, redirection, substitution, separator or the `)` of `<(…)` inside REST is a hit.
+# The allow-list compares the WHOLE trimmed logical line (never a substring); each entry has a
+# `# reason:` line. rc 0 = no hits.
 x_l6_lint() {
-  local hits
-  hits=$(grep -nE '\b(find|basename|dirname|cat|head|tail|ls)( -[A-Za-z0-9-]+)* "\$[A-Za-z_{]' "$1" \
-    | grep -vE ' -- "\$' | grep -vE '"\$(PROJECT_DIR|PROJECT_MD|_GEN_DIR)' | grep -vE 'dir=\$\(dirname "\$dir"\)') || return 0
-  printf '%s\n' "$hits"
-  return 1
+  local allow
+  read -r -d '' allow <<'EOF' || true
+# reason: loop variable built from $PROJECT_DIR, absolute
+dir=$(dirname "$dir")
+# reason: $PROJECT_DIR is the resolved absolute project path
+PROJECT_NAME=$(basename "$PROJECT_DIR")
+# reason: the $ before -- is arithmetic
+tail_out=$(tail -n +"$((b + 1))" -- "$file") || return 3
+# reason: operand starts with ./, not a bare variable
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
+# reason: operand starts with ./, not a bare variable
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
+EOF
+  X_L6_ALLOW="$allow" awk '
+BEGIN {
+  n = split(ENVIRON["X_L6_ALLOW"], al, "\n")
+  for (i = 1; i <= n; i++) if (al[i] != "" && substr(al[i], 1, 1) != "#") allowed[al[i]] = 1
+  buf = ""; start = 0; any = 0
+}
+{
+  if (buf == "") start = NR
+  if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
+  line = buf $0
+  buf = ""
+  t = line
+  sub(/^[ \t]+/, "", t)
+  sub(/[ \t]+$/, "", t)
+  if (t == "" || t ~ /^#/ || (t in allowed)) next
+  pos = 1
+  while (pos <= length(line)) {
+    seg = substr(line, pos)
+    if (!match(seg, /(find|basename|dirname|cat|head|tail|ls)/)) break
+    w = pos + RSTART - 1
+    e = w + RLENGTH - 1
+    before = (w > 1) ? substr(line, w - 1, 1) : ""
+    after = substr(line, e + 1, 1)
+    if ((before == "" || before !~ /[A-Za-z0-9_-]/) && (after == "" || after !~ /[A-Za-z0-9_-]/)) {
+      tail = substr(line, e + 1)
+      if (tail ~ /\$/ && tail !~ /^([ \t]+-[A-Za-z0-9-]+([ \t]+[0-9]+)?)*[ \t]+--([ \t]|$)/) { print start ": " t; any = 1; break }
+    }
+    pos = e + 1
+  }
+}
+END { exit any ? 1 : 0 }
+' "$1"
 }
 
 @test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
@@ -1797,17 +1846,52 @@ x_l6_lint() {
 }
 
 @test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {
-  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh"
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh" d="$BATS_TEST_TMPDIR/l6" i=0
+  mkdir -p "$d"
   x_l6_lint "$script"
-  # self-test: the lint flags bare operands, also when the script copy gets one re-inserted
-  printf 'find "$d" -maxdepth 1\n' > "$BATS_TEST_TMPDIR/bad1"
-  printf 'x=$(basename "$e")\n' > "$BATS_TEST_TMPDIR/bad2"
+  # self-test: every finding probe and red-team probe must be flagged (fail closed).
   # (a negated command never fails a bats test, so each self-test fails explicitly)
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad1" > /dev/null; then false; fi
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad2" > /dev/null; then false; fi
+  while IFS= read -r probe; do
+    i=$((i + 1))
+    printf '%s\n' "$probe" > "$d/bad$i"
+    if x_l6_lint "$d/bad$i" > /dev/null; then false; fi
+  done <<'EOF'
+cat <in "$f"
+cat >out "$f"
+head -n 1 <in "$f"
+find . -name x >out "$d"
+cat <(echo x) "$f"
+x=$(cat <(echo a) "$f")
+cat "${PROJECT_DIR}x"
+tail -n +$((b + 1)) "$e"
+cat 2>err "$f"
+cat -- "$a" | head "$b"
+cat "x|$f"
+cat " -- " "$f"
+cat <(grep -- y z) "$f"
+/bin/cat "$f"
+dir=$(dirname "$dir")x
+dir=$(dirname "$dir"); cat "$f"
+EOF
+  # a backslash-continued command word is joined before the check and still flagged
+  printf 'cat \\\n  "$f"\n' > "$d/cont"
+  if x_l6_lint "$d/cont" > /dev/null; then false; fi
+  # the script copy with one bare operand re-inserted is flagged
   cp "$script" "$copy"
   printf 'x=$(find "$dir" -maxdepth 2)\n' >> "$copy"
   if x_l6_lint "$copy" > /dev/null; then false; fi
+  # legal shapes stay legal
+  while IFS= read -r ok; do
+    i=$((i + 1))
+    printf '%s\n' "$ok" > "$d/ok$i"
+    x_l6_lint "$d/ok$i"
+  done <<'EOF'
+cat -- "$f"
+x=$(basename -- "$e")
+head -n 1 -- "$f"
+# cat "$f"
+ls -d -- "$@"
+EOF
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
