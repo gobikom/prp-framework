@@ -189,7 +189,7 @@ autogen_span() { # FILE -> prints "B E" (1-based line numbers of the first block
         if [ "$grc" -eq 0 ]; then return 3; fi
         return 1 ;;
     esac
-    tail_out=$(tail -n +"$((b + 1))" "$file") || return 3
+    tail_out=$(tail -n +"$((b + 1))" -- "$file") || return 3
     e=$(grep -nxF -- '<!-- AUTO-GEN:END -->' <<< "$tail_out") || true
     e=${e%%$'\n'*}; e=${e%%:*}
     case "$e" in ''|*[!0-9]*) return 2 ;; esac
@@ -398,7 +398,7 @@ detect_entry_points() {
 # printed, without a pipe: ls exits 1-2 when a candidate is missing, which is normal here).
 _first_dir() {
     local out rc=0
-    out=$(ls -d "$@" 2>/dev/null) || rc=$?
+    out=$(ls -d -- "$@" 2>/dev/null) || rc=$?
     [ "$rc" -le 2 ] || return "$rc"
     printf '%s\n' "${out%%$'\n'*}"
 }

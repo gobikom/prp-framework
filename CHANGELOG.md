@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `tests/scripts/gen-ai-context-sandbox.bats`: #419 (part 1): the X-L6 lint fails closed — any variable after find/basename/dirname/cat/head/tail/ls that is not after `--` is reported unless its exact line is allow-listed with a reason; `--` added at two script lines.
+
 ## [3.0.3] — 2026-12-17
 
 ### Fixed
