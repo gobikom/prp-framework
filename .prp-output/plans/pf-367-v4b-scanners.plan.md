@@ -304,3 +304,30 @@ Gate Compliance: N/A — checked: no web pages, no `/api` routes, no schema/enti
 ## Confidence Score
 
 8/10 (Patterns 2 + Gotchas 2 + Integration 2 + Validation 1 + Testing 1)
+
+## Red-team amendments (binding, psak 2026-12-17; override anything above where they conflict)
+
+The red-team pass reproduced every item below on scratch copies of ed85121.
+
+- **RT1 (Critical): I-VERDICT is rescoped.** The exit code of `--check` equals ed85121's on every tree EXCEPT the trees where a name that reaches :324, :461, :957 or :977 starts with `-` or is a find token (`(` `)` `!` `--`). On those trees ed85121 gives rc 1 or aborts because of the operand bug itself: find scans `.` for `-L`, find fails on `(`, basename aborts on `-L/`. The fix makes those rc 1→0 cases correct. psak decision under นุด's mandate: these are **intended bug fixes, not a gate weakening**. The rc 1 came from parsing the name as an option, not from a stale PROJECT.md. List every 1→0 case in the CHANGELOG and the PR body under "Intended verdict changes". Nothing becomes stricter.
+- **RT2 (Critical): go.mod and pyproject.toml keep failing closed.** At ed85121 an unreadable go.mod (:254) or pyproject.toml (:316) already aborts through the ERR trap (rc 1, PROJECT.md unchanged). Keep that behaviour and add a named warning:
+  `go_ver=$(awk '…' go.mod) || { rc=$?; _read_fail go.mod "$rc"; return "$rc"; }`. pyproject uses the same form. Declare `local rc` beside each. `STACK_READ_FAILED` is NOT set for go.mod. BC6 leaves I-KEEP: the fail-closed path is BC6's coverage. `STACK_READ_FAILED` is set only by the package.json jq arm and by `_pkg_has`.
+- **RT3 (Important): B34 → `--update`.** An unreadable pyproject.toml gives: warning `could not read pyproject.toml`, rc ≠ 0, PROJECT.md byte-unchanged (cmp). B33 is changed the same way: go.mod chmod 000 gives the warning, rc ≠ 0 for both `--update` and `--check`, and PROJECT.md is unchanged.
+- **RT4 (Important): the missed site at :324, and X-L6.**
+  - Add `dirname -- "$f"` at :324 to T4, and a test with a dir `-s` containing `__main__.py` (`--update` rc 0, entry row present).
+  - X-L6 allow-list: `"$PROJECT_DIR"`, `"$PROJECT_MD"`, `"$_GEN_DIR/…"`, and `$dir` inside `find_project_root` (absolute paths).
+  - The regex also matches `"${var}"` and options that take an argument (`head -n 5 "$e"`). Drop `grep` from the I-OPERAND tool list: its operands are literals or `"$PROJECT_MD"`, and the `-e`/`--` style pattern args are out of scope.
+  - X-L6's self-test copies the real script to `$BATS_TEST_TMPDIR`, reinserts a bare `find "$dir"`, runs the same lint function on it, and asserts that it fails.
+- **RT5 (Important): hostile-name tests must go red under mutation.** Each name (`-L`, `--`, `(`, `!`) gets two arms:
+  - (a) the name dir with NO code (`readme.txt` only) next to `app/a.py`: `--update` writes no row for it, and `--check` gives rc 0 with no "not in Context Map" warning for it;
+  - (b) the name dir with `a.py`: the row is written and `--check` gives rc 0.
+  - Arm (a) is the one the mutation turns red.
+- **RT6 (Medium): the existing S1-STREAMS / S-J4 find shim** compares `"$1" = "foo"`. In T4, update it to `./foo` (tests:199) and update the comment at :164. Then run the full suite: 104 must stay ok before the new tests are added.
+- **RT7 (Medium): B31 needs a jq-specific arm.** Malformed `package.json` (e.g. `{"engines":` truncated): jq exits 5 while the greps still succeed. Assert the jq-specific text `could not read package.json (exit 5)`. Definition: a jq parse error counts as a read failure for I-KEEP, so `--update` keeps the stored Stack line. The `_pkg_has` warning text must differ, e.g. `could not read package.json (grep exit 2)`, so that each mutation has its own red assertion.
+- **RT8 (Medium): no ed85121 baseline at test time.** Drop `orig_rc` and the vendored fixture. Hard-code the expected rc in each test: these are the values red-team measured against ed85121 and psak re-measures before the PR. Write the measured ed85121 rc beside each test as a comment.
+- **RT9 (Low):**
+  - Never assert "no ERROR" in stderr: ed85121 `--check` prints a spurious line-857 ERROR even at rc 0.
+  - Use the existing `skip_root` helper.
+  - Name the new tests X-B56…X-B6x and X-L6 (B25–B34 already exist in other suites).
+
+Size after the amendments: about 280 counted lines (no vendored fixture). Still under 400.
