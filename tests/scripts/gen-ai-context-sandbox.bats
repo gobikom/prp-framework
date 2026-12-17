@@ -1438,6 +1438,127 @@ SH
   [ -z "$(ls PROJECT.md.tmp.* 2>/dev/null)" ]
 }
 
+# fc_clean: nothing the script created is left behind
+fc_clean() {
+  [ -z "$(ls PROJECT.md.tmp.* PROJECT.md.init.* 2>/dev/null)" ]
+  [ -z "$(ls -d .PROJECT.md.gen.* 2>/dev/null)" ]
+}
+
+@test "X-B46: a failing sed (exports routes and stack routes) aborts: rc 1, PROJECT.md byte-identical, nothing left behind" {
+  export LC_ALL=C
+  fc_shim sed
+  local g d
+  for g in routes stack; do
+    d=$(fc_new); cd "$d"
+    cp PROJECT.md before.md
+    fc_fixture "$g"
+    PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update < /dev/null
+    echo "# $g: status=$status output=$output" >&2
+    [ "$status" -eq 1 ]
+    cmp -s PROJECT.md before.md
+    fc_clean
+  done
+  # an express route reaches the second capture
+  d=$(fc_new); cd "$d"; cp PROJECT.md before.md
+  echo 'app.get("/x")' > FAILHERE.js
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update < /dev/null
+  [ "$status" -eq 1 ]
+  cmp -s PROJECT.md before.md
+  fc_clean
+}
+
+@test "X-B47: a failing xargs (the stack trim) aborts: rc 1, PROJECT.md byte-identical, nothing left behind" {
+  export LC_ALL=C
+  fc_shim xargs
+  local d
+  d=$(fc_new); cd "$d"
+  cp PROJECT.md before.md
+  fc_fixture stack
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  cmp -s PROJECT.md before.md
+  fc_clean
+}
+
+@test "X-B48: --init with a failing sink leaves no PROJECT.md, and a second --init without the fault succeeds" {
+  export LC_ALL=C
+  fc_shim iconv
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/fi.XXXXXX"); cd "$d"
+  git init -q . && mkdir -p .prp src && cp -r "$REPO_ROOT/templates" .prp/templates
+  echo '@app.get("/x")' > FAILHERE.py
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --init < /dev/null
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  fc_clean
+  rm FAILHERE.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  [ -s PROJECT.md ]
+  [ "$(n_begin)" -eq 1 ]
+  fc_clean
+}
+
+@test "X-B49: a failed stack scan keeps the stored Stack line and exits 0 (behaviour unchanged)" {
+  export LC_ALL=C
+  local d real
+  d=$(fc_new); cd "$d"
+  grep -q '^- \*\*Stack:\*\* ' PROJECT.md
+  sed -i 's/^- \*\*Stack:\*\* .*/- **Stack:** Kept, Line/' PROJECT.md
+  real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shim"
+  printf '#!/bin/sh\ncase "$*" in *"from fastapi"*) echo boom >&2; exit 2;; esac\nexec "%s" "$@"\n' "$real" > "$BATS_TEST_TMPDIR/shim/grep"
+  chmod +x "$BATS_TEST_TMPDIR/shim/grep"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qx -- '- \*\*Stack:\*\* Kept, Line' PROJECT.md
+  [[ "$output" == *"kept the existing Stack line"* ]]
+  fc_clean
+}
+
+# GEN_BODIES: the generator and sink bodies between their GEN-BEGIN/GEN-END markers
+gen_bodies() { awk '/^# GEN-BEGIN /{on=1} on{print} /^# GEN-END /{on=0}' "$1"; }
+
+# RX3 forbidden forms (the lint). Allowlist: none; the iconv rc 0/1 wrapper lives in _utf8_clean,
+# which is outside the markers.
+gen_lint() { # FILE -> prints offending lines; rc 0 when none
+  local out
+  out=$(gen_bodies "$1" | grep -v 'lint-ok' | grep -nE 'local [^#]*=\$\(|(printf|echo|emit_[a-z]+)[^#]*\$\((sed|grep|xargs|jq|awk|ls|find|cat)\b|\|\| *(:|true)\b|2>/dev/null *\|\||^\s*(if|while|until) .*\$\(|^\s*(if|while|until) [^|]*[^|]\|[^|]' || true)
+  [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
+}
+
+@test "X-L6: no masked-failure form inside the generator bodies (RX3 lint)" {
+  run gen_lint "$REPO_ROOT/scripts/gen-ai-context.sh"
+  echo "$output" >&2
+  [ "$status" -eq 0 ]
+  [ "$(gen_bodies "$REPO_ROOT/scripts/gen-ai-context.sh" | grep -c '^# GEN-BEGIN ')" -eq 4 ]
+}
+
+@test "X-L6c: errexit is live for the generators: set -E, pipefail and inherit_errexit come first" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" n1 n2 n3
+  n1=$(grep -n '^set -Eeuo pipefail$' "$script" | head -1 | cut -d: -f1)
+  n2=$(grep -n '^shopt -s inherit_errexit' "$script" | head -1 | cut -d: -f1)
+  n3=$(grep -n '^detect_stack() {' "$script" | head -1 | cut -d: -f1)
+  [ -n "$n1" ]
+  [ -n "$n2" ]
+  [ "$n2" -gt "$n1" ]
+  [ "$n2" -lt "$n3" ]
+  # and the generator calls are plain statements (no $( ), ||, && or if around them)
+  grep -qxE '    _GEN_NAME="Stack"; detect_stack > "\$_GEN_DIR/stack"' "$script"
+  grep -qxE '    _GEN_NAME="Entry points"; detect_entry_points > "\$_GEN_DIR/entry"' "$script"
+  grep -qxE '    _GEN_NAME="Context Map"; generate_context_map > "\$_GEN_DIR/map"' "$script"
+  grep -qxE '    _GEN_NAME="Exports"; detect_exports > "\$_GEN_DIR/exports"' "$script"
+}
+
+@test "X-L6b: the lint fires on a planted forbidden form" {
+  local f="$BATS_TEST_TMPDIR/planted.sh"
+  { echo '# GEN-BEGIN planted'; echo 'x() {'; echo '    local y=$(sed p file)'; echo '}'; echo '# GEN-END planted'; } > "$f"
+  run gen_lint "$f"
+  [ "$status" -eq 1 ]
+}
+
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
   local script="$REPO_ROOT/scripts/gen-ai-context.sh" names
   names=$(grep -o 'GEN_AI_CONTEXT_TEST[A-Z_]*' "$script" | sort -u | tr '\n' ' ')

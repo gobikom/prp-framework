@@ -11,7 +11,11 @@
 #
 # Installed by prp-framework. Source: scripts/gen-ai-context.sh
 
-set -euo pipefail
+set -Eeuo pipefail
+# I-SINK-FC v2: generators run as plain statements in the main shell with errexit live. inherit_errexit
+# (bash >= 4.4) also lets a failure inside a $( ) abort; older bash still aborts on a failing bare
+# assignment, which is the only form the generators use (RX3 lint).
+shopt -s inherit_errexit 2>/dev/null || true
 
 # Find project root (look for .git, fallback to cwd)
 find_project_root() {
@@ -207,10 +211,9 @@ autogen_inner_marker() { # FILE B E -> rc 0 = a marker line sits strictly inside
 # ─────────────────────────────────────────────────
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
-# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
-# scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
-# (unconditionally, with grep's own first stderr line) and sets scan_failed,
-# never reads as "not found" (#248).
+# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack and EXCL):
+# a match appends LABEL; a grep error (rc >= 2) warns (unconditionally, with grep's own
+# first stderr line) and sets the global STACK_SCAN_FAILED, never reads as "not found" (#248).
 stack_scan() {
     local rc=0 err first
     err=$(grep -rql $EXCL "$2" . --include="*.py" -m1 2>&1 >/dev/null) || rc=$?
@@ -220,25 +223,35 @@ stack_scan() {
         *) first=${err%%$'\n'*}
            first=$(printf '%s' "$first" | tr -d '\000-\037\177')
            log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
-           scan_failed=1 ;;
+           STACK_SCAN_FAILED=1 ;;
     esac
 }
 
-# Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
-# Returns 97 when a sink failed (fatal for every caller, never "keep the old Stack").
-# Callers: --update keeps the stored Stack line; --check skips the Stack comparison.
+# Prints the stack; a failed scan sets the global STACK_SCAN_FAILED=1 (the warning is already
+# on stderr) and the function still returns 0. A sink or command failure aborts (errexit), it is
+# never mapped onto the scan flag. Callers: --update keeps the stored Stack line; --check skips
+# the Stack comparison.
+# GEN-BEGIN detect_stack
+STACK_SCAN_FAILED=0
 detect_stack() {
-    local stack=() scan_failed=0
+    local stack=() node_ver jrc
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
-    [ -f "package.json" ] && stack+=("Node.js $(jq -r '.engines.node // ""' package.json 2>/dev/null | head -1)")
-    if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || ls requirements*.txt 1>/dev/null 2>&1; then
+    if [ -f "package.json" ]; then
+        node_ver=""; jrc=0
+        node_ver=$(jq -r '.engines.node // ""' package.json 2>/dev/null) || jrc=$?
+        # an unreadable package.json reads as no version (the exports scan warns about it)
+        if [ "$jrc" -ne 0 ]; then node_ver=""; fi
+        node_ver=${node_ver%%$'\n'*}
+        stack+=("Node.js $node_ver")
+    fi
+    if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || ls requirements*.txt 1>/dev/null 2>&1; then  # lint-ok: existence probe, rc is the answer
         stack+=("Python")
     fi
     if [ -f "go.mod" ]; then
         local go_ver
-        go_ver=$(grep -E '^go [0-9.]+' go.mod 2>/dev/null | head -1 | grep -oE '[0-9.]+' || true)
+        go_ver=$(awk '/^go [0-9.]+/ { if (match($0, /[0-9.]+/)) print substr($0, RSTART, RLENGTH); exit }' go.mod)
         stack+=("Go${go_ver:+ $go_ver}")
     fi
     [ -f "Cargo.toml" ] && stack+=("Rust")
@@ -267,24 +280,32 @@ detect_stack() {
     local result=""
     for s in "${stack[@]}"; do
         s=$(echo "$s" | xargs)  # trim
-        [ -n "$s" ] && result="${result:+$result, }$s"
+        if [ -n "$s" ]; then result="${result:+$result, }$s"; fi
     done
     emit_line "${result:-Unknown}"
-    [ "$_SINK_FAIL" -eq 0 ] || return 97
-    return "$scan_failed"
+    return 0
 }
+# GEN-END detect_stack
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Entry points
 # ─────────────────────────────────────────────────
+# GEN-BEGIN detect_entry_points
 detect_entry_points() {
-    local entries=()
-    [ -f "package.json" ] && {
-        local main=$(jq -r '.main // ""' package.json 2>/dev/null)
-        [ -n "$main" ] && entries+=("$main")
-        local start=$(jq -r '.scripts.start // ""' package.json 2>/dev/null)
-        [ -n "$start" ] && entries+=("npm start → $start")
-    }
+    local entries=() main start jrc
+    if [ -f "package.json" ]; then
+        main=""; start=""; jrc=0
+        main=$(jq -r '.main // ""' package.json 2>/dev/null) || jrc=$?
+        if [ "$jrc" -eq 0 ]; then
+            start=$(jq -r '.scripts.start // ""' package.json 2>/dev/null) || jrc=$?
+        fi
+        if [ "$jrc" -ne 0 ]; then
+            log_warn_always "could not read package.json entry points (jq exit $jrc)"
+            main=""; start=""
+        fi
+        if [ -n "$main" ]; then entries+=("$main"); fi
+        if [ -n "$start" ]; then entries+=("npm start → $start"); fi
+    fi
     [ -f "main.py" ] && entries+=("main.py")
     [ -f "app.py" ] && entries+=("app.py")
     [ -f "server.py" ] && entries+=("server.py")
@@ -294,12 +315,10 @@ detect_entry_points() {
     # Python: pyproject.toml [project.scripts] (PEP 621)
     if [ -f "pyproject.toml" ]; then
         local pyproject_scripts
-        pyproject_scripts=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found' \
-            pyproject.toml 2>/dev/null \
-            | grep '=' | awk -F'=' '{gsub(/[ \t]/, "", $1); print $1}' | head -3 \
-            || true)
+        pyproject_scripts=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found && /=/ { k=$0; sub(/=.*/, "", k); gsub(/[ \t]/, "", k); print k; if (++n == 3) exit }' \
+            pyproject.toml)
         while IFS= read -r scr; do
-            [ -n "$scr" ] && entries+=("pyproject.toml → $scr")
+            if [ -n "$scr" ]; then entries+=("pyproject.toml → $scr"); fi
         done <<< "$pyproject_scripts"
     fi
     # Python: */__main__.py (python -m <package>)
@@ -322,7 +341,7 @@ detect_entry_points() {
     # Mirrors the Context Map scan pattern below (find … -prune … -print -quit).
     local java_entry=""
     if [ -d "src/main/java" ]; then
-        if ! java_entry=$(find src/main/java -maxdepth 6 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "Application.java" -o -name "Main.java" \) -print -quit \)); then
+        if ! java_entry=$(find src/main/java -maxdepth 6 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "Application.java" -o -name "Main.java" \) -print -quit \)); then  # lint-ok: explicit rc check with a visible warning
             log_warn "could not scan 'src/main/java/' (find failed)"
             java_entry=""
         fi
@@ -351,48 +370,68 @@ detect_entry_points() {
         result="${result:+$result, }$e"
     done
     emit_line "${result:-(none detected)}"
-    [ "$_SINK_FAIL" -eq 0 ] || return 97
     return 0
 }
+# GEN-END detect_entry_points
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Context Map
 # ─────────────────────────────────────────────────
+# _first_dir DIR...: the first of the existing DIRs in `ls -d` order (what `ls -d ... | head -1`
+# printed, without a pipe: ls exits 1-2 when a candidate is missing, which is normal here).
+_first_dir() {
+    local out rc=0
+    out=$(ls -d "$@" 2>/dev/null) || rc=$?
+    [ "$rc" -le 2 ] || return "$rc"
+    printf '%s\n' "${out%%$'\n'*}"
+}
+
+# GEN-BEGIN generate_context_map
 generate_context_map() {
+    local fd
     emit_s '| Task Type | Read These First |'
     emit_s '|-----------|-----------------|'
 
     # Common directory patterns → task types (use if/then to avoid operator precedence issues)
     if [ -d "src/routes" ] || [ -d "src/api" ] || [ -d "routes" ]; then
-        emit_line "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/routes src/api routes)
+        emit_line "| API/endpoints | \`$fd/\` |"
     fi
     if [ -d "src/components" ] || [ -d "components" ]; then
-        emit_line "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/components components)
+        emit_line "| Frontend components | \`$fd/\` |"
     fi
     if [ -d "src/services" ] || [ -d "services" ]; then
-        emit_line "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/services services)
+        emit_line "| Business logic | \`$fd/\` |"
     fi
     if [ -d "src/models" ] || [ -d "models" ]; then
-        emit_line "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/models models)
+        emit_line "| Data models | \`$fd/\` |"
     fi
     if [ -d "src/middleware" ] || [ -d "middleware" ]; then
-        emit_line "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/middleware middleware)
+        emit_line "| Middleware | \`$fd/\` |"
     fi
     [ -d "prisma" ] && emit_s '| Database schema | `prisma/` |'
     if [ -d "src/db" ] || [ -d "db" ]; then
-        emit_line "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir src/db db)
+        emit_line "| Database | \`$fd/\` |"
     fi
     if [ -d "test" ] || [ -d "tests" ] || [ -d "__tests__" ]; then
-        emit_line "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir test tests __tests__)
+        emit_line "| Tests | \`$fd/\` |"
     fi
     [ -d "docs" ] && emit_s '| Documentation | `docs/` |'
     [ -d "scripts" ] && emit_s '| Scripts/CLI | `scripts/` |'
     [ -d "bin" ] && emit_s '| CLI entry | `bin/` |'
     if [ -d "deploy" ] || [ -d ".github/workflows" ]; then
-        emit_line "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir deploy .github/workflows)
+        emit_line "| Deploy/CI | \`$fd/\` |"
     fi
     if [ -d "config" ] || [ -d "conf" ]; then
-        emit_line "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
+        fd=$(_first_dir config conf)
+        emit_line "| Configuration | \`$fd/\` |"
     fi
 
     # Fallback: if src/ exists but no known sub-patterns matched, add generic src/ entry
@@ -423,7 +462,7 @@ generate_context_map() {
         # Only include if it has code files; a failed scan is visible (stderr),
         # never read as "nothing found"
         local dir_scan
-        if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
+        if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then  # lint-ok: explicit rc check with a visible warning
             log_warn "could not scan '${dir}/' (find failed)"
             continue
         fi
@@ -431,20 +470,21 @@ generate_context_map() {
             emit_line "| ${dir} | \`${dir}/\` |"
         fi
     done
-    [ "$_SINK_FAIL" -eq 0 ] || return 97
     return 0
 }
+# GEN-END generate_context_map
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Exports (API endpoints, CLI commands)
 # ─────────────────────────────────────────────────
+# GEN-BEGIN detect_exports
 detect_exports() {
     local found=false line
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
     # Scans capture full output, then keep the first lines with sed on a
     # here-string: no `| head` pipe, so no SIGPIPE; a scan error warns (#247).
-    local rc
+    local rc erc
 
     # FastAPI routes
     local fastapi_routes
@@ -452,7 +492,7 @@ detect_exports() {
     rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
     if [ "$rc" -ge 2 ]; then
         # second read for grep's own message (as stack_scan); no temp file
-        err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || true
+        err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || erc=$?
         first=${err%%$'\n'*}
         first=$(printf '%s' "$first" | tr -d '\000-\037\177')
         log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
@@ -475,7 +515,7 @@ detect_exports() {
     local express_routes
     rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
     if [ "$rc" -ge 2 ]; then
-        err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || true
+        err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || erc=$?
         first=${err%%$'\n'*}
         first=$(printf '%s' "$first" | tr -d '\000-\037\177')
         log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
@@ -526,27 +566,66 @@ detect_exports() {
         fi
     fi
 
-    $found || emit_s '(no exports detected — add manually)'
-    [ "$_SINK_FAIL" -eq 0 ] || return 97
+    if [ "$found" = false ]; then emit_s '(no exports detected — add manually)'; fi
     return 0
 }
+# GEN-END detect_exports
 
 # ─────────────────────────────────────────────────
 # Fail-closed generation (I-SINK-FC, #367 v4)
 # ─────────────────────────────────────────────────
-_gen_fail() { # NAME: a generator returned non-zero (97 = a sink failed)
-    printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "$1" >&2
+_GEN_DIR=""
+_INIT_TMP=""
+_GEN_NAME=""
+# ERR trap (set -E): any command that fails with errexit live aborts the run here, before anything
+# can replace PROJECT.md. A failing sink (emit_*) is named as such; _GEN_NAME names the generator.
+_on_err() { # LINENO
+    local rc=$?
+    trap - ERR
+    if [ "$_SINK_FAIL" -eq 1 ]; then
+        printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "${_GEN_NAME:-output}" >&2
+    else
+        printf 'ERROR: a command failed (exit %s, line %s)%s; PROJECT.md not changed\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" >&2
+    fi
     exit 1
+}
+_rm_tmp() { # FILE...: remove the script's own temp files; a failure is shown, never silent
+    local f
+    for f in "$@"; do
+        [ -z "$f" ] || rm -f -- "$f" || printf 'WARNING: could not remove temp file %s\n' "$f" >&2
+    done
 }
 _on_exit() {
     local rc=$?
-    [ -n "$_TMP_MD" ] && rm -f -- "$_TMP_MD"
-    [ "$rc" -eq 97 ] && exit 1
+    trap - ERR
+    _rm_tmp "$_TMP_MD" "$_INIT_TMP"
+    if [ -n "$_GEN_DIR" ]; then
+        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports"
+        rmdir -- "$_GEN_DIR" || printf 'WARNING: could not remove temp directory %s\n' "$_GEN_DIR" >&2
+    fi
+    if [ "$rc" -eq 97 ]; then exit 1; fi
     return 0
 }
 trap _on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap '_on_err $LINENO' ERR
+
+# _mk_gen_dir: a private temp directory next to PROJECT.md (hidden: the Context Map never lists it)
+_mk_gen_dir() {
+    _GEN_DIR=$(mktemp -d "$PROJECT_DIR/.PROJECT.md.gen.XXXXXX") || { _GEN_DIR=""; log_fatal "cannot create a temp directory next to PROJECT.md"; exit 1; }
+}
+# _run_gens: every generator runs as a PLAIN statement in this shell, errexit live (I-SINK-FC v2):
+# no $( ), ||, && or if around the call, so a failing command anywhere inside aborts the run.
+_run_gens() {
+    _mk_gen_dir
+    STACK_SCAN_FAILED=0
+    _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"
+    _GEN_NAME="Entry points"; detect_entry_points > "$_GEN_DIR/entry"
+    _GEN_NAME="Context Map"; generate_context_map > "$_GEN_DIR/map"
+    _GEN_NAME="Exports"; detect_exports > "$_GEN_DIR/exports"
+    _GEN_NAME=""
+}
 
 # Test-only fault injection (GEN_AI_CONTEXT_TEST=1 AND GEN_AI_CONTEXT_TEST_CORRUPT=a|b|c|d|e);
 # fixed payloads, right before the validator, ignored otherwise. Never document as a feature.
@@ -575,7 +654,7 @@ _test_corrupt() { # TMP
 #   (e) non-empty, and the text before BEGIN / after END equals the original byte for byte
 _vg_fail() { # CHECK DETAIL TMP
     printf 'ERROR: generated PROJECT.md failed check (%s): %s; PROJECT.md not changed\n' "$1" "$2" >&2
-    rm -f -- "$3"
+    _rm_tmp "$3"
     _TMP_MD=""
     return 1
 }
@@ -622,17 +701,18 @@ do_init() {
         exit 1
     fi
 
-    # Copy template and replace project name (escape sed metacharacters in name)
+    # Template with the project name goes to a TEMP file (RX4): PROJECT.md is created only by the
+    # final mv of a validated file, so a failed generation leaves no PROJECT.md behind.
     local safe_name
     safe_name=$(one_line "$PROJECT_NAME") || _sink_fatal
     safe_name=$(printf '%s' "$safe_name" | sed 's/[&/\\]/\\&/g')
-    sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$PROJECT_MD" || {
+    _INIT_TMP=$(mktemp "${PROJECT_MD}.init.XXXXXX") || { _INIT_TMP=""; log_fatal "cannot create a temp file next to PROJECT.md"; exit 1; }
+    sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$_INIT_TMP" || {
         log_c "$RED" "Failed to create PROJECT.md from template"
         exit 1
     }
 
-    # Now update AUTO-GEN sections
-    do_update
+    _build_project_md "$_INIT_TMP" "the PROJECT.md template"
 
     log ""
     log_c "$GREEN" "✅ Created PROJECT.md for $PROJECT_NAME"
@@ -647,17 +727,28 @@ do_update() {
         log_fatal "PROJECT.md not found. Use --init to create it first."
         exit 1
     fi
+    _build_project_md "$PROJECT_MD" "$PROJECT_MD"
+}
 
+# _build_project_md SRC LABEL — regenerate the AUTO-GEN block of SRC (PROJECT.md itself, or the
+# --init template temp file) into a temp file, validate the whole file, and only then mv it to
+# PROJECT.md. LABEL names SRC in messages.
+_build_project_md() {
+    local src=$1 label=$2
     # Invariant M: marker presence and position come only from autogen_span —
     # marker text in prose cannot pass or fail these gates; rc 3 (cannot read) is fatal — never the no-markers branch
     local span rc begin end nblocks
-    rc=0; span=$(autogen_span "$PROJECT_MD") || rc=$?
+    rc=0; span=$(autogen_span "$src") || rc=$?
     if [ "$rc" -eq 3 ]; then
-        log_fatal "cannot read $PROJECT_MD — refusing to update"
+        log_fatal "cannot read $label — refusing to update"
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
         log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
+        if [ "$src" != "$PROJECT_MD" ]; then   # --init: the markerless template becomes PROJECT.md as is
+            mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
+            _INIT_TMP=""
+        fi
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -667,7 +758,7 @@ do_update() {
     read -r begin end <<< "$span"
 
     # Only the first AUTO-GEN block is maintained; extra ones survive in $after — say so
-    nblocks=$(autogen_begin_count "$PROJECT_MD") || { log_fatal "cannot read $PROJECT_MD — refusing to update"; exit 1; }
+    nblocks=$(autogen_begin_count "$src") || { log_fatal "cannot read $label — refusing to update"; exit 1; }
     if [ "$nblocks" -gt 1 ]; then
         log_warn "extra AUTO-GEN block(s) found; only the first is maintained"
     fi
@@ -677,22 +768,24 @@ do_update() {
     # pattern match.
     local before after
     if [ "$begin" -gt 1 ]; then
-        before=$(sed -n "1,$((begin - 1))p" "$PROJECT_MD")
+        before=$(sed -n "1,$((begin - 1))p" "$src")
     else
         before=""
     fi
-    after=$(sed -n "$((end + 1)),\$p" "$PROJECT_MD")
+    after=$(sed -n "$((end + 1)),\$p" "$src")
 
-    # Generate new AUTO-GEN content
-    local stack entry_points context_map exports stack_failed=0 grc=0
-    # A generator returns 97 when a sink failed: fatal, never "keep the old Stack" (RV1).
-    stack=$(detect_stack) || grc=$?   # 1 = a failed scan, already warned on stderr (#248)
-    case "$grc" in 0) ;; 1) stack_failed=1 ;; *) _gen_fail "Stack" ;; esac
-    if [ "$stack_failed" -eq 1 ]; then
-        # The partial result could drop a correct entry: keep the stored line
-        # (the template placeholder is not a stored line); exit stays 0.
+    # Generate new AUTO-GEN content (plain statements, errexit live: a failure aborts here)
+    local stack entry_points context_map exports
+    _run_gens
+    stack=$(cat -- "$_GEN_DIR/stack")
+    entry_points=$(cat -- "$_GEN_DIR/entry")
+    context_map=$(cat -- "$_GEN_DIR/map")
+    exports=$(cat -- "$_GEN_DIR/exports")
+    if [ "$STACK_SCAN_FAILED" -eq 1 ]; then
+        # A failed scan (already warned on stderr, #248): the partial result could drop a correct
+        # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
         local old_block old_line stack_prefix='- **Stack:** '
-        old_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
+        old_block=$(sed -n "${begin},${end}p" "$src")
         old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
         case "$old_line" in
             "$stack_prefix"*)
@@ -702,15 +795,14 @@ do_update() {
                 fi ;;
         esac
     fi
-    entry_points=$(detect_entry_points) || _gen_fail "Entry points"
-    context_map=$(generate_context_map) || _gen_fail "Context Map"
-    exports=$(detect_exports) || _gen_fail "Exports"
 
-    # Rebuild PROJECT.md atomically (write to temp, validate the whole file, then move)
-    local tmp_md gen_rc=0
+    # Rebuild atomically (write to temp, validate the whole file, then move). The group is a plain
+    # statement: a failing printf aborts the run (errexit live), no status is read from only its last command.
+    local tmp_md
     tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX") || { log_fatal "cannot create a temp file next to PROJECT.md"; exit 1; }
     _TMP_MD=$tmp_md
     _SINK_FAIL=0
+    _GEN_NAME="PROJECT.md"
     {
         printf '%s\n' "$before"
         emit_s '<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->'
@@ -728,13 +820,8 @@ do_update() {
         printf '%s\n' "$exports"
         emit_s '<!-- AUTO-GEN:END -->'
         printf '%s\n' "$after"
-    } > "$tmp_md" || gen_rc=$?
-    # Inside an && / || list set -e is off, so the group's status and _SINK_FAIL are checked
-    # here, explicitly, before anything replaces PROJECT.md (I-SINK-FC).
-    if [ "$gen_rc" -ne 0 ]; then
-        log_fatal "Failed to write PROJECT.md — original preserved"
-        exit 1
-    fi
+    } > "$tmp_md"
+    _GEN_NAME=""
     _test_corrupt "$tmp_md"
     if ! _validate_generated "$tmp_md" "$before" "$after" "$nblocks"; then
         exit 1
@@ -744,6 +831,8 @@ do_update() {
         exit 1
     fi
     _TMP_MD=""
+    _rm_tmp "$_INIT_TMP"   # --init: the template temp was only the source; PROJECT.md holds the result
+    _INIT_TMP=""
 
     log_c "$GREEN" "✅ Updated AUTO-GEN sections in PROJECT.md"
 }
@@ -808,11 +897,14 @@ do_check() {
     # actually reachable: marker text in prose cannot satisfy any of this.)
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
         local current_stack autogen_block
-        local stack_failed=0 grc=0 cur_line
+        local stack_failed=0 cur_line
         # A failed scan already warned on stderr (#248); the Stack comparison is
-        # skipped below, never read as a difference. Any other status is a sink failure.
-        current_stack=$(detect_stack) || grc=$?
-        case "$grc" in 0) ;; 1) stack_failed=1 ;; *) _gen_fail "Stack" ;; esac
+        # skipped below, never read as a difference. Any command or sink failure aborts.
+        _mk_gen_dir
+        STACK_SCAN_FAILED=0
+        _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"; _GEN_NAME=""
+        current_stack=$(cat -- "$_GEN_DIR/stack")
+        stack_failed=$STACK_SCAN_FAILED
         autogen_block=""
         if [ "$rc" -eq 2 ]; then
             # A missing END must never read as "up-to-date": do_update refuses
