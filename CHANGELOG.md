@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#412): `--init` and `--update` refuse a `PROJECT.md` symlink (dangling or live) with exit 1, the link and its target unchanged and no temp files left behind. Stricter by design: before, the run replaced the link silently.
+- `tests/scripts/gen-ai-context-sandbox.bats` (#419, part 1): the X-L6 lint helper `x_l6_lint` checks each operand, so a `$VAR` operand next to another operand, an option argument or `$((…))` arithmetic (quoted or spanning several tokens) is no longer missed; `--` added to two lines of `scripts/gen-ai-context.sh` it found (`tail` in `autogen_span`, `ls` in `_first_dir`).
+
 ## [3.0.3] — 2026-12-17
 
 ### Fixed

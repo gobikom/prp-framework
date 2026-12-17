@@ -1771,14 +1771,104 @@ SH
   cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
 }
 
-# x_l6_lint FILE: print every line that passes a variable straight to find/basename/dirname/cat/head/tail/ls
-# without ./, / or -- in front. Script-owned absolute paths are allowed. rc 0 = none found.
+# x_l6_lint FILE: per operand, not per line: print every line that passes a variable operand to
+# find/basename/dirname/cat/head/tail/ls without a preceding -- or a script-owned path
+# (PROJECT_DIR, PROJECT_MD, _GEN_DIR). rc 0 = none found, rc 1 = hits printed (<lineno>:<line>).
 x_l6_lint() {
-  local hits
-  hits=$(grep -nE '\b(find|basename|dirname|cat|head|tail|ls)( -[A-Za-z0-9-]+)* "\$[A-Za-z_{]' "$1" \
-    | grep -vE ' -- "\$' | grep -vE '"\$(PROJECT_DIR|PROJECT_MD|_GEN_DIR)' | grep -vE 'dir=\$\(dirname "\$dir"\)') || return 0
-  printf '%s\n' "$hits"
-  return 1
+  awk '
+  function strip_arith(s,    p, depth, i, c, n) {
+    # remove each $(( ... )) arithmetic segment so its parens do not count
+    while (1) {
+      p = index(s, "$((")
+      if (p == 0) break
+      n = length(s); depth = 2; i = p + 3
+      while (i <= n && depth > 0) {
+        c = substr(s, i, 1)
+        if (c == "(") depth++
+        else if (c == ")") depth--
+        i++
+      }
+      if (depth > 0) { s = substr(s, 1, p - 1); break }
+      s = substr(s, 1, p - 1) substr(s, i)
+    }
+    return s
+  }
+  function is_operand(tok,    c1, c2) {
+    c1 = substr(tok, 1, 1); c2 = substr(tok, 1, 2)
+    if (c2 == "\"$") return 1
+    if (c1 == "$") return 1
+    return 0
+  }
+  function operand_allowed(tok,    s, name, c) {
+    s = tok
+    if (substr(s, 1, 1) == "\"") s = substr(s, 2)
+    s = substr(s, 2)
+    if (substr(s, 1, 1) == "{") s = substr(s, 2)
+    name = ""
+    while (s != "") {
+      c = substr(s, 1, 1)
+      if (c ~ /[A-Za-z0-9_]/) { name = name c; s = substr(s, 2) } else break
+    }
+    if (name != "PROJECT_DIR" && name != "PROJECT_MD" && name != "_GEN_DIR") return 0
+    if (s == "" || s == "\"") return 1
+    c = substr(s, 1, 1)
+    return (c == "/" || c == "}" || c == ".")
+  }
+  function find_cmd(s,    i, n, k, w, lw, prev, nxt) {
+    n = length(s)
+    for (i = 1; i <= n; i++) {
+      if (substr(s, i, 1) !~ /[A-Za-z]/) continue
+      if (i > 1) { prev = substr(s, i - 1, 1); if (prev ~ /[A-Za-z0-9_]/) continue }
+      for (k = 1; k <= ncmd; k++) {
+        w = cmd[k]; lw = length(w)
+        if (substr(s, i, lw) != w) continue
+        if (i + lw <= n) { nxt = substr(s, i + lw, 1); if (nxt ~ /[A-Za-z0-9_]/) continue }
+        return i + lw
+      }
+    }
+    return 0
+  }
+  function walk(toks, n,    i, tok, t2, tmp, opens, closes, raw_ex, ex, chk, c, last) {
+    safe = 0
+    for (i = 1; i <= n; i++) {
+      tok = toks[i]
+      if (tok == "") continue
+      if (tok == "--") { safe = 1; continue }
+      t2 = strip_arith(tok)
+      tmp = t2; opens = gsub(/\(/, "", tmp)
+      tmp = t2; closes = gsub(/\)/, "", tmp)
+      raw_ex = closes - opens
+      ex = raw_ex; chk = tok
+      # strip trailing unbalanced ) before the operand check (I2)
+      while (ex > 0 && substr(chk, length(chk), 1) == ")") {
+        chk = substr(chk, 1, length(chk) - 1); ex--
+      }
+      if (is_operand(chk)) { if (!safe && !operand_allowed(chk)) return 1 }
+      c = substr(tok, 1, 1)
+      if (c == "|" || c == ";" || c == "<" || c == ">" || c == "&") break
+      last = substr(tok, length(tok), 1)
+      if (last == ")" && raw_ex > 0) break
+    }
+    return 0
+  }
+  BEGIN { ncmd = split("find basename dirname cat head tail ls", cmd, " ") }
+  {
+    line = $0
+    if (index(line, "dir=$(dirname \"$dir\")") > 0) next
+    pos = 1
+    while (1) {
+      s = substr(line, pos)
+      e = find_cmd(s)
+      if (e == 0) break
+      rest = substr(s, e)
+      rest = strip_arith(rest)
+      n = split(rest, toks, /[ \t]+/)
+      pos = pos + e - 1
+      if (walk(toks, n)) { print NR ":" line; bad = 1; break }
+    }
+  }
+  END { exit (bad ? 1 : 0) }
+  ' "$1"
 }
 
 @test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
@@ -1797,17 +1887,47 @@ x_l6_lint() {
 }
 
 @test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {
-  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh"
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh" d="$BATS_TEST_TMPDIR"
   x_l6_lint "$script"
   # self-test: the lint flags bare operands, also when the script copy gets one re-inserted
-  printf 'find "$d" -maxdepth 1\n' > "$BATS_TEST_TMPDIR/bad1"
-  printf 'x=$(basename "$e")\n' > "$BATS_TEST_TMPDIR/bad2"
+  printf 'find "$d" -maxdepth 1\n' > "$d/bad1"
+  printf 'x=$(basename "$e")\n' > "$d/bad2"
   # (a negated command never fails a bats test, so each self-test fails explicitly)
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad1" > /dev/null; then false; fi
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad2" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad1" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad2" > /dev/null; then false; fi
   cp "$script" "$copy"
   printf 'x=$(find "$dir" -maxdepth 2)\n' >> "$copy"
   if x_l6_lint "$copy" > /dev/null; then false; fi
+  # #419: per operand, not per line: an allowed neighbour never hides a bare operand
+  printf 'cat "$f" "$PROJECT_MD"\n' > "$d/bad5"
+  printf 'find "$dir" -x "$PROJECT_DIR"\n' > "$d/bad6"
+  printf 'x=$(head -n 5 "$e")\n' > "$d/bad7"
+  if x_l6_lint "$d/bad5" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad6" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad7" > /dev/null; then false; fi
+  # #419: option arguments do not end the walk; arithmetic parens do not; trailing ')' is stripped first
+  printf 'tail -n +"$((b+1))" "$e"\n' > "$d/bad7b1"
+  printf 'x=$(head -n "$((n))" "$e")\n' > "$d/bad7b2"
+  if x_l6_lint "$d/bad7b1" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad7b2" > /dev/null; then false; fi
+  # unquoted multi-token arithmetic: the walk must not stop at the ) of $(( ... ))
+  printf 'tail -n +$((b + 1)) "$e"\n' > "$d/bad7b3"
+  printf 'x=$(head -n $(( n )) "$e")\n' > "$d/bad7b4"
+  if x_l6_lint "$d/bad7b3" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad7b4" > /dev/null; then false; fi
+  # #419: unquoted $f and ${f} are operands too
+  printf 'cat $f\n' > "$d/bad7c1"
+  printf 'cat ${f}\n' > "$d/bad7c2"
+  if x_l6_lint "$d/bad7c1" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad7c2" > /dev/null; then false; fi
+  # -- makes the following operands safe; a terminator after a safe operand is fine
+  printf 'cat -- "$f" "$g"\n' > "$d/ok8"
+  printf 'x=$(dirname -- "$e") | sort\n' > "$d/ok8c"
+  x_l6_lint "$d/ok8"
+  x_l6_lint "$d/ok8c"
+  # exact-name match only: PROJECT_MDX is not PROJECT_MD
+  printf 'cat "$PROJECT_MDX"\n' > "$d/bad8b"
+  if x_l6_lint "$d/bad8b" > /dev/null; then false; fi
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
