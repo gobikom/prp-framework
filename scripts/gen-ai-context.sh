@@ -39,26 +39,65 @@ done
 PROJECT_NAME=$(basename "$PROJECT_DIR")
 PROJECT_MD="$PROJECT_DIR/PROJECT.md"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
+# Colors — real escape bytes. They are only ever printf FORMAT ARGUMENTS in the log
+# helpers below, never part of a message (I-SINK, terminal: #367).
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+NC=$'\033[0m'
 
-log() { $QUIET || echo -e "$@"; }
-log_ok() { log "  ${GREEN}✓${NC} $1"; }
-# Invariant W (r4 of #245): every warning reaches stderr because log_warn itself
-# writes there — no call site adds its own redirect. Fatal refusals (log_fatal)
-# write stderr unconditionally: a refusal stays visible under --quiet too.
-log_warn() { $QUIET || echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
-# A scan error (stack, routes, npm scripts) is shown even under --quiet: it never
-# changes the --check verdict, so the warning is the only signal (#247, #248).
-log_warn_always() { echo -e "  ${YELLOW}⚠${NC} $1" >&2; }
-# Same, but $1 is data (e.g. grep's error text carrying a scanned path): printed
-# verbatim with %s, never through echo -e, so a path cannot inject escapes (#248).
-log_warn_inert() { printf '  %b⚠%b %s\n' "$YELLOW" "$NC" "$1" >&2; }
-log_err() { log "  ${RED}✗${NC} $1"; }
-log_fatal() { echo -e "  ${RED}✗${NC} $1" >&2; }
+# ─────────────────────────────────────────────────
+# Sanitizers — the ONLY way scanned bytes reach PROJECT.md or the terminal (#367).
+#   one_line STR   one line, no control character: C0, DEL, C1 characters, U+2028/2029
+#                  and the Unicode format characters (bidi, zero-width, tags, BOM)
+#                  become a space. UTF-8 such as Thai is untouched. No trailing newline.
+#   term_clean STR the same, for anything printed to a terminal.
+#   emit_line STR  PROJECT.md line from data (one_line).
+#   emit_code STR  PROJECT.md line inside a code fence: TAB and ONE trailing CR kept.
+#   emit_s LIT     PROJECT.md line from a literal (structure); never pass data.
+# Multi-byte characters are matched as BYTE sequences in the C locale (printf-free
+# $'' octal literals, so GNU and BSD sed/tr behave the same).
+# ─────────────────────────────────────────────────
+_mb_strip() {
+    LC_ALL=C sed \
+        -e $'s/\302[\200-\237\255]/ /g' \
+        -e $'s/\330\234/ /g' \
+        -e $'s/\341\240\216/ /g' \
+        -e $'s/\342\200[\213-\217\250-\256]/ /g' \
+        -e $'s/\342\201[\240-\244\246-\257]/ /g' \
+        -e $'s/\357\273\277/ /g' \
+        -e $'s/\363\240\200\201/ /g' \
+        -e $'s/\363\240\200[\240-\277]/ /g' \
+        -e $'s/\363\240\201[\200-\277]/ /g'
+}
+one_line() {
+    printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ' | _mb_strip
+}
+term_clean() { one_line "$1"; }
+emit_line() { printf '%s\n' "$(one_line "$1")"; }
+emit_code() {
+    local s=$1 cr=""
+    case "$s" in *$'\r') cr=$'\r'; s=${s%$'\r'} ;; esac
+    s=$(printf '%s' "$s" | LC_ALL=C tr '\000-\010\012-\037\177' ' ' | _mb_strip)
+    printf '%s%s\n' "$s" "$cr"
+}
+emit_s() { printf '%s\n' "$1"; }
+
+# Log helpers: data is printed with %s after term_clean, colours are format
+# arguments. Invariant W (r4 of #245): every warning reaches stderr because the
+# helper itself writes there — no call site adds its own redirect. Fatal refusals
+# (log_fatal) write stderr unconditionally: a refusal stays visible under --quiet.
+log() { $QUIET || printf '%s\n' "$(term_clean "$1")"; }
+log_c() { $QUIET || printf '%s%s%s\n' "$1" "$(term_clean "$2")" "$NC"; }
+log_ok() { $QUIET || printf '  %s✓%s %s\n' "$GREEN" "$NC" "$(term_clean "$1")"; }
+log_warn() { $QUIET || printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$(term_clean "$1")" >&2; }
+# A scan error (stack, routes, npm scripts, unreadable inputs) is shown even under
+# --quiet: --check never turns it into a difference, so the warning is the only
+# signal (#247, #248).
+log_warn_always() { printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$(term_clean "$1")" >&2; }
+log_warn_inert() { log_warn_always "$1"; }
+log_err() { $QUIET || printf '  %s✗%s %s\n' "$RED" "$NC" "$(term_clean "$1")"; }
+log_fatal() { printf '  %s✗%s %s\n' "$RED" "$NC" "$(term_clean "$1")" >&2; }
 
 # ─────────────────────────────────────────────────
 # AUTO-GEN marker predicate (Invariant M, r4 of #245): the ONLY place marker
@@ -113,56 +152,223 @@ autogen_begin_count() { # FILE -> count of anchored BEGIN lines; rc 3 = cannot r
 }
 
 # ─────────────────────────────────────────────────
+# Read helpers (I-READ, #367): every external read inside a generator goes through
+# one of these. A failed read warns (stderr, even under --quiet) and returns 2 —
+# it is never read as "not found". rc 1 = "none" where a helper has that notion.
+# Each generator ORs the 2 into its own _f and returns it; do_update keeps the
+# stored AUTO-GEN block when any generator failed.
+# ─────────────────────────────────────────────────
+EXCL_ARGS=(--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ '--exclude-dir=.sandbox-*')
+
+_first_line() { # STR -> first line of STR (for warnings)
+    printf '%s' "${1%%$'\n'*}"
+}
+
+scan_jq() { # LABEL FILTER FILE -> jq -r output; rc 2 + warning on a read/parse failure
+    local label=$1 filter=$2 file=$3 rc=0 out err first
+    out=$(jq -r "$filter" "$file" 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        err=$(jq -r "$filter" "$file" 2>&1 >/dev/null) || true
+        first=$(_first_line "$err")
+        log_warn_always "could not read $label (jq exit $rc)${first:+: $first}"
+        return 2
+    fi
+    printf '%s\n' "$out"
+}
+
+scan_has() { # PATTERN FILE -> rc 0 found, 1 none, 2 warned (read failure)
+    local rc=0 err first
+    err=$(grep -q -- "$1" "$2" 2>&1) || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) return 1 ;;
+    esac
+    first=$(_first_line "$err")
+    log_warn_always "could not read $2 (grep exit $rc)${first:+: $first}"
+    return 2
+}
+
+scan_go_ver() { # FILE -> version of the first "go N" line ('' when none); rc 2 + warning on read failure
+    local rc=0 line err first
+    line=$(grep -E '^go [0-9.]+' "$1" 2>/dev/null) || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        err=$(grep -E '^go [0-9.]+' "$1" 2>&1 >/dev/null) || true
+        first=$(_first_line "$err")
+        log_warn_always "could not read $1 (grep exit $rc)${first:+: $first}"
+        return 2
+    fi
+    line=${line%%$'\n'*}
+    if [ -n "$line" ]; then
+        grep -oE '[0-9.]+' <<< "$line" || true
+    fi
+}
+
+scan_pyscripts() { # FILE -> up to 3 [project.scripts] names; rc 2 + warning on read failure
+    local rc=0 sect line key n=0 ws=$' \t'
+    sect=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found' "$1" 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        log_warn_always "could not read $1 (awk exit $rc)"
+        return 2
+    fi
+    while IFS= read -r line; do
+        case "$line" in *=*) ;; *) continue ;; esac
+        key=${line%%=*}
+        key=${key//[$ws]/}
+        printf '%s\n' "$key"
+        n=$((n + 1))
+        if [ "$n" -ge 3 ]; then break; fi
+    done <<< "$sect"
+}
+
+scan_dir() { # DIR -> rc 2 + warning when DIR exists but cannot be listed/entered (0 when absent or fine)
+    [ -d "$1" ] || return 0
+    if [ -r "$1" ] && [ -x "$1" ]; then return 0; fi
+    log_warn_always "could not list '$1/' (not readable)"
+    return 2
+}
+
+scan_find() { # DEPTH DIR NAME... -> first matching file under DIR (prunes .sandbox-*); rc 2 + log_warn on failure
+    local depth=$1 d=$2 expr=() n rc=0 out err first
+    shift 2
+    for n in "$@"; do
+        if [ "${#expr[@]}" -gt 0 ]; then expr+=(-o); fi
+        expr+=(-name "$n")
+    done
+    out=$(find "$d" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        err=$(find "$d" -maxdepth "$depth" \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( "${expr[@]}" \) -print -quit \) 2>&1 >/dev/null) || true
+        first=$(_first_line "$err")
+        log_warn "could not scan '${d}/' (find failed)${first:+: $first}"
+        return 2
+    fi
+    printf '%s\n' "$out"
+}
+
+# parse_records N — stdin is `grep -rn --null` output (name NUL lineno:content LF).
+# Prints the first N records as "name:lineno:content" (name through one_line, "./"
+# dropped unless the cleaned name starts with a character that could open markup
+# at column 1 of PROJECT.md). Reads ALL of its input (no SIGPIPE) and skips a record
+# that has no NUL terminator.
+parse_records() {
+    local n=$1 i=0 name rest clean
+    while IFS= read -r -d '' name; do
+        rest=""
+        IFS= read -r rest || true
+        if [ "$i" -lt "$n" ]; then
+            clean=$(one_line "${name#./}")
+            case "$clean" in
+                '<'*|'`'*|'#'*|'|'*|'-'*|' '*) printf '%s\n' "./$clean:$rest" ;;
+                *) printf '%s\n' "$clean:$rest" ;;
+            esac
+            i=$((i + 1))
+        fi
+    done
+}
+
+scan_routes() { # LABEL BRE INCLUDE... -> first 20 route lines; rc 2 + warning on a grep error (partial lines still printed)
+    local label=$1 pat=$2 incl=() g rc=0 out err first
+    shift 2
+    for g in "$@"; do incl+=("--include=$g"); done
+    out=$(grep -rnI --null "${EXCL_ARGS[@]}" "${incl[@]}" -e "$pat" . 2>/dev/null | parse_records 20) || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        err=$(grep -rnI --null "${EXCL_ARGS[@]}" "${incl[@]}" -e "$pat" . 2>&1 >/dev/null) || true
+        first=$(_first_line "$err")
+        log_warn_always "could not scan for $label (grep exit $rc)${first:+: $first}"
+        printf '%s\n' "$out"
+        return 2
+    fi
+    printf '%s\n' "$out"
+}
+
+first_dir() { # DIR... -> the first of them that exists, by ls order (as before)
+    ls -d "$@" 2>/dev/null | head -1 || true
+}
+
+first_file() { # GLOB -> the first existing match; rc 1 when none
+    local f
+    for f in $1; do
+        if [ -e "$f" ]; then printf '%s\n' "$f"; return 0; fi
+    done
+    return 1
+}
+
+head_lines() { # N, stdin -> the first N lines (sed reads all input: no SIGPIPE, #247)
+    sed -n "1,${1}p"
+}
+
+trim_ws() { # STR -> whitespace runs collapsed to one space, ends trimmed
+    local IFS=$' \t\n'
+    set -f
+    set -- $1
+    set +f
+    printf '%s' "$*"
+}
+
+# ─────────────────────────────────────────────────
 # Auto-detect: Stack
 # ─────────────────────────────────────────────────
-# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack,
-# scan_failed and EXCL): a match appends LABEL; a grep error (rc >= 2) warns
-# (unconditionally, with grep's own first stderr line) and sets scan_failed,
-# never reads as "not found" (#248).
+# stack_scan LABEL PATTERN — called only from detect_stack (uses its stack, _f):
+# a match appends LABEL; a grep error (rc >= 2) warns (unconditionally, with grep's
+# own first stderr line) and sets _f, never reads as "not found" (#248).
 stack_scan() {
     local rc=0 err first
-    err=$(grep -rql $EXCL "$2" . --include="*.py" -m1 2>&1 >/dev/null) || rc=$?
+    err=$(grep -rql "${EXCL_ARGS[@]}" "$2" . --include="*.py" -m1 2>&1 >/dev/null) || rc=$?
     case "$rc" in
         0) stack+=("$1") ;;
         1) ;;
-        *) first=${err%%$'\n'*}
-           first=$(printf '%s' "$first" | tr -d '\000-\037\177')
+        *) first=$(_first_line "$err")
            log_warn_inert "could not scan for $1 (grep exit $rc)${first:+: $first}"
-           scan_failed=1 ;;
+           _f=2 ;;
     esac
 }
 
-# Prints the stack; returns 1 when a scan failed (the warning is already on stderr).
-# Callers: --update keeps the stored Stack line; --check skips the Stack comparison.
-detect_stack() {
-    local stack=() scan_failed=0
-    # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
-    local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
+# stack_has LABEL PATTERN — package.json framework probe (uses detect_stack's stack, _f)
+stack_has() {
+    local rc=0
+    scan_has "$2" package.json || rc=$?
+    case "$rc" in
+        0) stack+=("$1") ;;
+        1) ;;
+        *) _f=2 ;;
+    esac
+}
 
-    [ -f "package.json" ] && stack+=("Node.js $(jq -r '.engines.node // ""' package.json 2>/dev/null | head -1)")
-    if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || ls requirements*.txt 1>/dev/null 2>&1; then
+# Prints the stack; returns 2 when a scan failed (the warning is already on stderr).
+# Callers: --update keeps the stored block; --check skips the Stack comparison.
+detect_stack() {
+    local stack=() _f=0 node_ver="" go_ver="" s
+
+    if [ -f "package.json" ]; then
+        node_ver=$(scan_jq 'package.json engines.node' 'objects | (.engines | objects | .node // "") | tostring' package.json) || _f=2
+        node_ver=${node_ver%%$'\n'*}
+        stack+=("Node.js $node_ver")
+    fi
+    if [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ] || first_file 'requirements*.txt' >/dev/null; then
         stack+=("Python")
     fi
     if [ -f "go.mod" ]; then
-        local go_ver
-        go_ver=$(grep -E '^go [0-9.]+' go.mod 2>/dev/null | head -1 | grep -oE '[0-9.]+' || true)
+        go_ver=$(scan_go_ver go.mod) || _f=2
         stack+=("Go${go_ver:+ $go_ver}")
     fi
     [ -f "Cargo.toml" ] && stack+=("Rust")
     [ -f "pom.xml" ] || [ -f "build.gradle" ] && stack+=("Java/Kotlin")
 
-    # Frameworks
-    [ -f "package.json" ] && grep -q '"react"' package.json 2>/dev/null && stack+=("React")
-    [ -f "package.json" ] && grep -q '"next"' package.json 2>/dev/null && stack+=("Next.js")
-    [ -f "package.json" ] && grep -q '"vue"' package.json 2>/dev/null && stack+=("Vue")
-    [ -f "package.json" ] && grep -q '"fastify"' package.json 2>/dev/null && stack+=("Fastify")
-    [ -f "package.json" ] && grep -q '"express"' package.json 2>/dev/null && stack+=("Express")
+    # Frameworks (an unreadable package.json already warned above)
+    if [ -f "package.json" ] && [ -r "package.json" ]; then
+        stack_has React '"react"'
+        stack_has Next.js '"next"'
+        stack_has Vue '"vue"'
+        stack_has Fastify '"fastify"'
+        stack_has Express '"express"'
+    fi
     stack_scan FastAPI "from fastapi"
     stack_scan Flask "from flask"
     stack_scan Django "from django"
 
     # Build tools
-    [ -f "package.json" ] && grep -q '"vite"' package.json 2>/dev/null && stack+=("Vite")
+    if [ -f "package.json" ] && [ -r "package.json" ]; then
+        stack_has Vite '"vite"'
+    fi
     [ -f "tailwind.config" ] || [ -f "tailwind.config.js" ] || [ -f "tailwind.config.ts" ] && stack+=("Tailwind")
 
     # DB
@@ -173,24 +379,28 @@ detect_stack() {
     # Clean up empty entries and join
     local result=""
     for s in "${stack[@]}"; do
-        s=$(echo "$s" | xargs)  # trim
+        s=$(trim_ws "$s")
         [ -n "$s" ] && result="${result:+$result, }$s"
     done
-    echo "${result:-Unknown}"
-    return "$scan_failed"
+    emit_line "${result:-Unknown}"
+    return "$_f"
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Entry points
 # ─────────────────────────────────────────────────
 detect_entry_points() {
-    local entries=()
-    [ -f "package.json" ] && {
-        local main=$(jq -r '.main // ""' package.json 2>/dev/null)
+    local entries=() _f=0 main start scr f d
+
+    scan_dir src || _f=2
+    if [ -f "package.json" ]; then
+        main=$(scan_jq 'package.json main' 'objects | (.main // "") | tostring' package.json) || _f=2
         [ -n "$main" ] && entries+=("$main")
-        local start=$(jq -r '.scripts.start // ""' package.json 2>/dev/null)
-        [ -n "$start" ] && entries+=("npm start → $start")
-    }
+        if [ -r "package.json" ]; then
+            start=$(scan_jq 'package.json scripts.start' 'objects | (.scripts | objects | .start // "") | tostring' package.json) || _f=2
+            [ -n "$start" ] && entries+=("npm start → $start")
+        fi
+    fi
     [ -f "main.py" ] && entries+=("main.py")
     [ -f "app.py" ] && entries+=("app.py")
     [ -f "server.py" ] && entries+=("server.py")
@@ -200,45 +410,48 @@ detect_entry_points() {
     # Python: pyproject.toml [project.scripts] (PEP 621)
     if [ -f "pyproject.toml" ]; then
         local pyproject_scripts
-        pyproject_scripts=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found' \
-            pyproject.toml 2>/dev/null \
-            | grep '=' | awk -F'=' '{gsub(/[ \t]/, "", $1); print $1}' | head -3 \
-            || true)
+        pyproject_scripts=$(scan_pyscripts pyproject.toml) || _f=2
         while IFS= read -r scr; do
             [ -n "$scr" ] && entries+=("pyproject.toml → $scr")
         done <<< "$pyproject_scripts"
     fi
-    # Python: */__main__.py (python -m <package>)
-    for f in */__main__.py; do
-        [ -f "$f" ] && entries+=("python -m $(dirname "$f")")
+    # Python: */__main__.py (python -m <package>); every dir is listed before it is probed
+    for d in */; do
+        [ -d "$d" ] || continue
+        d="${d%/}"
+        scan_dir "$d" || _f=2
+        [ -f "$d/__main__.py" ] && entries+=("python -m $d")
     done
     # Go: main.go at root + cmd/*/main.go (standard Go layout)
     [ -f "main.go" ] && entries+=("main.go")
+    scan_dir cmd || _f=2
     for f in cmd/*/main.go; do
         [ -f "$f" ] && entries+=("$f")
     done
     # Rust: src/main.rs + src/bin/*.rs
     [ -f "src/main.rs" ] && entries+=("src/main.rs")
+    scan_dir src/bin || _f=2
     for f in src/bin/*.rs; do
         [ -f "$f" ] && entries+=("$f")
     done
     # Java/Kotlin: Application.java or Main.java in Maven/Gradle layout.
     # Fail-visible (Invariant S, r3 of #245): a failed scan warns on stderr and
     # reads as no entry — never as "nothing found" through a silenced pipe.
-    # Mirrors the Context Map scan pattern below (find … -prune … -print -quit).
     local java_entry=""
+    scan_dir src/main || _f=2
     if [ -d "src/main/java" ]; then
-        if ! java_entry=$(find src/main/java -maxdepth 6 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "Application.java" -o -name "Main.java" \) -print -quit \)); then
-            log_warn "could not scan 'src/main/java/' (find failed)"
+        if ! java_entry=$(scan_find 6 src/main/java 'Application.java' 'Main.java'); then
             java_entry=""
+            _f=2
         fi
     fi
     [ -n "$java_entry" ] && entries+=("$java_entry")
-    [ -d "bin" ] && {
+    if [ -d "bin" ]; then
+        scan_dir bin || _f=2
         for f in bin/*; do
             [ -x "$f" ] && entries+=("$f")
         done
-    }
+    fi
     # Fallback: language detected but no entry found
     if [ "${#entries[@]}" -eq 0 ]; then
         local has_python=false has_go=false has_rust=false has_java=false
@@ -252,56 +465,60 @@ detect_entry_points() {
         [ "$has_java" = true ]   && entries+=("Java/Kotlin detected — add entry manually")
     fi
 
-    local result=""
+    local result="" e
     for e in "${entries[@]}"; do
         result="${result:+$result, }$e"
     done
-    echo "${result:-(none detected)}"
+    emit_line "${result:-(none detected)}"
+    return "$_f"
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Context Map
 # ─────────────────────────────────────────────────
 generate_context_map() {
-    echo "| Task Type | Read These First |"
-    echo "|-----------|-----------------|"
+    local _f=0 dir dir_scan subdir src_in_map
+    emit_s '| Task Type | Read These First |'
+    emit_s '|-----------|-----------------|'
 
+    scan_dir src || _f=2
+    scan_dir .github || _f=2
     # Common directory patterns → task types (use if/then to avoid operator precedence issues)
     if [ -d "src/routes" ] || [ -d "src/api" ] || [ -d "routes" ]; then
-        echo "| API/endpoints | \`$(ls -d src/routes src/api routes 2>/dev/null | head -1)/\` |"
+        emit_line "| API/endpoints | \`$(first_dir src/routes src/api routes)/\` |"
     fi
     if [ -d "src/components" ] || [ -d "components" ]; then
-        echo "| Frontend components | \`$(ls -d src/components components 2>/dev/null | head -1)/\` |"
+        emit_line "| Frontend components | \`$(first_dir src/components components)/\` |"
     fi
     if [ -d "src/services" ] || [ -d "services" ]; then
-        echo "| Business logic | \`$(ls -d src/services services 2>/dev/null | head -1)/\` |"
+        emit_line "| Business logic | \`$(first_dir src/services services)/\` |"
     fi
     if [ -d "src/models" ] || [ -d "models" ]; then
-        echo "| Data models | \`$(ls -d src/models models 2>/dev/null | head -1)/\` |"
+        emit_line "| Data models | \`$(first_dir src/models models)/\` |"
     fi
     if [ -d "src/middleware" ] || [ -d "middleware" ]; then
-        echo "| Middleware | \`$(ls -d src/middleware middleware 2>/dev/null | head -1)/\` |"
+        emit_line "| Middleware | \`$(first_dir src/middleware middleware)/\` |"
     fi
-    [ -d "prisma" ] && echo "| Database schema | \`prisma/\` |"
+    [ -d "prisma" ] && emit_s '| Database schema | `prisma/` |'
     if [ -d "src/db" ] || [ -d "db" ]; then
-        echo "| Database | \`$(ls -d src/db db 2>/dev/null | head -1)/\` |"
+        emit_line "| Database | \`$(first_dir src/db db)/\` |"
     fi
     if [ -d "test" ] || [ -d "tests" ] || [ -d "__tests__" ]; then
-        echo "| Tests | \`$(ls -d test tests __tests__ 2>/dev/null | head -1)/\` |"
+        emit_line "| Tests | \`$(first_dir test tests __tests__)/\` |"
     fi
-    [ -d "docs" ] && echo "| Documentation | \`docs/\` |"
-    [ -d "scripts" ] && echo "| Scripts/CLI | \`scripts/\` |"
-    [ -d "bin" ] && echo "| CLI entry | \`bin/\` |"
+    [ -d "docs" ] && emit_s '| Documentation | `docs/` |'
+    [ -d "scripts" ] && emit_s '| Scripts/CLI | `scripts/` |'
+    [ -d "bin" ] && emit_s '| CLI entry | `bin/` |'
     if [ -d "deploy" ] || [ -d ".github/workflows" ]; then
-        echo "| Deploy/CI | \`$(ls -d deploy .github/workflows 2>/dev/null | head -1)/\` |"
+        emit_line "| Deploy/CI | \`$(first_dir deploy .github/workflows)/\` |"
     fi
     if [ -d "config" ] || [ -d "conf" ]; then
-        echo "| Configuration | \`$(ls -d config conf 2>/dev/null | head -1)/\` |"
+        emit_line "| Configuration | \`$(first_dir config conf)/\` |"
     fi
 
     # Fallback: if src/ exists but no known sub-patterns matched, add generic src/ entry
     if [ -d "src" ]; then
-        local src_in_map=false
+        src_in_map=false
         for subdir in routes api components services models middleware db; do
             if [ -d "src/$subdir" ]; then
                 src_in_map=true
@@ -309,7 +526,7 @@ generate_context_map() {
             fi
         done
         if [ "$src_in_map" = false ]; then
-            echo "| Source code | \`src/\` |"
+            emit_s '| Source code | `src/` |'
         fi
     fi
 
@@ -326,103 +543,85 @@ generate_context_map() {
         esac
         # Only include if it has code files; a failed scan is visible (stderr),
         # never read as "nothing found"
-        local dir_scan
-        if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
-            log_warn "could not scan '${dir}/' (find failed)"
+        if ! dir_scan=$(scan_find 2 "$dir" '*.py' '*.ts' '*.js' '*.go' '*.rs' '*.java' '*.yaml' '*.yml' '*.sh'); then
+            _f=2
             continue
         fi
         if [ -n "$dir_scan" ]; then
-            echo "| ${dir} | \`${dir}/\` |"
+            emit_line "| ${dir} | \`${dir}/\` |"
         fi
     done
+    return "$_f"
 }
 
 # ─────────────────────────────────────────────────
 # Auto-detect: Exports (API endpoints, CLI commands)
 # ─────────────────────────────────────────────────
 detect_exports() {
-    local found=false
-    local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
-
-    # Scans capture full output, then keep the first lines with sed on a
-    # here-string: no `| head` pipe, so no SIGPIPE; a scan error warns (#247).
-    local rc
+    local found=false _f=0 line f routes scripts
 
     # FastAPI routes
-    local fastapi_routes
-    local err first
-    rc=0; fastapi_routes=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>/dev/null) || rc=$?
-    if [ "$rc" -ge 2 ]; then
-        # second read for grep's own message (as stack_scan); no temp file
-        err=$(grep -rn $EXCL '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' --include="*.py" . 2>&1 >/dev/null) || true
-        first=${err%%$'\n'*}
-        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
-        log_warn_inert "could not scan for FastAPI routes (grep exit $rc)${first:+: $first}"
-    fi
-    fastapi_routes=$(sed -n '1,20p' <<< "$fastapi_routes")
-    if [ -n "$fastapi_routes" ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$fastapi_routes" | sed 's|^\./||' | while IFS= read -r line; do
-            echo "$line"
-        done
-        echo '```'
-        echo ""
+    routes=$(scan_routes "FastAPI routes" '@app\.\(get\|post\|put\|delete\|patch\)\|@router\.\(get\|post\|put\|delete\|patch\)' '*.py') || _f=2
+    if [ -n "$routes" ]; then
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
-    # Express routes
-    local express_routes
-    rc=0; express_routes=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>/dev/null) || rc=$?
-    if [ "$rc" -ge 2 ]; then
-        err=$(grep -rn $EXCL 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' --include="*.ts" --include="*.js" . 2>&1 >/dev/null) || true
-        first=${err%%$'\n'*}
-        first=$(printf '%s' "$first" | tr -d '\000-\037\177')
-        log_warn_inert "could not scan for Express routes (grep exit $rc)${first:+: $first}"
-    fi
-    express_routes=$(sed -n '1,20p' <<< "$express_routes")
-    if [ -n "$express_routes" ] && [ "$found" = false ]; then
-        echo "### API Endpoints"
-        echo ""
-        echo '```'
-        echo "$express_routes" | sed 's|^\./||'
-        echo '```'
-        echo ""
+    # Express routes (listed only when no FastAPI routes were)
+    routes=$(scan_routes "Express routes" 'app\.\(get\|post\|put\|delete\|patch\)\|router\.\(get\|post\|put\|delete\|patch\)' '*.ts' '*.js') || _f=2
+    if [ -n "$routes" ] && [ "$found" = false ]; then
+        emit_s '### API Endpoints'
+        emit_s ''
+        emit_s '```'
+        while IFS= read -r line; do
+            emit_code "$line"
+        done <<< "$routes"
+        emit_s '```'
+        emit_s ''
         found=true
     fi
 
     # CLI commands (from bin/)
     if [ -d "bin" ]; then
-        echo "### CLI Commands"
-        echo ""
+        scan_dir bin || _f=2
+        emit_s '### CLI Commands'
+        emit_s ''
         for f in bin/*; do
-            [ -x "$f" ] && echo "- \`$(basename "$f")\`"
+            [ -x "$f" ] && emit_line "- \`${f##*/}\`"
         done
-        echo ""
+        emit_s ''
         found=true
     fi
 
-    # Package.json scripts
-    if [ -f "package.json" ]; then
-        local scripts
-        # Control characters and Unicode line/paragraph separators in a key or
-        # value become a space, so a script can never add its own line (marker,
-        # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
-        # cannot close the inline code span.
-        rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
-        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
-        scripts=$(sed -n '1,10p' <<< "$scripts")
+    # Package.json scripts. Control characters and Unicode line/paragraph
+    # separators in a key or value become a space, so a script can never add its
+    # own line (marker, heading, fence) to PROJECT.md; a backtick in a key becomes '
+    # so it cannot close the inline code span.
+    if [ -f "package.json" ] && [ -r "package.json" ]; then
+        scripts=$(scan_jq 'package.json scripts' '(objects | .scripts | objects) // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json) || _f=2
+        scripts=$(head_lines 10 <<< "$scripts")
         if [ -n "$scripts" ]; then
-            echo "### npm Scripts"
-            echo ""
-            echo "$scripts"
-            echo ""
+            emit_s '### npm Scripts'
+            emit_s ''
+            while IFS= read -r line; do
+                emit_line "$line"
+            done <<< "$scripts"
+            emit_s ''
             found=true
         fi
+    elif [ -f "package.json" ]; then
+        scan_jq 'package.json scripts' '.' package.json >/dev/null || _f=2
     fi
 
-    $found || echo "(no exports detected — add manually)"
+    [ "$found" = true ] || emit_s '(no exports detected — add manually)'
+    return "$_f"
 }
 
 # ─────────────────────────────────────────────────
@@ -430,7 +629,7 @@ detect_exports() {
 # ─────────────────────────────────────────────────
 do_init() {
     if [ -f "$PROJECT_MD" ]; then
-        log "${YELLOW}PROJECT.md already exists. Use --update to refresh AUTO-GEN sections.${NC}"
+        log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
 
@@ -440,15 +639,15 @@ do_init() {
     [ -f "$PROJECT_DIR/templates/PROJECT.md.tmpl" ] && tmpl="$PROJECT_DIR/templates/PROJECT.md.tmpl"
 
     if [ -z "$tmpl" ]; then
-        log "${RED}Template not found. Expected .prp/templates/PROJECT.md.tmpl${NC}"
+        log_c "$RED" "Template not found. Expected .prp/templates/PROJECT.md.tmpl"
         exit 1
     fi
 
     # Copy template and replace project name (escape sed metacharacters in name)
     local safe_name
-    safe_name=$(printf '%s\n' "$PROJECT_NAME" | sed 's/[&/\\]/\\&/g')
+    safe_name=$(one_line "$PROJECT_NAME" | sed 's/[&/\\]/\\&/g')
     sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$PROJECT_MD" || {
-        log "${RED}Failed to create PROJECT.md from template${NC}"
+        log_c "$RED" "Failed to create PROJECT.md from template"
         exit 1
     }
 
@@ -456,7 +655,7 @@ do_init() {
     do_update
 
     log ""
-    log "${GREEN}✅ Created PROJECT.md for $PROJECT_NAME${NC}"
+    log_c "$GREEN" "✅ Created PROJECT.md for $PROJECT_NAME"
     log "   Review and edit the {TODO} sections (What & Why, Problem, Requirements, Key Decisions)"
 }
 
@@ -478,7 +677,7 @@ do_update() {
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
-        log "${YELLOW}No AUTO-GEN markers found in PROJECT.md. Skipping update.${NC}"
+        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -504,54 +703,53 @@ do_update() {
     fi
     after=$(sed -n "$((end + 1)),\$p" "$PROJECT_MD")
 
-    # Generate new AUTO-GEN content
-    local stack entry_points context_map exports stack_failed=0
-    stack=$(detect_stack) || stack_failed=1   # a failed scan already warned on stderr (#248)
-    if [ "$stack_failed" -eq 1 ]; then
-        # The partial result could drop a correct entry: keep the stored line
-        # (the template placeholder is not a stored line); exit stays 0.
-        local old_block old_line stack_prefix='- **Stack:** '
+    # Generate new AUTO-GEN content. Every generator reports a failed scan through its
+    # rc (the warning is already on stderr); this is the single decision point (#367).
+    local stack entry_points context_map exports f=0
+    stack=$(detect_stack) || f=1
+    entry_points=$(detect_entry_points) || f=1
+    context_map=$(generate_context_map) || f=1
+    exports=$(detect_exports) || f=1
+    if [ "$f" -ne 0 ]; then
+        # A partial result could drop correct entries: keep the whole stored block.
+        # Only the template placeholder block (--init) is replaced.
+        local old_block old_line
         old_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
         old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
-        case "$old_line" in
-            "$stack_prefix"*)
-                if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
-                    stack=${old_line#"$stack_prefix"}
-                    log_warn_always "Stack scan failed — kept the existing Stack line unchanged"
-                fi ;;
-        esac
+        if [ "$old_line" != '- **Stack:** (auto-detected)' ]; then
+            log_warn_always "a scan failed — kept the existing block unchanged (PROJECT.md not modified)"
+            log_c "$YELLOW" "Skipping update."
+            exit 0
+        fi
     fi
-    entry_points=$(detect_entry_points)
-    context_map=$(generate_context_map)
-    exports=$(detect_exports)
 
     # Rebuild PROJECT.md atomically (write to temp, then move)
     local tmp_md
     tmp_md=$(mktemp "${PROJECT_MD}.tmp.XXXXXX")
     {
-        echo "$before"
-        echo "<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->"
-        echo "## Architecture (Brief)"
-        echo ""
-        echo "- **Stack:** $stack"
-        echo "- **Entry points:** $entry_points"
-        echo ""
-        echo "## Context Map"
-        echo ""
-        echo "$context_map"
-        echo ""
-        echo "## Exports"
-        echo ""
-        echo "$exports"
-        echo "<!-- AUTO-GEN:END -->"
-        echo "$after"
+        printf '%s\n' "$before"
+        emit_s '<!-- AUTO-GEN:BEGIN — Do not edit manually. Run: gen-ai-context.sh --update -->'
+        emit_s '## Architecture (Brief)'
+        emit_s ''
+        emit_line "- **Stack:** $stack"
+        emit_line "- **Entry points:** $entry_points"
+        emit_s ''
+        emit_s '## Context Map'
+        emit_s ''
+        printf '%s\n' "$context_map"
+        emit_s ''
+        emit_s '## Exports'
+        emit_s ''
+        printf '%s\n' "$exports"
+        emit_s '<!-- AUTO-GEN:END -->'
+        printf '%s\n' "$after"
     } > "$tmp_md" && mv "$tmp_md" "$PROJECT_MD" || {
         log_fatal "Failed to write PROJECT.md — original preserved"
         rm -f "$tmp_md"
         exit 1
     }
 
-    log "${GREEN}✅ Updated AUTO-GEN sections in PROJECT.md${NC}"
+    log_c "$GREEN" "✅ Updated AUTO-GEN sections in PROJECT.md"
 }
 
 # ─────────────────────────────────────────────────
@@ -630,7 +828,7 @@ do_check() {
             autogen_block=$(sed -n "${begin},${end}p" "$PROJECT_MD")
             if [ "$stack_failed" -eq 1 ]; then
                 log_warn_always "Stack not compared: a stack scan failed (see warnings above)"
-            elif grep -qxF -- "- **Stack:** $current_stack" <<< "$autogen_block"; then
+            elif grep -qxF -- "- **Stack:** $(one_line "$current_stack")" <<< "$autogen_block"; then
                 log_ok "Stack is up-to-date"
             else
                 log_warn "Stack may be outdated (current: $current_stack)"
@@ -652,13 +850,13 @@ do_check() {
                 *.backup|*.backup.*|*.bak|*.old|*.orig|*~|*-backup) continue ;;  # backup/stale dir conventions (#72)
             esac
             local dir_scan
-            if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
-                log_warn "could not scan '${dir}/' (find failed)"
+            if ! dir_scan=$(scan_find 2 "$dir" '*.py' '*.ts' '*.js' '*.go' '*.rs' '*.sh' '*.yaml'); then
                 stale=1
                 continue
             fi
-            # Fixed-string match: a dir name is data, never a regex (#247)
-            if [ -n "$dir_scan" ] && ! grep -qF -- "${dir}/" "$PROJECT_MD" 2>/dev/null; then
+            # Fixed-string match: a dir name is data, never a regex (#247); compared
+            # as --update writes it (one_line), so update then check agree (#367)
+            if [ -n "$dir_scan" ] && ! grep -qF -- "$(one_line "$dir")/" "$PROJECT_MD" 2>/dev/null; then
                 log_warn "Directory '$dir/' not in Context Map"
                 stale=1
             fi
@@ -684,13 +882,13 @@ do_check() {
     # Summary
     log ""
     if [ "$stale" -eq 1 ]; then
-        log "${YELLOW}⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md is STALE — run: gen-ai-context.sh --update"
         exit 1
     elif [ "$issues" -gt 0 ]; then
-        log "${YELLOW}⚠ PROJECT.md has $issues issue(s) — review manually${NC}"
+        log_c "$YELLOW" "⚠ PROJECT.md has $issues issue(s) — review manually"
         exit 0  # issues but not stale (human needs to fill TODOs)
     else
-        log "${GREEN}✅ PROJECT.md is up-to-date${NC}"
+        log_c "$GREEN" "✅ PROJECT.md is up-to-date"
         exit 0
     fi
 }
