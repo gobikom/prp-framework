@@ -1810,9 +1810,10 @@ x_l6_lint() {
       if (c ~ /[A-Za-z0-9_]/) { name = name c; s = substr(s, 2) } else break
     }
     if (name != "PROJECT_DIR" && name != "PROJECT_MD" && name != "_GEN_DIR") return 0
+    if (substr(s, 1, 1) == "}") s = substr(s, 2)
     if (s == "" || s == "\"") return 1
     c = substr(s, 1, 1)
-    return (c == "/" || c == "}" || c == ".")
+    return (c == "/" || c == ".")
   }
   function find_cmd(s,    i, n, k, w, lw, prev, nxt) {
     n = length(s)
@@ -1928,6 +1929,14 @@ x_l6_lint() {
   # exact-name match only: PROJECT_MDX is not PROJECT_MD
   printf 'cat "$PROJECT_MDX"\n' > "$d/bad8b"
   if x_l6_lint "$d/bad8b" > /dev/null; then false; fi
+  # ${VAR} with a suffix after the closing brace is not script-owned
+  printf 'cat "${PROJECT_DIR}x"\n' > "$d/bad8c1"
+  printf 'cat "${PROJECT_MD}_OLD"\n' > "$d/bad8c2"
+  if x_l6_lint "$d/bad8c1" > /dev/null; then false; fi
+  if x_l6_lint "$d/bad8c2" > /dev/null; then false; fi
+  # ${VAR} exactly, or followed by / or ., stays allowed
+  printf 'cat "${PROJECT_DIR}/map"\n' > "$d/ok8d"
+  x_l6_lint "$d/ok8d"
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {

@@ -730,7 +730,7 @@ do_init() {
     [ -f "$PROJECT_DIR/templates/PROJECT.md.tmpl" ] && tmpl="$PROJECT_DIR/templates/PROJECT.md.tmpl"
 
     if [ -z "$tmpl" ]; then
-        log_c "$RED" "Template not found. Expected .prp/templates/PROJECT.md.tmpl"
+        log_fatal "Template not found. Expected .prp/templates/PROJECT.md.tmpl"
         exit 1
     fi
 
@@ -741,7 +741,7 @@ do_init() {
     safe_name=$(printf '%s' "$safe_name" | sed 's/[&/\\]/\\&/g')
     _INIT_TMP=$(mktemp "${PROJECT_MD}.init.XXXXXX") || { _INIT_TMP=""; log_fatal "cannot create a temp file next to PROJECT.md"; exit 1; }
     sed "s/{PROJECT_NAME}/$safe_name/g" "$tmpl" > "$_INIT_TMP" || {
-        log_c "$RED" "Failed to create PROJECT.md from template"
+        log_fatal "Failed to create PROJECT.md from template"
         exit 1
     }
 
