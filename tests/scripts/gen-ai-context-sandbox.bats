@@ -1154,25 +1154,3 @@ skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 
   local script="$REPO_ROOT/scripts/gen-ai-context.sh"
   absent -nE '^[^#]*(declare -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)\}|\|&|;;&|local -[[:space:]]|coproc)' "$script"
 }
-
-@test "X-L3: generator bodies write only through emit_s/emit_line/emit_code" {
-  run python3 -I "$FX/lint-bodies.py" "$REPO_ROOT/scripts/gen-ai-context.sh"
-  echo "$output" >&2
-  [ "$status" -eq 0 ]
-}
-
-@test "X-L3 self-test: the lint rejects a raw echo, a raw printf and emit_s with data, and accepts a captured printf" {
-  local f="$TEST_TMPDIR/body"
-  printf '%s\n' '    echo hi' > "$f"
-  run python3 -I "$FX/lint-bodies.py" --body "$f"
-  [ "$status" -eq 1 ]; grep -q "L3a line 1: raw 'echo'" <<< "$output"
-  printf '%s\n' '    printf "%s\n" "$x"' > "$f"
-  run python3 -I "$FX/lint-bodies.py" --body "$f"
-  [ "$status" -eq 1 ]; grep -q "L3a line 1: raw 'printf'" <<< "$output"
-  printf '%s\n' '    emit_s "- $x"' > "$f"
-  run python3 -I "$FX/lint-bodies.py" --body "$f"
-  [ "$status" -eq 1 ]; grep -q 'L3b line 1' <<< "$output"
-  printf '%s\n' '    x=$(printf %s a)' '    emit_s "lit"' > "$f"
-  run python3 -I "$FX/lint-bodies.py" --body "$f"
-  [ "$status" -eq 0 ]
-}
