@@ -1772,45 +1772,41 @@ SH
 }
 
 # x_l6_lint FILE (#419 part 1, v3): fail closed, no tokenizer. On every non-comment logical line
-# (backslash continuations joined), at every command word find|basename|dirname|cat|head|tail|ls
-# (word bounds: preceded by line start or a char outside [A-Za-z0-9_-], followed by one), let REST
-# be the rest of the line. If REST contains a `$`, REST must match
+# (backslash continuations joined; a full-line comment never continues), at every command word
+# find|basename|dirname|cat|head|tail|ls (word bounds: preceded by line start or a char outside
+# [A-Za-z0-9_-], followed by line end or a char outside [A-Za-z0-9_-]), let REST be the rest of
+# the line. If REST contains a `$`, REST must match
 #   ^([ \t]+-[A-Za-z0-9-]+([ \t]+[0-9]+)?)*[ \t]+--([ \t]|$)
 # i.e. only option tokens (each optionally followed by a bare number) before its ` -- `;
-# otherwise the line is a hit: printed as "<lineno>: <line>" (first physical line of the logical
-# line), rc 1. There is no segment splitting, no quote tracking and no owned-name exemption: a
-# quote, redirection, substitution, separator or the `)` of `<(…)` inside REST is a hit.
-# The allow-list compares the WHOLE trimmed logical line (never a substring); each entry has a
-# `# reason:` line. rc 0 = no hits.
+# otherwise the line is a hit: printed as "<lineno>: <trimmed logical line>" (first physical line
+# of the logical line), rc 1. There is no segment splitting, no quote tracking and no owned-name
+# exemption: a quote, redirection, substitution, separator or the `)` of `<(…)` between the word
+# and its ` -- ` is a hit. The allow-list compares the WHOLE trimmed logical line (never a
+# substring); each entry is preceded by a `# reason:` line by convention. rc 0 = no hits,
+# rc 2 = the input could not be read or awk failed (never reported as clean).
 x_l6_lint() {
-  local allow
-  read -r -d '' allow <<'EOF' || true
-# reason: loop variable built from $PROJECT_DIR, absolute
+  [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] || { echo "x_l6_lint: cannot read ${1:-<empty>}" >&2; return 2; }
+  local allow rc
+  rc=0
+  read -r -d '' allow <<'EOF' || rc=$?
+# reason: loop variable initialized from $PWD (absolute), walked up by dirname; $PROJECT_DIR is derived from it
 dir=$(dirname "$dir")
-# reason: $PROJECT_DIR is the resolved absolute project path
+# reason: $PROJECT_DIR is the absolute project path (from $PWD, not symlink-resolved)
 PROJECT_NAME=$(basename "$PROJECT_DIR")
 # reason: the $ before -- is arithmetic
 tail_out=$(tail -n +"$((b + 1))" -- "$file") || return 3
-# reason: operand starts with ./, not a bare variable
+# reason: ./ prefix cannot start with -; must be updated when the find line at script :481 changes
 if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
-# reason: operand starts with ./, not a bare variable
+# reason: ./ prefix cannot start with -; must be updated when the find line at script :983 changes
 if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
 EOF
+  [ "$rc" -eq 1 ] && [ -n "$allow" ] || { echo "x_l6_lint: allow-list read failed (rc=$rc)" >&2; return 2; }
   X_L6_ALLOW="$allow" awk '
-BEGIN {
-  n = split(ENVIRON["X_L6_ALLOW"], al, "\n")
-  for (i = 1; i <= n; i++) if (al[i] != "" && substr(al[i], 1, 1) != "#") allowed[al[i]] = 1
-  buf = ""; start = 0; any = 0
-}
-{
-  if (buf == "") start = NR
-  if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
-  line = buf $0
-  buf = ""
+function check(line, start) {
   t = line
   sub(/^[ \t]+/, "", t)
   sub(/[ \t]+$/, "", t)
-  if (t == "" || t ~ /^#/ || (t in allowed)) next
+  if (t == "" || t ~ /^#/ || (t in allowed)) return
   pos = 1
   while (pos <= length(line)) {
     seg = substr(line, pos)
@@ -1826,8 +1822,29 @@ BEGIN {
     pos = e + 1
   }
 }
-END { exit any ? 1 : 0 }
+BEGIN {
+  n = split(ENVIRON["X_L6_ALLOW"], al, "\n")
+  for (i = 1; i <= n; i++) if (al[i] != "" && substr(al[i], 1, 1) != "#") allowed[al[i]] = 1
+  buf = ""; start = 0; any = 0
+}
+{
+  sub(/\r$/, "")
+  if (buf == "") {
+    if ($0 ~ /^[ \t]*#/) next
+    start = NR
+  }
+  if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
+  line = buf $0
+  buf = ""
+  check(line, start)
+}
+END {
+  if (buf != "") check(buf, start)
+  exit any ? 1 : 0
+}
 ' "$1"
+  rc=$?
+  case "$rc" in 0|1) return "$rc" ;; *) echo "x_l6_lint: awk failed (exit $rc) on $1" >&2; return 2 ;; esac
 }
 
 @test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
@@ -1846,15 +1863,17 @@ END { exit any ? 1 : 0 }
 }
 
 @test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {
-  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh" d="$BATS_TEST_TMPDIR/l6" i=0
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh" d="$BATS_TEST_TMPDIR/l6" i=0 rc=0 cont_out=""
   mkdir -p "$d"
   x_l6_lint "$script"
-  # self-test: every finding probe and red-team probe must be flagged (fail closed).
+  # self-test: every finding probe, red-team probe and allow-list tamper probe must be flagged with rc 1 (fail closed).
   # (a negated command never fails a bats test, so each self-test fails explicitly)
   while IFS= read -r probe; do
     i=$((i + 1))
     printf '%s\n' "$probe" > "$d/bad$i"
-    if x_l6_lint "$d/bad$i" > /dev/null; then false; fi
+    rc=0
+    x_l6_lint "$d/bad$i" > /dev/null || rc=$?
+    [ "$rc" -eq 1 ] || { echo "not flagged (rc=$rc): $probe" >&2; return 1; }
   done <<'EOF'
 cat <in "$f"
 cat >out "$f"
@@ -1873,13 +1892,33 @@ cat <(grep -- y z) "$f"
 dir=$(dirname "$dir")x
 dir=$(dirname "$dir"); cat "$f"
 EOF
-  # a backslash-continued command word is joined before the check and still flagged
+  # a backslash-continued logical line (operand on the next physical line) is joined and still flagged
   printf 'cat \\\n  "$f"\n' > "$d/cont"
-  if x_l6_lint "$d/cont" > /dev/null; then false; fi
+  rc=0; x_l6_lint "$d/cont" > /dev/null || rc=$?
+  cont_out=$(x_l6_lint "$d/cont" || true)
+  [ "$rc" -eq 1 ] && [[ "$cont_out" == 1:\ *'"$f"'* ]] || { echo "continued line not flagged at line 1 (rc=$rc): $cont_out" >&2; return 1; }
+  # a full-line comment ending in \ does not continue in bash: the next line must still be flagged
+  printf '# note \\\ncat "$f"\n' > "$d/comment-cont"
+  rc=0; x_l6_lint "$d/comment-cont" > /dev/null || rc=$?
+  [ "$rc" -eq 1 ] || { echo "comment continuation not flagged (rc=$rc)" >&2; return 1; }
+  # a trailing continuation at EOF is still checked (pending buffer flushed)
+  printf 'cat "$f" \\\n' > "$d/eof-cont"
+  rc=0; x_l6_lint "$d/eof-cont" > /dev/null || rc=$?
+  [ "$rc" -eq 1 ] || { echo "EOF continuation not flagged (rc=$rc)" >&2; return 1; }
+  # CRLF line endings do not hide a continuation join
+  printf 'cat \\\r\n  "$f"\r\n' > "$d/crlf-cont"
+  rc=0; x_l6_lint "$d/crlf-cont" > /dev/null || rc=$?
+  [ "$rc" -eq 1 ] || { echo "CRLF continuation not flagged (rc=$rc)" >&2; return 1; }
+  # unreadable input is never "clean": a directory or missing path returns 2
+  rc=0; x_l6_lint "$d" > /dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || { echo "directory input not rc 2 (rc=$rc)" >&2; return 1; }
+  rc=0; x_l6_lint "$d/nope" > /dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || { echo "missing input not rc 2 (rc=$rc)" >&2; return 1; }
   # the script copy with one bare operand re-inserted is flagged
   cp "$script" "$copy"
   printf 'x=$(find "$dir" -maxdepth 2)\n' >> "$copy"
-  if x_l6_lint "$copy" > /dev/null; then false; fi
+  rc=0; x_l6_lint "$copy" > /dev/null || rc=$?
+  [ "$rc" -eq 1 ] || { echo "mutant copy not flagged (rc=$rc)" >&2; return 1; }
   # legal shapes stay legal
   while IFS= read -r ok; do
     i=$((i + 1))
