@@ -161,7 +161,7 @@ EOF
   # scan prints its match, errors on stderr, exits 1. The script must warn,
   # read the scan as no entry (Main.java never listed), and not abort --init.
   # Trigger is the literal first arg src/main/java — the only call shaped that
-  # way; the map scans (for dir in */) pass top-level names. The shim dir is a
+  # way; the map scans (for dir in */) pass ./top-level names. The shim dir is a
   # dotdir so no scan or entry arm sees it.
   REAL_FIND=$(command -v find)
   mkdir -p .shim-bin src/main/java
@@ -196,7 +196,7 @@ SH
   mkdir -p .shim-bin
   cat > .shim-bin/find <<SH
 #!/usr/bin/env bash
-if [ "\$1" = "foo" ]; then
+if [ "\$1" = "./foo" ]; then
   printf 'find: %s: Permission denied\n' "'foo/locked'" >&2
   exit 1
 fi
@@ -1544,6 +1544,213 @@ mk_markerless() { # DIR: a project whose template has no AUTO-GEN markers
   echo "status=$status output=$output" >&2
   [ "$status" -eq 0 ]
   fc_clean
+}
+
+# ─── #367 part 2: hostile names reach find/basename/dirname as operands, failed manifest reads warn ───
+# Expected rc values were measured against ed85121 (the origin/main before this PR); no baseline runs at test time.
+
+# hostile_dir NAME CODE: top-level dir NAME holding a.py (CODE=1) or only readme.txt (CODE=0)
+hostile_dir() {
+  mkdir -- "$1"
+  if [ "$2" = 1 ]; then echo 'x=1' > "./$1/a.py"; else echo 'hi' > "./$1/readme.txt"; fi
+}
+
+@test "X-B56: hostile dir names (-L, --, (, !) with NO code: no Context Map row, --check rc 0, no 'not in Context Map'" {
+  # ed85121: -L row written (find scanned .), rc 1 (basename abort); -- and ( rc 1 (find error); ! row written, rc 0
+  local d n
+  for n in -L -- '(' '!'; do
+    d=$(fc_new); cd "$d"
+    hostile_dir "$n" 0
+    run GEN --update
+    [ "$status" -eq 0 ]
+    absent -qF -- "| $n |" PROJECT.md
+    run GEN --check
+    echo "name=$n status=$status output=$output" >&2
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Directory '$n/' not in Context Map"* ]]
+    [[ "$output" != *"could not scan"* ]]
+  done
+}
+
+@test "X-B57: hostile dir names (-L, --, (, !) WITH code: one Context Map row, --update then --check rc 0" {
+  # ed85121: -L rc 1 (basename abort at the map entry); -- and ( no row + rc 1; ! row + rc 0
+  local d n
+  for n in -L -- '(' '!'; do
+    d=$(fc_new); cd "$d"
+    hostile_dir "$n" 1
+    run GEN --update
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF -- "| $n | \`$n/\` |" PROJECT.md)" -eq 1 ]
+    run GEN --check
+    echo "name=$n status=$status output=$output" >&2
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "X-B58: a new dir -L missing from the map: --check warns and exits 1 (same rc as a normal new dir)" {
+  # ed85121: rc 1 for both
+  local d
+  d=$(fc_new); cd "$d"
+  hostile_dir -L 1
+  run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Directory '-L/' not in Context Map"* ]]
+}
+
+@test "X-B59: a Context Map entry starting with - does not break basename in --check" {
+  # ed85121: basename: missing operand, ERR trap, rc 1; now rc 0 (intended, RT1)
+  local d
+  d=$(fc_new); cd "$d"
+  sed -i 's#^| Source code | `src/` |#| x | `-a/` |\n&#' PROJECT.md
+  grep -qF -- '`-a/`' PROJECT.md
+  run GEN --check
+  echo "status=$status output=$output" >&2
+  [[ "$output" != *"basename:"* ]]
+  [ "$status" -eq 0 ]
+}
+
+@test "X-B60: a dir named -s holding __main__.py: --update rc 0 and the entry point is listed" {
+  # ed85121: dirname: invalid option, rc 1
+  local d
+  d=$(fc_new); cd "$d"
+  mkdir -- -s
+  echo 'x=1' > ./-s/__main__.py
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qF -- 'python -m -s' PROJECT.md
+}
+
+# stack_pkg STACKLINE: repo with a package.json (node >=18 + react), initialised, Stack line stored
+stack_pkg() {
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"engines":{"node":">=18"},"dependencies":{"react":"1"}}' > package.json
+  GEN --update >/dev/null 2>&1
+  grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+@test "X-B61: unreadable package.json: warning (also --quiet), --update keeps the stored Stack line, --check rc 1" {
+  skip_root
+  # ed85121: --update rewrote the line to 'Node.js' with no warning; --check rc 1, silent
+  stack_pkg
+  chmod 000 package.json
+  run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read package.json (exit 2)"* ]]
+  [[ "$output" == *"Stack compared on partial data"* ]]
+  run GEN --check --quiet
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read package.json (exit 2)"* ]]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json (exit 2)"* ]]
+  grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+@test "X-B62: malformed package.json (jq exit 5): its own warning, stored Stack line kept, --check rc 1" {
+  # ed85121: --update rewrote the line to 'Node.js' (jq failure read as no version); --check rc 1, silent for the Stack
+  stack_pkg
+  echo '{"engines":' > package.json
+  run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read package.json (exit 5)"* ]]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json (exit 5)"* ]]
+  grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+@test "X-B63: grep exit 2 on package.json (framework reads): warning, stored Stack line kept, --check rc 1" {
+  # ed85121: the framework greps read exit 2 as 'not React'; --update rewrote the line without React
+  stack_pkg
+  local real; real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat > "$BATS_TEST_TMPDIR/shim/grep" <<SH
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = "package.json" ] && exit 2; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shim/grep"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read package.json (grep exit 2)"* ]]
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run GEN --update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json (grep exit 2)"* ]]
+  grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+@test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
+  skip_root
+  # ed85121: rc 1 for --update and --check (ERR trap), no warning naming go.mod
+  local d
+  d=$(fc_new); cd "$d"
+  printf 'module m\n\ngo 1.22\n' > go.mod
+  GEN --update >/dev/null 2>&1
+  grep -qxF -- '- **Stack:** Go 1.22' PROJECT.md
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  chmod 000 go.mod
+  run GEN --update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read go.mod (exit 2)"* ]]
+  cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  run GEN --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read go.mod (exit 2)"* ]]
+}
+
+@test "X-B65: unreadable pyproject.toml fails closed with a named warning: --update rc 1, PROJECT.md unchanged" {
+  skip_root
+  # ed85121: --update rc 1 (ERR trap), no warning naming pyproject.toml
+  local d
+  d=$(fc_new); cd "$d"
+  printf '[project.scripts]\ncli = "m:main"\n' > pyproject.toml
+  GEN --update >/dev/null 2>&1
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  chmod 000 pyproject.toml
+  run GEN --update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read pyproject.toml (exit 2)"* ]]
+  cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+}
+
+# x_l6_lint FILE: print every line that passes a variable straight to find/basename/dirname/cat/head/tail/ls
+# without ./, / or -- in front. Script-owned absolute paths are allowed. rc 0 = none found.
+x_l6_lint() {
+  local hits
+  hits=$(grep -nE '\b(find|basename|dirname|cat|head|tail|ls)( -[A-Za-z0-9-]+)* "\$[A-Za-z_{]' "$1" \
+    | grep -vE ' -- "\$' | grep -vE '"\$(PROJECT_DIR|PROJECT_MD|_GEN_DIR)' | grep -vE 'dir=\$\(dirname "\$dir"\)') || return 0
+  printf '%s\n' "$hits"
+  return 1
+}
+
+@test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
+  # ed85121: --update wrote the Stack line with no version and --check rc 0 afterwards; a read failure must not flip this (#418 R1, I-VERDICT)
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"engines":"node 18","dependencies":{"react":"1"}}' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"could not read package.json"* ]]
+  grep -qE -- '^- \*\*Stack:\*\* Node\.js,? ?React' PROJECT.md
+  run GEN --check
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+}
+
+@test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh"
+  x_l6_lint "$script"
+  # self-test: the lint flags bare operands, also when the script copy gets one re-inserted
+  printf 'find "$d" -maxdepth 1\n' > "$BATS_TEST_TMPDIR/bad1"
+  printf 'x=$(basename "$e")\n' > "$BATS_TEST_TMPDIR/bad2"
+  # (a negated command never fails a bats test, so each self-test fails explicitly)
+  if x_l6_lint "$BATS_TEST_TMPDIR/bad1" > /dev/null; then false; fi
+  if x_l6_lint "$BATS_TEST_TMPDIR/bad2" > /dev/null; then false; fi
+  cp "$script" "$copy"
+  printf 'x=$(find "$dir" -maxdepth 2)\n' >> "$copy"
+  if x_l6_lint "$copy" > /dev/null; then false; fi
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
