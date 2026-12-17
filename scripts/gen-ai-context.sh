@@ -6,6 +6,8 @@
 #   --update  Update AUTO-GEN sections in existing PROJECT.md
 #   --init    Create PROJECT.md from template (if not exists)
 #
+# PROJECT.md must be a regular file; a symlink is refused by --init/--update.
+#
 # Usage:
 #   gen-ai-context.sh [--check | --update | --init] [--quiet]
 #
@@ -189,7 +191,7 @@ autogen_span() { # FILE -> prints "B E" (1-based line numbers of the first block
         if [ "$grc" -eq 0 ]; then return 3; fi
         return 1 ;;
     esac
-    tail_out=$(tail -n +"$((b + 1))" "$file") || return 3
+    tail_out=$(tail -n +"$((b + 1))" -- "$file") || return 3
     e=$(grep -nxF -- '<!-- AUTO-GEN:END -->' <<< "$tail_out") || true
     e=${e%%$'\n'*}; e=${e%%:*}
     case "$e" in ''|*[!0-9]*) return 2 ;; esac
@@ -248,6 +250,8 @@ _pkg_has() {
 # the Stack comparison.
 STACK_SCAN_FAILED=0
 STACK_READ_FAILED=0   # a package.json read failed (jq or grep): --update keeps the stored Stack line (#367)
+ENTRY_READ_FAILED=0   # a package.json read failed: --update keeps the stored Entry points line (#419)
+EXPORTS_READ_FAILED=0  # a package.json read failed: --update keeps the stored Exports section (#419)
 detect_stack() {
     local stack=() node_ver jrc rc
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
@@ -318,6 +322,7 @@ detect_entry_points() {
         fi
         if [ "$jrc" -ne 0 ]; then
             log_warn_always "could not read package.json entry points (jq exit $jrc)"
+            ENTRY_READ_FAILED=1
             main=""; start=""
         fi
         if [ -n "$main" ]; then entries+=("$main"); fi
@@ -398,7 +403,7 @@ detect_entry_points() {
 # printed, without a pipe: ls exits 1-2 when a candidate is missing, which is normal here).
 _first_dir() {
     local out rc=0
-    out=$(ls -d "$@" 2>/dev/null) || rc=$?
+    out=$(ls -d -- "$@" 2>/dev/null) || rc=$?
     [ "$rc" -le 2 ] || return "$rc"
     printf '%s\n' "${out%%$'\n'*}"
 }
@@ -567,7 +572,10 @@ detect_exports() {
         # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
         # cannot close the inline code span.
         rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
-        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
+        if [ "$rc" -ne 0 ]; then
+            log_warn_always "could not read package.json scripts (jq exit $rc)"
+            EXPORTS_READ_FAILED=1
+        fi
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             emit_s '### npm Scripts'
@@ -639,6 +647,8 @@ _run_gens() {
     _mk_gen_dir
     STACK_SCAN_FAILED=0
     STACK_READ_FAILED=0
+    ENTRY_READ_FAILED=0
+    EXPORTS_READ_FAILED=0
     _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"
     _GEN_NAME="Entry points"; detect_entry_points > "$_GEN_DIR/entry"
     _GEN_NAME="Context Map"; generate_context_map > "$_GEN_DIR/map"
@@ -822,11 +832,13 @@ _build_project_md() {
     entry_points=$(cat -- "$_GEN_DIR/entry")
     context_map=$(cat -- "$_GEN_DIR/map")
     exports=$(cat -- "$_GEN_DIR/exports")
+    # A failed scan or manifest read (already warned on stderr, #248, #367, #419): the partial
+    # result could drop a correct entry, so keep the stored line/section (a template placeholder is
+    # not a stored value); exit stays 0. old_block is read once for all three keeps.
+    local old_block old_line old_exports
+    old_block=$(sed -n "${begin},${end}p" "$src")
     if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
-        # A failed scan or manifest read (already warned on stderr, #248, #367): the partial result could drop a correct
-        # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
-        local old_block old_line stack_prefix='- **Stack:** '
-        old_block=$(sed -n "${begin},${end}p" "$src")
+        local stack_prefix='- **Stack:** '
         old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
         case "$old_line" in
             "$stack_prefix"*)
@@ -835,6 +847,36 @@ _build_project_md() {
                     log_warn_always "Stack scan or manifest read failed — kept the existing Stack line unchanged"
                 fi ;;
         esac
+    fi
+    if [ "$ENTRY_READ_FAILED" -eq 1 ]; then
+        local entry_prefix='- **Entry points:** ' entry_kept=0
+        old_line=$(grep -m1 -- '^- \*\*Entry points:\*\* ' <<< "$old_block") || old_line=""
+        case "$old_line" in
+            "$entry_prefix"*)
+                if [ "${old_line#"$entry_prefix"}" != "(auto-detected)" ]; then
+                    entry_points=${old_line#"$entry_prefix"}
+                    entry_kept=1
+                    log_warn_always "package.json read failed — kept the existing Entry points line unchanged"
+                fi ;;
+        esac
+        if [ "$entry_kept" -eq 0 ]; then
+            log_warn_always "package.json read failed — could not keep the existing Entry points line; wrote partial data"
+        fi
+    fi
+    if [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
+        local exports_n
+        # grep -c exits 1 on a zero count: `|| true` keeps errexit from turning today's rc 0 into rc 1
+        exports_n=$(grep -c '^## Exports$' <<< "$old_block") || true
+        old_exports=""
+        if [ "$exports_n" = 1 ]; then
+            old_exports=$(sed -n '/^## Exports$/,$p' <<< "$old_block" | sed '1,2d;$d')
+        fi
+        if [ -n "$old_exports" ] && [ "$old_exports" != "(auto-generated from code — endpoints, public functions, CLI commands)" ]; then
+            exports=$old_exports
+            log_warn_always "package.json read failed — kept the existing Exports section unchanged"
+        else
+            log_warn_always "package.json read failed — could not keep the existing Exports section; wrote partial data"
+        fi
     fi
 
     # Rebuild atomically (write to temp, validate the whole file, then move). The group is a plain

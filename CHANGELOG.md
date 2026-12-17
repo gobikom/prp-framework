@@ -33,6 +33,10 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#412): `--init` and `--update` refuse a `PROJECT.md` symlink (dangling or live) with exit 1, the link and its target unchanged and no temp files left behind. This is a stricter outcome by design: before, the run replaced the link silently (and could write through a dangling one before #367's temp+mv).
+- `scripts/gen-ai-context.sh` (#419): `x_l6_lint` in `tests/scripts/gen-ai-context-sandbox.bats` now checks each operand of find/basename/dirname/cat/head/tail/ls, not each line, and catches option-with-argument forms (`head -n 5 "$e"`); `--` was added to `tail` (`autogen_span`) and `ls` (`_first_dir`). On a failed `package.json` read, `--update` now keeps the stored Entry points line and Exports section as it already did for the Stack line, warns with `log_warn_always`, and exits 0. Accepted residual: the whole stored Exports section (including its FastAPI/Express/`bin/` parts) stays frozen until a readable `package.json` regenerates every part; when nothing can be kept (placeholder, CRLF, empty), the partial data is written and warned about.
+
 ## [3.0.3] — 2026-12-17
 
 ### Fixed
