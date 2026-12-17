@@ -1771,14 +1771,99 @@ SH
   cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
 }
 
-# x_l6_lint FILE: print every line that passes a variable straight to find/basename/dirname/cat/head/tail/ls
-# without ./, / or -- in front. Script-owned absolute paths are allowed. rc 0 = none found.
+# x_l6_lint FILE (#419 part 1, v4): fail closed, no tokenizer. On every non-comment logical line
+# (backslash continuations joined; a full-line comment never continues), at every command word
+# find|basename|dirname|cat|head|tail|ls (word bounds: preceded by line start or a char outside
+# [A-Za-z0-9_-], followed by line end or a char outside [A-Za-z0-9_-]), let REST be the rest of
+# the line. If REST contains a `$`, REST must match
+#   ^([ \t]+-[A-Za-z0-9-]+([ \t]+[0-9]+)?)*[ \t]+--([ \t]|$)
+# i.e. only option tokens (each optionally followed by a bare number) before its ` -- `;
+# otherwise the line is a hit: printed as "<lineno>: <trimmed logical line>" (first physical line
+# of the logical line), rc 1. There is no segment splitting, no quote tracking and no owned-name
+# exemption: a quote, redirection, substitution, separator or the `)` of `<(…)` between the word
+# and its ` -- ` is a hit. The allow-list compares the WHOLE trimmed logical line (never a
+# substring); each entry is preceded by a `# reason:` line by convention.
+# Exit contract (v4, non-colliding): rc 0 (clean) only when awk exited 0, its last stdout line is
+# the completion marker `__X_L6_END__ <n>`, and there is no hit line; rc 1 (flagged) only when awk
+# exited 42, the marker is present, and at least one hit line `^[0-9]+: ` is present; every other
+# outcome (any other awk status, a missing marker, rc 42 without a hit line, a hit line with rc 0)
+# returns 2 with a message on stderr — never reported as clean.
 x_l6_lint() {
-  local hits
-  hits=$(grep -nE '\b(find|basename|dirname|cat|head|tail|ls)( -[A-Za-z0-9-]+)* "\$[A-Za-z_{]' "$1" \
-    | grep -vE ' -- "\$' | grep -vE '"\$(PROJECT_DIR|PROJECT_MD|_GEN_DIR)' | grep -vE 'dir=\$\(dirname "\$dir"\)') || return 0
-  printf '%s\n' "$hits"
-  return 1
+  [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] || { echo "x_l6_lint: cannot read ${1:-<empty>}" >&2; return 2; }
+  local allow rc out last body marker h hs
+  rc=0
+  read -r -d '' allow <<'EOF' || rc=$?
+# reason: loop variable initialized from $PWD (absolute), walked up by dirname; $PROJECT_DIR is derived from it
+dir=$(dirname "$dir")
+# reason: $PROJECT_DIR is the absolute project path (from $PWD, not symlink-resolved)
+PROJECT_NAME=$(basename "$PROJECT_DIR")
+# reason: the $ before -- is arithmetic
+tail_out=$(tail -n +"$((b + 1))" -- "$file") || return 3
+# reason: ./ prefix cannot start with -; must be updated when the find line at script :481 changes
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
+# reason: ./ prefix cannot start with -; must be updated when the find line at script :991 changes
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
+EOF
+  [ "$rc" -eq 1 ] && [ -n "$allow" ] || { echo "x_l6_lint: allow-list read failed (rc=$rc)" >&2; return 2; }
+  out=$(X_L6_ALLOW="$allow" awk '
+function check(line, start) {
+  t = line
+  sub(/^[ \t]+/, "", t)
+  sub(/[ \t]+$/, "", t)
+  if (t == "" || t ~ /^#/ || (t in allowed)) return
+  pos = 1
+  while (pos <= length(line)) {
+    seg = substr(line, pos)
+    if (!match(seg, /(find|basename|dirname|cat|head|tail|ls)/)) break
+    w = pos + RSTART - 1
+    e = w + RLENGTH - 1
+    before = (w > 1) ? substr(line, w - 1, 1) : ""
+    after = substr(line, e + 1, 1)
+    if ((before == "" || before !~ /[A-Za-z0-9_-]/) && (after == "" || after !~ /[A-Za-z0-9_-]/)) {
+      tail = substr(line, e + 1)
+      if (tail ~ /\$/ && tail !~ /^([ \t]+-[A-Za-z0-9-]+([ \t]+[0-9]+)?)*[ \t]+--([ \t]|$)/) { print start ": " t; any = 1; break }
+    }
+    pos = e + 1
+  }
+}
+BEGIN {
+  n = split(ENVIRON["X_L6_ALLOW"], al, "\n")
+  for (i = 1; i <= n; i++) if (al[i] != "" && substr(al[i], 1, 1) != "#") allowed[al[i]] = 1
+  buf = ""; start = 0; any = 0
+}
+{
+  sub(/\r$/, "")
+  if (buf == "") {
+    if ($0 ~ /^[ \t]*#/) next
+    start = NR
+  }
+  if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
+  line = buf $0
+  buf = ""
+  check(line, start)
+}
+END {
+  if (buf != "") check(buf, start)
+  print "__X_L6_END__ " NR
+  exit any ? 42 : 0
+}
+' < "$1")
+  rc=$?
+  last=${out##*$'\n'}
+  marker=0
+  [[ $last =~ ^__X_L6_END__\ [0-9]+$ ]] && marker=1
+  body=${out%"$last"}
+  h=0
+  if grep -qE '^[0-9]+: ' <<<"$body"; then
+    h=1
+  else
+    hs=$?
+    [ "$hs" -eq 1 ] || { echo "x_l6_lint: hit detection failed (grep exit $hs) on $1" >&2; return 2; }
+  fi
+  if [ "$rc" -eq 0 ] && [ "$marker" -eq 1 ] && [ "$h" -eq 0 ]; then return 0; fi
+  if [ "$rc" -eq 42 ] && [ "$marker" -eq 1 ] && [ "$h" -eq 1 ]; then printf '%s' "$body"; return 1; fi
+  echo "x_l6_lint: awk failed or incomplete (exit $rc, marker=$marker, hits=$h) on $1" >&2
+  return 2
 }
 
 @test "X-B66: valid package.json whose engines is not an object is readable: no warning, --update converges, --check rc 0" {
@@ -1797,17 +1882,118 @@ x_l6_lint() {
 }
 
 @test "X-L6: no bare variable operand reaches find/basename/dirname/cat/head/tail/ls (I-OPERAND), with negative self-tests" {
-  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh"
-  x_l6_lint "$script"
-  # self-test: the lint flags bare operands, also when the script copy gets one re-inserted
-  printf 'find "$d" -maxdepth 1\n' > "$BATS_TEST_TMPDIR/bad1"
-  printf 'x=$(basename "$e")\n' > "$BATS_TEST_TMPDIR/bad2"
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" copy="$BATS_TEST_TMPDIR/mutant.sh" d="$BATS_TEST_TMPDIR/l6" i=0 rc=0 out="" err="" shim="$BATS_TEST_TMPDIR/awkshim"
+  mkdir -p "$d"
+  rc=0; out=$(x_l6_lint "$script") || rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || { echo "live script flagged (rc=$rc, out=$out)" >&2; return 1; }
+  # self-test: every finding probe, red-team probe and allow-list tamper probe must be flagged with rc 1 (fail closed).
   # (a negated command never fails a bats test, so each self-test fails explicitly)
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad1" > /dev/null; then false; fi
-  if x_l6_lint "$BATS_TEST_TMPDIR/bad2" > /dev/null; then false; fi
+  while IFS= read -r probe; do
+    i=$((i + 1))
+    printf '%s\n' "$probe" > "$d/bad$i"
+    rc=0
+    out=$(x_l6_lint "$d/bad$i") || rc=$?
+    [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "not flagged at line 1 (rc=$rc, out=$out): $probe" >&2; return 1; }
+  done <<'EOF'
+cat <in "$f"
+cat >out "$f"
+head -n 1 <in "$f"
+find . -name x >out "$d"
+cat <(echo x) "$f"
+x=$(cat <(echo a) "$f")
+cat "${PROJECT_DIR}x"
+tail -n +$((b + 1)) "$e"
+cat 2>err "$f"
+cat -- "$a" | head "$b"
+cat "x|$f"
+cat " -- " "$f"
+cat <(grep -- y z) "$f"
+/bin/cat "$f"
+dir=$(dirname "$dir")x
+dir=$(dirname "$dir"); cat "$f"
+EOF
+  # a backslash-continued logical line (operand on the next physical line) is joined and still flagged
+  printf 'cat \\\n  "$f"\n' > "$d/cont"
+  rc=0; out=$(x_l6_lint "$d/cont") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:\ *'"$f"'* ]] || { echo "continued line not flagged at line 1 (rc=$rc): $out" >&2; return 1; }
+  # a full-line comment ending in \ does not continue in bash: the next line must still be flagged
+  printf '# note \\\ncat "$f"\n' > "$d/comment-cont"
+  rc=0; out=$(x_l6_lint "$d/comment-cont") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 2:* ]] || { echo "comment continuation not flagged at line 2 (rc=$rc): $out" >&2; return 1; }
+  # a trailing continuation at EOF is still checked (pending buffer flushed)
+  printf 'cat "$f" \\\n' > "$d/eof-cont"
+  rc=0; out=$(x_l6_lint "$d/eof-cont") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "EOF continuation not flagged at line 1 (rc=$rc): $out" >&2; return 1; }
+  # CRLF line endings do not hide a continuation join
+  printf 'cat \\\r\n  "$f"\r\n' > "$d/crlf-cont"
+  rc=0; out=$(x_l6_lint "$d/crlf-cont") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "CRLF continuation not flagged at line 1 (rc=$rc): $out" >&2; return 1; }
+  # unreadable input is never "clean": a directory or missing path returns 2
+  rc=0; err=$(x_l6_lint "$d" 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "directory input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  rc=0; err=$(x_l6_lint "$d/nope" 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "missing input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  # engine-failure and incomplete-verdict shims: every outcome without positive evidence is rc 2.
+  # Contract: clean needs awk exit 0 + marker + no hit line; a hit needs exit 42 + marker + hit line.
+  shim_rc2() { # NAME BODY-LINE [BODY-LINE...]: the shim prints these lines, then exits with $1
+    local want="$1"; shift
+    printf '%s\n' '#!/bin/sh' "$@" > "$shim/awk"; chmod +x "$shim/awk"
+    rc=0; err=$(PATH="$shim:$PATH" x_l6_lint "$d/ok1" 2>&1 >/dev/null) || rc=$?
+    [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "shim $want not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  }
+  mkdir -p "$shim"
+  printf 'cat -- "$f"\n' > "$d/ok1"
+  shim_rc2 'exit 1 (no output)' 'exit 1' || return 1
+  shim_rc2 'exit 2 (no output)' 'exit 2' || return 1
+  shim_rc2 'exit 0 no marker' 'exit 0' || return 1
+  shim_rc2 '42 marker no hit line' 'printf "%s\n" "__X_L6_END__ 1"' 'exit 42' || return 1
+  shim_rc2 'hit line exit 0' 'printf "%s\n" "1: x" "__X_L6_END__ 1"' 'exit 0' || return 1
+  shim_rc2 'hit line no marker exit 42' 'printf "%s\n" "1: x"' 'exit 42' || return 1
+  shim_rc2 'two hit lines no marker exit 42' 'printf "%s\n" "1: x" "2: y"' 'exit 42' || return 1
+  shim_rc2 'hit line no marker exit 1' 'printf "%s\n" "1: x"' 'exit 1' || return 1
+  shim_rc2 'hit line marker exit 1' 'printf "%s\n" "1: x" "__X_L6_END__ 1"' 'exit 1' || return 1
+  shim_rc2 'hit line marker exit 2' 'printf "%s\n" "1: x" "__X_L6_END__ 1"' 'exit 2' || return 1
+  # sanity: a complete hit verdict from the shim itself is accepted (rc 1 + hit line)
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "1: x" "__X_L6_END__ 1"' 'exit 42' > "$shim/awk"; chmod +x "$shim/awk"
+  rc=0; out=$(PATH="$shim:$PATH" x_l6_lint "$d/ok1") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "shim complete hit verdict not rc 1 (rc=$rc, out=$out)" >&2; return 1; }
+  # an empty file under the real awk is clean: marker __X_L6_END__ 0 and rc 0
+  : > "$d/empty"
+  rc=0; x_l6_lint "$d/empty" > /dev/null || rc=$?
+  [ "$rc" -eq 0 ] || { echo "empty file not rc 0 (rc=$rc)" >&2; return 1; }
+  # a hit on the last line without a trailing newline is still reported at line 1
+  printf 'cat "$f"' > "$d/nonl"
+  rc=0; out=$(x_l6_lint "$d/nonl") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "no-trailing-newline hit not flagged at line 1 (rc=$rc, out=$out)" >&2; return 1; }
+  # a script line whose text is the marker does not forge a clean verdict
+  printf 'echo "__X_L6_END__ 7"\n' > "$d/marker-clean"
+  rc=0; out=$(x_l6_lint "$d/marker-clean") || rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || { echo "marker-text clean file not rc 0 clean (rc=$rc, out=$out)" >&2; return 1; }
+  printf 'echo "__X_L6_END__ 7"\ncat "$f"\n' > "$d/marker-hit"
+  rc=0; out=$(x_l6_lint "$d/marker-hit") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 2:* ]] || { echo "marker-text + hit not flagged at line 2 (rc=$rc, out=$out)" >&2; return 1; }
+  # a bare "-" path is a real file here: the helper opens it rather than treating it as stdin
+  printf 'cat "$f"\n' > "$d/-"
+  rc=0; out=$(cd "$d" && x_l6_lint -) || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "dash path not flagged (rc=$rc, out=$out)" >&2; return 1; }
+  # the script copy with one bare operand re-inserted is flagged
   cp "$script" "$copy"
   printf 'x=$(find "$dir" -maxdepth 2)\n' >> "$copy"
-  if x_l6_lint "$copy" > /dev/null; then false; fi
+  rc=0; out=$(x_l6_lint "$copy") || rc=$?
+  [ "$rc" -eq 1 ] && grep -qE "^$(wc -l < "$copy"): " <<<"$out" || { echo "mutant copy not flagged at its last line (rc=$rc): $out" >&2; return 1; }
+  # legal shapes stay legal
+  while IFS= read -r ok; do
+    i=$((i + 1))
+    printf '%s\n' "$ok" > "$d/ok$i"
+    rc=0; out=$(x_l6_lint "$d/ok$i") || rc=$?
+    [ "$rc" -eq 0 ] && [ -z "$out" ] || { echo "legal shape flagged (rc=$rc, out=$out): $ok" >&2; return 1; }
+  done <<'EOF'
+cat -- "$f"
+x=$(basename -- "$e")
+head -n 1 -- "$f"
+# cat "$f"
+ls -d -- "$@"
+EOF
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
