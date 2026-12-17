@@ -228,21 +228,36 @@ stack_scan() {
     esac
 }
 
+# _read_fail FILE RC [TOOL]: a manifest read failed — warn (also under --quiet), never "absent" (#367).
+_read_fail() { log_warn_always "could not read $1 (${3:-exit} $2)"; }
+# _pkg_has PATTERN LABEL — called only from detect_stack (uses its stack): rc 0 appends LABEL,
+# 1 is none, anything else warns and sets STACK_READ_FAILED (read as a failed read, never "absent").
+_pkg_has() {
+    local rc=0
+    grep -q -- "$1" package.json 2>/dev/null || rc=$?
+    case "$rc" in
+        0) stack+=("$2") ;;
+        1) ;;
+        *) _read_fail package.json "$rc" "grep exit"; STACK_READ_FAILED=1 ;;
+    esac
+}
+
 # Prints the stack; a failed scan sets the global STACK_SCAN_FAILED=1 (the warning is already
 # on stderr) and the function still returns 0. A tool failure is out of scope (#415) and is
 # never mapped onto the scan flag. Callers: --update keeps the stored Stack line; --check skips
 # the Stack comparison.
 STACK_SCAN_FAILED=0
+STACK_READ_FAILED=0   # a package.json read failed (jq or grep): --update keeps the stored Stack line (#367)
 detect_stack() {
-    local stack=() node_ver jrc
+    local stack=() node_ver jrc rc
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
     local EXCL="--exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv --exclude-dir=dist --exclude-dir=build --exclude-dir=__pycache__ --exclude-dir=.sandbox-*"
 
     if [ -f "package.json" ]; then
         node_ver=""; jrc=0
         node_ver=$(jq -r '.engines.node // ""' package.json 2>/dev/null) || jrc=$?
-        # an unreadable package.json reads as no version (the exports scan warns about it)
-        if [ "$jrc" -ne 0 ]; then node_ver=""; fi
+        # a failed read (unreadable file, malformed JSON) warns and is never "no version" (#367)
+        if [ "$jrc" -ne 0 ]; then _read_fail package.json "$jrc"; STACK_READ_FAILED=1; node_ver=""; fi
         node_ver=${node_ver%%$'\n'*}
         stack+=("Node.js $node_ver")
     fi
@@ -251,24 +266,27 @@ detect_stack() {
     fi
     if [ -f "go.mod" ]; then
         local go_ver
-        go_ver=$(awk '/^go [0-9.]+/ { if (match($0, /[0-9.]+/)) print substr($0, RSTART, RLENGTH); exit }' go.mod)
+        # fails closed (the ERR trap aborts the run, PROJECT.md unchanged) but names the file first
+        go_ver=$(awk '/^go [0-9.]+/ { if (match($0, /[0-9.]+/)) print substr($0, RSTART, RLENGTH); exit }' go.mod) || { rc=$?; _read_fail go.mod "$rc"; return "$rc"; }
         stack+=("Go${go_ver:+ $go_ver}")
     fi
     [ -f "Cargo.toml" ] && stack+=("Rust")
     [ -f "pom.xml" ] || [ -f "build.gradle" ] && stack+=("Java/Kotlin")
 
     # Frameworks
-    [ -f "package.json" ] && grep -q '"react"' package.json 2>/dev/null && stack+=("React")
-    [ -f "package.json" ] && grep -q '"next"' package.json 2>/dev/null && stack+=("Next.js")
-    [ -f "package.json" ] && grep -q '"vue"' package.json 2>/dev/null && stack+=("Vue")
-    [ -f "package.json" ] && grep -q '"fastify"' package.json 2>/dev/null && stack+=("Fastify")
-    [ -f "package.json" ] && grep -q '"express"' package.json 2>/dev/null && stack+=("Express")
+    if [ -f "package.json" ]; then
+        _pkg_has '"react"' React
+        _pkg_has '"next"' Next.js
+        _pkg_has '"vue"' Vue
+        _pkg_has '"fastify"' Fastify
+        _pkg_has '"express"' Express
+    fi
     stack_scan FastAPI "from fastapi"
     stack_scan Flask "from flask"
     stack_scan Django "from django"
 
     # Build tools
-    [ -f "package.json" ] && grep -q '"vite"' package.json 2>/dev/null && stack+=("Vite")
+    if [ -f "package.json" ]; then _pkg_has '"vite"' Vite; fi
     [ -f "tailwind.config" ] || [ -f "tailwind.config.js" ] || [ -f "tailwind.config.ts" ] && stack+=("Tailwind")
 
     # DB
@@ -312,16 +330,17 @@ detect_entry_points() {
     [ -f "src/main.py" ] && entries+=("src/main.py")
     # Python: pyproject.toml [project.scripts] (PEP 621)
     if [ -f "pyproject.toml" ]; then
-        local pyproject_scripts
+        local pyproject_scripts rc
+        # fails closed (ERR trap, PROJECT.md unchanged) but names the file first (#367)
         pyproject_scripts=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found && /=/ { k=$0; sub(/=.*/, "", k); gsub(/[ \t]/, "", k); print k; if (++n == 3) exit }' \
-            pyproject.toml)
+            pyproject.toml) || { rc=$?; _read_fail pyproject.toml "$rc"; return "$rc"; }
         while IFS= read -r scr; do
             if [ -n "$scr" ]; then entries+=("pyproject.toml → $scr"); fi
         done <<< "$pyproject_scripts"
     fi
     # Python: */__main__.py (python -m <package>)
     for f in */__main__.py; do
-        [ -f "$f" ] && entries+=("python -m $(dirname "$f")")
+        [ -f "$f" ] && entries+=("python -m $(dirname -- "$f")")
     done
     # Go: main.go at root + cmd/*/main.go (standard Go layout)
     [ -f "main.go" ] && entries+=("main.go")
@@ -458,7 +477,7 @@ generate_context_map() {
         # Only include if it has code files; a failed scan is visible (stderr),
         # never read as "nothing found"
         local dir_scan
-        if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
+        if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
             log_warn "could not scan '${dir}/' (find failed)"
             continue
         fi
@@ -618,6 +637,7 @@ _mk_gen_dir() { # [check]: --check never needs the project dir writable: TMPDIR 
 _run_gens() {
     _mk_gen_dir
     STACK_SCAN_FAILED=0
+    STACK_READ_FAILED=0
     _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"
     _GEN_NAME="Entry points"; detect_entry_points > "$_GEN_DIR/entry"
     _GEN_NAME="Context Map"; generate_context_map > "$_GEN_DIR/map"
@@ -793,8 +813,8 @@ _build_project_md() {
     entry_points=$(cat -- "$_GEN_DIR/entry")
     context_map=$(cat -- "$_GEN_DIR/map")
     exports=$(cat -- "$_GEN_DIR/exports")
-    if [ "$STACK_SCAN_FAILED" -eq 1 ]; then
-        # A failed scan (already warned on stderr, #248): the partial result could drop a correct
+    if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
+        # A failed scan or manifest read (already warned on stderr, #248, #367): the partial result could drop a correct
         # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
         local old_block old_line stack_prefix='- **Stack:** '
         old_block=$(sed -n "${begin},${end}p" "$src")
@@ -803,7 +823,7 @@ _build_project_md() {
             "$stack_prefix"*)
                 if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
                     stack=${old_line#"$stack_prefix"}
-                    log_warn_always "Stack scan failed — kept the existing Stack line unchanged"
+                    log_warn_always "Stack scan or manifest read failed — kept the existing Stack line unchanged"
                 fi ;;
         esac
     fi
@@ -916,6 +936,7 @@ do_check() {
         # skipped below, never read as a difference. Any command or sink failure aborts.
         _mk_gen_dir check
         STACK_SCAN_FAILED=0
+        STACK_READ_FAILED=0
         _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"; _GEN_NAME=""
         current_stack=$(cat -- "$_GEN_DIR/stack")
         stack_failed=$STACK_SCAN_FAILED
@@ -938,6 +959,10 @@ do_check() {
                 log_warn "Stack may be outdated (current: $current_stack)"
                 stale=1
             fi
+            # --check keeps its verdict (compared as before); a failed package.json read is only noted
+            if [ "$stack_failed" -eq 0 ] && [ "$STACK_READ_FAILED" -eq 1 ]; then
+                log_warn_always "Stack compared on partial data: a manifest read failed (see warnings above)"
+            fi
         fi
         nblocks=$(autogen_begin_count "$PROJECT_MD") || { log_fatal "cannot read $PROJECT_MD — refusing to check"; exit 1; }
         if [ "$nblocks" -gt 1 ]; then
@@ -954,7 +979,7 @@ do_check() {
                 *.backup|*.backup.*|*.bak|*.old|*.orig|*~|*-backup) continue ;;  # backup/stale dir conventions (#72)
             esac
             local dir_scan dir_line
-            if ! dir_scan=$(find "$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
+            if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
                 log_warn "could not scan '${dir}/' (find failed)"
                 stale=1
                 continue
@@ -974,7 +999,7 @@ do_check() {
         if [ "$rc" -eq 0 ]; then
             while IFS= read -r entry; do
                 local base
-                base=$(basename "$entry")
+                base=$(basename -- "$entry")
                 case "$base" in
                     *.backup|*.backup.*|*.bak|*.old|*.orig|*~|*-backup|backup|old)
                         log_warn "Context Map entry '$entry/' matches backup-dir skip pattern — run --update to remove"
