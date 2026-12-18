@@ -2002,6 +2002,39 @@ SH
   cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
 }
 
+@test "X-B86 K14b: one-token keep.meta KK is rejected token-wise (keep: bad meta), rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk86" 'printf "KK\n" > "$KD/keep.meta"; exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk86:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"keep: bad meta"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B87 K9b: an Entry-prefixed line inside Exports stays in the kept Exports section (never stolen as the Entry keep)" {
+  entry_pkg
+  # remove the stored Entry line, then put an Entry-prefixed line inside the Exports section
+  awk 'index($0, "- **Entry points:** ") == 1 { next } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  awk 'BEGIN{done=0} /^### CLI Commands$/ && !done { print; print ""; print "- **Entry points:** INJECTED-IN-EXPORTS"; done=1; next } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p2.md"
+  cp "$BATS_TEST_TMPDIR/p2.md" PROJECT.md
+  grep -qF -- '- **Entry points:** INJECTED-IN-EXPORTS' PROJECT.md
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/before.exports"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no stored Entry points line to keep"* ]]
+  [[ "$output" == *"kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/after.exports"
+  cmp "$BATS_TEST_TMPDIR/before.exports" "$BATS_TEST_TMPDIR/after.exports"
+  # the Entry keep was N: the Entry line is fresh output (bin/tool); the Exports line stays in Exports
+  grep -qxF -- '- **Entry points:** bin/tool' PROJECT.md
+}
+
 @test "X-B84 K15: --init with a failed package.json read: template placeholders become P, fresh output written, warns no stored" {
   local d
   d=$(mktemp -d "$BATS_TEST_TMPDIR/init.XXXXXX"); cd "$d"
