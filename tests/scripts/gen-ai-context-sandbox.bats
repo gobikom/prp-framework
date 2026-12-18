@@ -1898,6 +1898,57 @@ SH
   [ "$(n_end)" -eq 1 ]
 }
 
+@test "X-B78 K9: stored Exports with no blank line after ## Exports is kept byte-identical (first content line not lost)" {
+  entry_pkg
+  awk '{ if (skip) { skip=0; if ($0 == "") next } if ($0 == "## Exports") skip=1; print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+  # the line directly after the heading is now real content, not a blank line
+  [ -n "$(awk '/^## Exports$/{getline; print; exit}' PROJECT.md)" ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  grep -qF -- '### CLI Commands' PROJECT.md
+}
+
+@test "X-B79 K10: stored Exports with a trailing blank line before END is kept byte-identical" {
+  entry_pkg
+  awk '/^<!-- AUTO-GEN:END -->$/ && !d { print ""; d = 1 } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B80 K11: a grep error while reading the stored Exports heading aborts, PROJECT.md unchanged (never 'nothing stored')" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  local real; real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shimkeep"
+  cat > "$BATS_TEST_TMPDIR/shimkeep/grep" <<SH
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = "## Exports" ] && exit 2; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimkeep/grep"
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimkeep:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not read the stored Exports heading (grep exit 2)"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
 @test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
   skip_root
   # ed85121: rc 1 for --update and --check (ERR trap), no warning naming go.mod
