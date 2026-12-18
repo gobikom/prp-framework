@@ -777,9 +777,12 @@ do_update() {
 
 # _keep_sections SRC BEGIN END — after _run_gens with a failed package.json read (already
 # warned), keep the stored Entry points line and the stored Exports section instead of writing
-# partial data (#419, I-KEEP v2, I-ONE-READ). ONE awk pass over lines BEGIN..END of SRC writes
-# the kept bytes into files in $_GEN_DIR and a two-token keep.meta (entry, exports: K kept,
-# P placeholder, N nothing); its status is never part of an ||, &&, ;-list, pipeline or $(...).
+# partial data (#419, I-KEEP v2, I-ONE-READ v3 scope). Inside this function the stored block is
+# read by exactly ONE command, the awk pass below (the Stack keep in _build_project_md keeps its
+# own rc-guarded sed+grep read, out of scope, and runs only when a Stack scan or read failed).
+# That awk pass over lines BEGIN..END of SRC writes the kept bytes into files in $_GEN_DIR and
+# a two-token keep.meta (entry, exports: K kept, P placeholder, N nothing); its status is never
+# part of an ||, &&, ;-list, pipeline or $(...).
 # Each token is validated; a failed read, a missing or unreadable output file, or a bad meta
 # token aborts through the ERR trap, rc 1 and PROJECT.md unchanged — never read as "nothing
 # stored". Assigns the caller's entry_points / exports and exports_kept (dynamic scope, as
@@ -907,12 +910,15 @@ _build_project_md() {
     entry_points=$(cat -- "$_GEN_DIR/entry")
     context_map=$(cat -- "$_GEN_DIR/map")
     exports=$(cat -- "$_GEN_DIR/exports")
-    # Stack keep still uses sed+grep (rc-guarded, plan §3.6); _keep_sections reads the block by ONE awk pass.
+    # I-ONE-READ (v3 scope): inside _keep_sections (the Entry points / Exports keep), the stored block is read
+    # by ONE command, the awk pass. The Stack keep below (plan §3.6, out of scope) keeps its own rc-guarded
+    # sed+grep read and runs ONLY when a Stack scan or read failed — so an Entry/Exports-only keep reads the
+    # block once.
     local old_block old_line stack_prefix='- **Stack:** '
-    old_block=$(sed -n "${begin},${end}p" "$src")
     if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
         # A failed scan or manifest read (already warned on stderr, #248, #367): the partial result could drop a correct
         # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
+        old_block=$(sed -n "${begin},${end}p" "$src")
         rc=0; old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || rc=$?
         [ "$rc" -le 1 ] || { log_fatal "could not read the stored Stack line (grep exit $rc)"; return "$rc"; }
         case "$old_line" in

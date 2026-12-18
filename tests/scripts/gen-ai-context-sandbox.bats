@@ -2066,6 +2066,45 @@ SH
   [ "$(n_end)" -eq 1 ]
 }
 
+@test "X-B88 K18: an Entry/Exports-only keep reads the stored block once (no sed -n begin,end p on PROJECT.md); sections kept byte-identical" {
+  entry_pkg
+  local begin end
+  begin=$(grep -n '^<!-- AUTO-GEN:BEGIN' PROJECT.md | cut -d: -f1)
+  end=$(grep -n '^<!-- AUTO-GEN:END -->$' PROJECT.md | cut -d: -f1)
+  [ -n "$begin" ] && [ -n "$end" ] && [ "$begin" -lt "$end" ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  # jq shim: only the .main (Entry) and .scripts // (Exports) reads fail; the Stack reads stay fine
+  local realjq; realjq=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq18"
+  cat > "$BATS_TEST_TMPDIR/shimjq18/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.main'*|*'.scripts //'*) exit 5 ;; esac; done
+exec "$realjq" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq18/jq"
+  # sed shim: log every sed invocation that names PROJECT.md itself (not the .tmp. file the validator reads)
+  local realsed; realsed=$(command -v sed); mkdir -p "$BATS_TEST_TMPDIR/shimsed18"
+  cat > "$BATS_TEST_TMPDIR/shimsed18/sed" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in */PROJECT.md|PROJECT.md) echo "sed \$*" >> "$BATS_TEST_TMPDIR/shimsed18/log"; break ;; esac; done
+exec "$realsed" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimsed18/sed"
+  PATH="$BATS_TEST_TMPDIR/shimsed18:$BATS_TEST_TMPDIR/shimjq18:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # the sed shim saw the before/after reads (log non-empty) but never the stored block's begin..end range
+  [ -s "$BATS_TEST_TMPDIR/shimsed18/log" ]
+  if grep -qF -- "${begin},${end}p" "$BATS_TEST_TMPDIR/shimsed18/log"; then
+    echo "the keep path read the stored block with sed (${begin},${end}p)" >&2
+    cat "$BATS_TEST_TMPDIR/shimsed18/log" >&2
+    return 1
+  fi
+}
+
 @test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
   skip_root
   # ed85121: rc 1 for --update and --check (ERR trap), no warning naming go.mod

@@ -44,11 +44,12 @@ the Stack line, Entry points line or Exports section that generator owns is writ
 A section that is still the template placeholder, or has no stored value, is regenerated fresh with a warning. The
 exit code stays 0. `--check` is unchanged.
 
-**Invariant (I-ONE-READ):** inside the keep path, the stored block is read by exactly one command, the awk pass.
-Its exit status is never part of an `||`, `&&`, `;`-list, pipeline or `$(...)`. Every value the keep uses comes from
-the files that awk writes. A failure of that read, an unreadable or missing output file, or a truncated meta line
-aborts the run through the ERR trap, with rc 1 and PROJECT.md byte-unchanged. Such a failure is never read as
-"nothing stored".
+**Invariant (I-ONE-READ, v3 scope):** inside `_keep_sections` (the Entry points / Exports keep), the stored
+block is read by exactly one command, the awk pass. Its exit status is never part of an `||`, `&&`, `;`-list,
+pipeline or `$(...)`. Every value the keep uses comes from the files that awk writes. A failure of that read, an
+unreadable or missing output file, or a truncated meta line aborts the run through the ERR trap, with rc 1 and
+PROJECT.md byte-unchanged. Such a failure is never read as "nothing stored". The Stack keep (plan §3.6, out of
+scope) keeps its own rc-guarded sed+grep read, and runs only when a Stack scan or read failed.
 
 **Verified by:** the bats K-cases below, each with `cmp` before and after, plus fault-injection tests that shim
 `awk` only for the keep pass (matched by a unique `-v keepmode=1` argument):
