@@ -801,7 +801,7 @@ BEGIN {
 NR < b + 0 { next }
 NR > e + 0 { exit 0 }
 {
-  if (!found_e && index($0, ep) == 1) {
+  if (!found_x && !found_e && index($0, ep) == 1) {
     found_e = 1
     rem = substr($0, length(ep) + 1)
     print rem > (d "/keep.entry")
@@ -832,7 +832,8 @@ END {
 }
 ' "$src"
     read -r k_entry k_exports < "$_GEN_DIR/keep.meta"
-    case "$k_entry$k_exports" in [KPN][KPN]) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
+    case "$k_entry" in K|P|N) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
+    case "$k_exports" in K|P|N) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
     if [ "$ENTRY_READ_FAILED" -eq 1 ]; then
         if [ "$k_entry" = K ]; then
             entry_points=$(cat -- "$_GEN_DIR/keep.entry")
@@ -906,7 +907,7 @@ _build_project_md() {
     entry_points=$(cat -- "$_GEN_DIR/entry")
     context_map=$(cat -- "$_GEN_DIR/map")
     exports=$(cat -- "$_GEN_DIR/exports")
-    # The stored block is read once for all keeps (Stack, Entry points, Exports) (#419).
+    # Stack keep still uses sed+grep (rc-guarded, plan §3.6); _keep_sections reads the block by ONE awk pass.
     local old_block old_line stack_prefix='- **Stack:** '
     old_block=$(sed -n "${begin},${end}p" "$src")
     if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
