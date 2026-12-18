@@ -619,7 +619,7 @@ _on_exit() {
     trap - ERR
     _rm_tmp "$_TMP_MD" "$_INIT_TMP"
     if [ -n "$_GEN_DIR" ]; then
-        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports"
+        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta"
         rmdir -- "$_GEN_DIR" || printf 'WARNING: could not remove temp directory %s\n' "$_GEN_DIR" >&2
     fi
     if [ "$rc" -eq 97 ]; then exit 1; fi
@@ -775,62 +775,76 @@ do_update() {
     _build_project_md "$PROJECT_MD" "$PROJECT_MD"
 }
 
-# _keep_sections OLD_BLOCK END_LINE — after _run_gens with a failed package.json read (already
+# _keep_sections SRC BEGIN END — after _run_gens with a failed package.json read (already
 # warned), keep the stored Entry points line and the stored Exports section instead of writing
-# partial data (#419, I-KEEP v2). END_LINE is the line of the END marker inside OLD_BLOCK (the
-# block's last line, from autogen_span). A section whose stored value is still the template
-# placeholder keeps the fresh output and warns. Assigns the caller's entry_points / exports
-# and exports_tight (dynamic scope, as _pkg_has uses stack; exports_tight=1 when the stored
-# heading is directly followed by content, so the emit skips its blank line). A command
-# failure here aborts through the ERR trap.
+# partial data (#419, I-KEEP v2, I-ONE-READ). ONE awk pass over lines BEGIN..END of SRC writes
+# the kept bytes into files in $_GEN_DIR and a two-token keep.meta (entry, exports: K kept,
+# P placeholder, N nothing); its status is never part of an ||, &&, ;-list, pipeline or $(...).
+# Each token is validated; a failed read, a missing or unreadable output file, or a bad meta
+# token aborts through the ERR trap, rc 1 and PROJECT.md unchanged — never read as "nothing
+# stored". Assigns the caller's entry_points / exports and exports_kept (dynamic scope, as
+# _pkg_has uses stack).
 _keep_sections() {
-    local old_block=$1 end_line=$2 prefix='- **Entry points:** ' old_line
-    local xh_raw="" xh="" stored="" rc=0 st=0 blank=""
+    local src=$1 begin=$2 end=$3 k_entry="" k_exports=""
     # Test-only: skips the keep, so a test can prove the comparison catches a missing keep.
     if [ "${GEN_AI_CONTEXT_TEST:-}" = "1" ] && [ "${GEN_AI_CONTEXT_TEST_NOKEEP:-}" = "1" ]; then return 0; fi
+    exports_kept=0
+    KD=$_GEN_DIR LC_ALL=C awk -v keepmode=1 -v b="$begin" -v e="$end" '
+BEGIN {
+  d = ENVIRON["KD"]
+  if (d == "") exit 3
+  fe = 0; fx = 0; found_e = 0; found_x = 0; nx = 0
+  entry = "N"; exports = "N"
+  ep = "- **Entry points:** "
+  tmpl = "(auto-generated from code — endpoints, public functions, CLI commands)"
+}
+NR < b + 0 { next }
+NR > e + 0 { exit 0 }
+{
+  if (!found_e && index($0, ep) == 1) {
+    found_e = 1
+    rem = substr($0, length(ep) + 1)
+    print rem > (d "/keep.entry")
+    fe = 1
+    if (rem == "(auto-detected)") entry = "P"; else entry = "K"
+    next
+  }
+  if (!found_x && $0 == "## Exports") { found_x = 1; next }
+  if (found_x && NR < e + 0) {
+    print $0 > (d "/keep.exports")
+    fx = 1
+    nx++
+    if (nx == 1) x1 = $0
+    if (nx == 2) x2 = $0
+  }
+}
+END {
+  if (found_x) {
+    if (nx == 0) exports = "N"
+    else if (nx == 1 && x1 == tmpl) exports = "P"
+    else if (nx == 2 && x1 == "" && x2 == tmpl) exports = "P"
+    else exports = "K"
+  }
+  if (fe) { r = close(d "/keep.entry"); if (r != 0) exit 3 }
+  if (fx) { r = close(d "/keep.exports"); if (r != 0) exit 3 }
+  printf "%s %s\n", entry, exports > (d "/keep.meta")
+  r = close(d "/keep.meta"); if (r != 0) exit 3
+}
+' "$src"
+    read -r k_entry k_exports < "$_GEN_DIR/keep.meta"
+    case "$k_entry$k_exports" in [KPN][KPN]) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
     if [ "$ENTRY_READ_FAILED" -eq 1 ]; then
-        rc=0; old_line=$(grep -m1 -- '^- \*\*Entry points:\*\* ' <<< "$old_block") || rc=$?
-        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Entry points line (grep exit $rc)"; return "$rc"; }
-        case "$old_line" in
-            "$prefix"*)
-                if [ "${old_line#"$prefix"}" != "(auto-detected)" ]; then
-                    entry_points=${old_line#"$prefix"}
-                    log_warn_always "package.json read failed — kept the existing Entry points line unchanged"
-                else
-                    log_warn_always "package.json read failed — no stored Entry points line to keep"
-                fi ;;
-            *) log_warn_always "package.json read failed — no stored Entry points line to keep" ;;
-        esac
+        if [ "$k_entry" = K ]; then
+            entry_points=$(cat -- "$_GEN_DIR/keep.entry")
+            log_warn_always "package.json read failed — kept the existing Entry points line unchanged"
+        else
+            log_warn_always "package.json read failed — no stored Entry points line to keep"
+        fi
     fi
     if [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
-        # The stored content runs from the line after the heading (one blank line directly after
-        # the heading is skipped if present) up to the line before the END marker. A grep error is
-        # never read as "no heading": only rc 1 (no match) means absent.
-        rc=0; xh_raw=$(grep -n -x -F -- '## Exports' <<< "$old_block") || rc=$?
-        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Exports heading (grep exit $rc)"; return "$rc"; }
-        xh_raw=${xh_raw%%$'\n'*}
-        xh=${xh_raw%%:*}
-        case "$xh" in ''|*[!0-9]*) xh="" ;; esac
-        exports_tight=0
-        if [ -n "$xh" ] && [ "$xh" -lt "$end_line" ]; then
-            st=$((xh + 1))
-            rc=0; blank=$(sed -n "${st}p" <<< "$old_block") || rc=$?
-            [ "$rc" -eq 0 ] || { log_fatal "could not read the stored Exports section (sed exit $rc)"; return "$rc"; }
-            if [ -z "$blank" ]; then st=$((st + 1)); else exports_tight=1; fi
-        fi
-        if [ -n "$xh" ] && [ "$st" -le "$((end_line - 1))" ]; then
-            # The sentinel keeps trailing blank lines that $(...) would otherwise strip.
-            rc=0; stored=$(sed -n "${st},$((end_line - 1))p" <<< "$old_block"; printf 'x') || rc=$?
-            [ "$rc" -eq 0 ] || { log_fatal "could not read the stored Exports section (sed exit $rc)"; return "$rc"; }
-            stored=${stored%x}
-            stored=${stored%$'\n'}
-            if [ "$stored" != "(auto-generated from code — endpoints, public functions, CLI commands)" ]; then
-                exports=$stored
-                log_warn_always "package.json read failed — kept the existing Exports section unchanged"
-            else
-                exports_tight=0   # fresh output is used: keep the normal blank line after the heading
-                log_warn_always "package.json read failed — no stored Exports section to keep"
-            fi
+        if [ "$k_exports" = K ]; then
+            exports_kept=1
+            log_warn_always "package.json read failed — kept the existing Exports section unchanged"
         else
             log_warn_always "package.json read failed — no stored Exports section to keep"
         fi
@@ -885,7 +899,7 @@ _build_project_md() {
     after=$(sed -n "$((end + 1)),\$p" "$src")
 
     # Generate new AUTO-GEN content (plain statements, errexit live: a failure aborts here)
-    local stack entry_points context_map exports exports_tight=0
+    local stack entry_points context_map exports exports_kept=0
     _SINK_FAIL=0   # reset once, BEFORE the generators, so a generator-phase sink failure reaches check (a)
     _run_gens
     stack=$(cat -- "$_GEN_DIR/stack")
@@ -909,7 +923,7 @@ _build_project_md() {
         esac
     fi
     if [ "$ENTRY_READ_FAILED" -eq 1 ] || [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
-        _keep_sections "$old_block" "$((end - begin + 1))"
+        _keep_sections "$src" "$begin" "$end"
     fi
 
     # Rebuild atomically (write to temp, validate the whole file, then move). The group is a plain
@@ -931,8 +945,7 @@ _build_project_md() {
         printf '%s\n' "$context_map"
         emit_s ''
         emit_s '## Exports'
-        [ "${exports_tight:-0}" -eq 1 ] || emit_s ''
-        printf '%s\n' "$exports"
+        if [ "${exports_kept:-0}" -eq 1 ]; then cat -- "$_GEN_DIR/keep.exports"; else emit_s ''; printf '%s\n' "$exports"; fi
         emit_s '<!-- AUTO-GEN:END -->'
         printf '%s\n' "$after"
     } > "$tmp_md"
