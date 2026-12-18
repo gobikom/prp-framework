@@ -36,6 +36,7 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 ### Fixed
 - `scripts/gen-ai-context.sh` (#412): `--init` and `--update` refuse a `PROJECT.md` symlink (dangling or live) with exit 1, the link and its target unchanged and no temp files left behind. Stricter by design: before, the run replaced the link silently.
 - `tests/scripts/gen-ai-context-sandbox.bats`: #419 (part 1): the X-L6 lint fails closed — any variable after find/basename/dirname/cat/head/tail/ls that is not after `--` is reported unless its exact line is allow-listed with a reason; `--` added at two script lines; a hit exits 42 and needs a hit line plus a completion marker, so an awk error is never read as a hit or as clean.
+- `scripts/gen-ai-context.sh` (#419 part 2): when a package.json read fails during `--update` (unreadable file, malformed JSON, jq error), the Entry points line and the Exports section are now kept byte-identical to the stored copy instead of being rewritten from partial data; a section still holding the template placeholder is written from the fresh output with a warning. `--check` is unchanged.
 
 ## [3.0.3] — 2026-12-17
 

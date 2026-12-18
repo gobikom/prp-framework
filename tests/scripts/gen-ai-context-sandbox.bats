@@ -1687,6 +1687,23 @@ stack_pkg() {
   grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
 }
 
+# entry_pkg: repo with a package.json (main + scripts.start/build) and a bin/ tool, initialised, sections stored
+entry_pkg() {
+  local d
+  d=$(fc_new); cd "$d"
+  echo '{"main":"dist/index.js","scripts":{"start":"node dist/index.js","build":"tsc"}}' > package.json
+  mkdir -p bin; printf '#!/bin/sh\necho tool\n' > bin/tool; chmod +x bin/tool
+  GEN --update >/dev/null 2>&1
+  grep -qF -- '- **Entry points:** dist/index.js, npm start → node dist/index.js, bin/tool' PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+}
+
+# sect FILE: prints the Entry points line and the Exports section (heading through the END marker)
+sect() {
+  sed -n '/^- \*\*Entry points:\*\* /p' "$1"
+  sed -n '/^## Exports$/,/^<!-- AUTO-GEN:END -->$/p' "$1"
+}
+
 @test "X-B61: unreadable package.json: warning (also --quiet), --update keeps the stored Stack line, --check rc 1" {
   skip_root
   # ed85121: --update rewrote the line to 'Node.js' with no warning; --check rc 1, silent
@@ -1735,6 +1752,357 @@ SH
   [ "$status" -eq 0 ]
   [[ "$output" == *"could not read package.json (grep exit 2)"* ]]
   grep -qxF -- '- **Stack:** Node.js >=18, React' PROJECT.md
+}
+
+
+@test "X-B70 K1: unreadable package.json: --update keeps stored Entry points and Exports byte-identical, warns, rc 0" {
+  skip_root
+  entry_pkg
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  chmod 000 package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # mutant self-check: with the keep skipped the stored sections change, so the cmp above is real
+  GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_NOKEEP=1 run GEN --update
+  [ "$status" -eq 0 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/nokeep.sect"
+  if cmp -s "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/nokeep.sect"; then false; fi
+}
+
+@test "X-B71 K2: malformed package.json (jq exit 5): entry points + scripts warnings, both sections kept, rc 0" {
+  entry_pkg
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json entry points (jq exit 5)"* ]]
+  [[ "$output" == *"could not read package.json scripts (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # mutant self-check: with the keep skipped the stored sections change
+  GEN_AI_CONTEXT_TEST=1 GEN_AI_CONTEXT_TEST_NOKEEP=1 run GEN --update
+  [ "$status" -eq 0 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/nokeep.sect"
+  if cmp -s "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/nokeep.sect"; then false; fi
+}
+
+@test "X-B72 K3: jq fails only on the .scripts read: Exports kept, Entry points regenerated normally" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  echo 'print(1)' > server.py
+  local real; real=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq3"
+  cat > "$BATS_TEST_TMPDIR/shimjq3/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.scripts //'*) exit 5 ;; esac; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq3/jq"
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/before.exports"
+  PATH="$BATS_TEST_TMPDIR/shimjq3:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json scripts (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  [[ "$output" != *"Entry points line unchanged"* ]]
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/after.exports"
+  cmp "$BATS_TEST_TMPDIR/before.exports" "$BATS_TEST_TMPDIR/after.exports"
+  grep -qF -- 'server.py' PROJECT.md
+  if grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md; then false; fi
+}
+
+@test "X-B73 K4: jq fails only on the .main read: Entry points kept, Exports regenerated normally" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  local real; real=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq4"
+  cat > "$BATS_TEST_TMPDIR/shimjq4/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.main'*) exit 5 ;; esac; done
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq4/jq"
+  PATH="$BATS_TEST_TMPDIR/shimjq4:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read package.json entry points (jq exit 5)"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" != *"Exports section unchanged"* ]]
+  grep -qxF -- '- **Entry points:** dist/index.js, npm start → node dist/index.js, bin/tool' PROJECT.md
+  grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md
+}
+
+@test "X-B74 K5: failed read with stored Entry/Exports still the template placeholder: fresh output written, warns nothing stored to keep" {
+  local d
+  d=$(fc_new); cd "$d"
+  cp "$REPO_ROOT/templates/PROJECT.md.tmpl" PROJECT.md
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Entry points line to keep"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  grep -qxF -- '- **Entry points:** (none detected)' PROJECT.md
+  grep -qxF -- '(no exports detected — add manually)' PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+}
+
+@test "X-B75 K6: failed read keeps a golden-shape Exports section (API Endpoints fence + CLI + npm) byte-identical" {
+  entry_pkg
+  echo '@app.get("/x")' > api.py
+  GEN --update >/dev/null 2>&1
+  grep -qxF -- '### API Endpoints' PROJECT.md
+  grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  grep -qxF -- '### API Endpoints' PROJECT.md
+  grep -qxF -- '### CLI Commands' PROJECT.md
+  grep -qxF -- '### npm Scripts' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+  [ "$(n_begin)" -eq 1 ]
+}
+
+@test "X-B76 K7: with no read failure --update is unchanged (no keep warnings, repeated run byte-identical)" {
+  entry_pkg
+  GEN --update >/dev/null 2>&1
+  cp PROJECT.md "$BATS_TEST_TMPDIR/run1.md"
+  run GEN --update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"package.json read failed"* ]]
+  cmp "$BATS_TEST_TMPDIR/run1.md" PROJECT.md
+}
+
+@test "X-B77 K8: stored block without a ## Exports heading: failed read writes fresh output and warns, never aborts" {
+  entry_pkg
+  sed -i '/^## Exports$/d' PROJECT.md
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  grep -qxF -- '## Exports' PROJECT.md
+  grep -qF -- '### CLI Commands' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B78 K9: stored Exports with no blank line after ## Exports is kept byte-identical (first content line not lost)" {
+  entry_pkg
+  awk '{ if (skip) { skip=0; if ($0 == "") next } if ($0 == "## Exports") skip=1; print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  grep -qxF -- '## Exports' PROJECT.md
+  # the line directly after the heading is now real content, not a blank line
+  [ -n "$(awk '/^## Exports$/{getline; print; exit}' PROJECT.md)" ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  grep -qF -- '### CLI Commands' PROJECT.md
+}
+
+@test "X-B79 K10: stored Exports with a trailing blank line before END is kept byte-identical" {
+  entry_pkg
+  awk '/^<!-- AUTO-GEN:END -->$/ && !d { print ""; d = 1 } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B80 K11: ## Exports is the last line before END: failed read writes fresh output with its blank line and warns no stored section" {
+  entry_pkg
+  awk 'BEGIN{skip=0} /^## Exports$/{print; skip=1; next} /^<!-- AUTO-GEN:END -->$/{skip=0} !skip{print}' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  # the heading is directly followed by the END marker
+  awk '/^## Exports$/{getline; print; exit}' PROJECT.md | grep -qxF '<!-- AUTO-GEN:END -->'
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  [[ "$output" != *"kept the existing Exports section unchanged"* ]]
+  # fresh output with the normal blank line after the heading
+  [ "$(awk '/^## Exports$/{getline; print; exit}' PROJECT.md)" = "" ]
+  grep -qxF -- '### CLI Commands' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+}
+
+# awk shim that fails the keep pass only (matched by its unique -v keepmode=1 argument)
+keep_awk_shim() { # DIR BODY-SCRIPT: writes an awk shim in DIR; other awk calls exec the real awk
+  local dir=$1 body=$2 real
+  real=$(command -v awk)
+  mkdir -p "$dir"
+  cat > "$dir/awk" <<SH
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = "keepmode=1" ] && { $body ; }; done
+exec "$real" "\$@"
+SH
+  chmod +x "$dir/awk"
+}
+
+@test "X-B81 K12: awk keep pass exits 2: rc 1, PROJECT.md byte-identical, no kept warning (I-ONE-READ)" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  # the shim models an awk that died after writing its outputs (e.g. a close() failure): masking
+  # the exit status with "|| true" would then let the run continue as if the keep had succeeded
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk12" 'printf "%s\n" "dist/index.js, npm start → node dist/index.js, bin/tool" > "$KD/keep.entry"; printf "%s\n" "### CLI Commands" "" "- \`tool\`" > "$KD/keep.exports"; printf "%s %s\n" K K > "$KD/keep.meta"; exit 2'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk12:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"kept the existing Entry points"* ]]
+  [[ "$output" != *"kept the existing Exports"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B82 K13: awk keep pass exits 0 writing nothing: meta read fails, rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk13" 'exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk13:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"kept the existing Entry points"* ]]
+  [[ "$output" != *"kept the existing Exports"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B83 K14: awk keep pass writes a bad keep.meta token: keep: bad meta, rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk14" 'printf "X K\n" > "$KD/keep.meta"; exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk14:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"keep: bad meta"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B86 K14b: one-token keep.meta KK is rejected token-wise (keep: bad meta), rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk86" 'printf "KK\n" > "$KD/keep.meta"; exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk86:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"keep: bad meta"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B87 K9b: an Entry-prefixed line inside Exports stays in the kept Exports section (never stolen as the Entry keep)" {
+  entry_pkg
+  # remove the stored Entry line, then put an Entry-prefixed line inside the Exports section
+  awk 'index($0, "- **Entry points:** ") == 1 { next } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  awk 'BEGIN{done=0} /^### CLI Commands$/ && !done { print; print ""; print "- **Entry points:** INJECTED-IN-EXPORTS"; done=1; next } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p2.md"
+  cp "$BATS_TEST_TMPDIR/p2.md" PROJECT.md
+  grep -qF -- '- **Entry points:** INJECTED-IN-EXPORTS' PROJECT.md
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/before.exports"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no stored Entry points line to keep"* ]]
+  [[ "$output" == *"kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/after.exports"
+  cmp "$BATS_TEST_TMPDIR/before.exports" "$BATS_TEST_TMPDIR/after.exports"
+  # the Entry keep was N: the Entry line is fresh output (bin/tool); the Exports line stays in Exports
+  grep -qxF -- '- **Entry points:** bin/tool' PROJECT.md
+}
+
+@test "X-B84 K15: --init with a failed package.json read: template placeholders become P, fresh output written, warns no stored" {
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/init.XXXXXX"); cd "$d"
+  git init -q .; mkdir -p .prp; cp -r "$REPO_ROOT/templates" .prp/templates
+  echo '{"engines":' > package.json
+  run GEN --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Entry points line to keep"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  [[ "$output" != *"kept the existing"* ]]
+  grep -qxF -- '- **Entry points:** (none detected)' PROJECT.md
+  grep -qxF -- '(no exports detected — add manually)' PROJECT.md
+}
+
+@test "X-B85 K16: duplicate ## Exports heading in a hand-edited block: the first heading anchors, the rest is content, kept byte-identical" {
+  entry_pkg
+  awk '/^<!-- AUTO-GEN:END -->$/ && !d { print "## Exports"; d = 1 } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  [ "$(grep -cxF -- '## Exports' PROJECT.md)" -ge 2 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  [ "$(n_end)" -eq 1 ]
+}
+
+@test "X-B88 K18: an Entry/Exports-only keep reads the stored block once (no sed -n begin,end p on PROJECT.md); sections kept byte-identical" {
+  entry_pkg
+  local begin end
+  begin=$(grep -n '^<!-- AUTO-GEN:BEGIN' PROJECT.md | cut -d: -f1)
+  end=$(grep -n '^<!-- AUTO-GEN:END -->$' PROJECT.md | cut -d: -f1)
+  [ -n "$begin" ] && [ -n "$end" ] && [ "$begin" -lt "$end" ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  # jq shim: only the .main (Entry) and .scripts // (Exports) reads fail; the Stack reads stay fine
+  local realjq; realjq=$(command -v jq); mkdir -p "$BATS_TEST_TMPDIR/shimjq18"
+  cat > "$BATS_TEST_TMPDIR/shimjq18/jq" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.main'*|*'.scripts //'*) exit 5 ;; esac; done
+exec "$realjq" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimjq18/jq"
+  # sed shim: log every sed invocation that names PROJECT.md itself (not the .tmp. file the validator reads)
+  local realsed; realsed=$(command -v sed); mkdir -p "$BATS_TEST_TMPDIR/shimsed18"
+  cat > "$BATS_TEST_TMPDIR/shimsed18/sed" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in */PROJECT.md|PROJECT.md) echo "sed \$*" >> "$BATS_TEST_TMPDIR/shimsed18/log"; break ;; esac; done
+exec "$realsed" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shimsed18/sed"
+  PATH="$BATS_TEST_TMPDIR/shimsed18:$BATS_TEST_TMPDIR/shimjq18:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Entry points line unchanged"* ]]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  # the sed shim saw the before/after reads (log non-empty) but never the stored block's begin..end range
+  [ -s "$BATS_TEST_TMPDIR/shimsed18/log" ]
+  if grep -qF -- "${begin},${end}p" "$BATS_TEST_TMPDIR/shimsed18/log"; then
+    echo "the keep path read the stored block with sed (${begin},${end}p)" >&2
+    cat "$BATS_TEST_TMPDIR/shimsed18/log" >&2
+    return 1
+  fi
 }
 
 @test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
@@ -1999,7 +2367,7 @@ EOF
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
   local script="$REPO_ROOT/scripts/gen-ai-context.sh" names
   names=$(grep -o 'GEN_AI_CONTEXT_TEST[A-Z_]*' "$script" | sort -u | tr '\n' ' ')
-  [ "$names" = "GEN_AI_CONTEXT_TEST GEN_AI_CONTEXT_TEST_CORRUPT " ]
+  [ "$names" = "GEN_AI_CONTEXT_TEST GEN_AI_CONTEXT_TEST_CORRUPT GEN_AI_CONTEXT_TEST_NOKEEP " ]
 }
 
 @test "X-L4: no bash-4-only syntax in the script" {

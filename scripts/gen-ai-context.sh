@@ -248,6 +248,8 @@ _pkg_has() {
 # the Stack comparison.
 STACK_SCAN_FAILED=0
 STACK_READ_FAILED=0   # a package.json read failed (jq or grep): --update keeps the stored Stack line (#367)
+ENTRY_READ_FAILED=0   # detect_entry_points could not read package.json: --update keeps the stored Entry points line (#419)
+EXPORTS_READ_FAILED=0 # detect_exports could not read package.json scripts: --update keeps the stored Exports section (#419)
 detect_stack() {
     local stack=() node_ver jrc rc
     # Common exclude dirs for recursive grep (avoid scanning vendored/generated code)
@@ -319,6 +321,7 @@ detect_entry_points() {
         if [ "$jrc" -ne 0 ]; then
             log_warn_always "could not read package.json entry points (jq exit $jrc)"
             main=""; start=""
+            ENTRY_READ_FAILED=1
         fi
         if [ -n "$main" ]; then entries+=("$main"); fi
         if [ -n "$start" ]; then entries+=("npm start → $start"); fi
@@ -567,7 +570,10 @@ detect_exports() {
         # heading, fence) to PROJECT.md; a backtick in a key becomes ' so it
         # cannot close the inline code span.
         rc=0; scripts=$(jq -r '.scripts // {} | to_entries[] | "- `npm run \(.key | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027"))` → \(.value | tostring | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "))"' package.json 2>/dev/null) || rc=$?
-        [ "$rc" -ne 0 ] && log_warn_always "could not read package.json scripts (jq exit $rc)"
+        if [ "$rc" -ne 0 ]; then
+            log_warn_always "could not read package.json scripts (jq exit $rc)"
+            EXPORTS_READ_FAILED=1
+        fi
         scripts=$(sed -n '1,10p' <<< "$scripts")
         if [ -n "$scripts" ]; then
             emit_s '### npm Scripts'
@@ -613,7 +619,7 @@ _on_exit() {
     trap - ERR
     _rm_tmp "$_TMP_MD" "$_INIT_TMP"
     if [ -n "$_GEN_DIR" ]; then
-        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports"
+        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta"
         rmdir -- "$_GEN_DIR" || printf 'WARNING: could not remove temp directory %s\n' "$_GEN_DIR" >&2
     fi
     if [ "$rc" -eq 97 ]; then exit 1; fi
@@ -639,6 +645,8 @@ _run_gens() {
     _mk_gen_dir
     STACK_SCAN_FAILED=0
     STACK_READ_FAILED=0
+    ENTRY_READ_FAILED=0
+    EXPORTS_READ_FAILED=0
     _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"
     _GEN_NAME="Entry points"; detect_entry_points > "$_GEN_DIR/entry"
     _GEN_NAME="Context Map"; generate_context_map > "$_GEN_DIR/map"
@@ -767,6 +775,86 @@ do_update() {
     _build_project_md "$PROJECT_MD" "$PROJECT_MD"
 }
 
+# _keep_sections SRC BEGIN END — after _run_gens with a failed package.json read (already
+# warned), keep the stored Entry points line and the stored Exports section instead of writing
+# partial data (#419, I-KEEP v2, I-ONE-READ v3 scope). Inside this function the stored block is
+# read by exactly ONE command, the awk pass below (the Stack keep in _build_project_md keeps its
+# own rc-guarded sed+grep read, out of scope, and runs only when a Stack scan or read failed).
+# That awk pass over lines BEGIN..END of SRC writes the kept bytes into files in $_GEN_DIR and
+# a two-token keep.meta (entry, exports: K kept, P placeholder, N nothing); its status is never
+# part of an ||, &&, ;-list, pipeline or $(...).
+# Each token is validated; a failed read, a missing or unreadable output file, or a bad meta
+# token aborts through the ERR trap, rc 1 and PROJECT.md unchanged — never read as "nothing
+# stored". Assigns the caller's entry_points / exports and exports_kept (dynamic scope, as
+# _pkg_has uses stack).
+_keep_sections() {
+    local src=$1 begin=$2 end=$3 k_entry="" k_exports=""
+    # Test-only: skips the keep, so a test can prove the comparison catches a missing keep.
+    if [ "${GEN_AI_CONTEXT_TEST:-}" = "1" ] && [ "${GEN_AI_CONTEXT_TEST_NOKEEP:-}" = "1" ]; then return 0; fi
+    exports_kept=0
+    KD=$_GEN_DIR LC_ALL=C awk -v keepmode=1 -v b="$begin" -v e="$end" '
+BEGIN {
+  d = ENVIRON["KD"]
+  if (d == "") exit 3
+  fe = 0; fx = 0; found_e = 0; found_x = 0; nx = 0
+  entry = "N"; exports = "N"
+  ep = "- **Entry points:** "
+  tmpl = "(auto-generated from code — endpoints, public functions, CLI commands)"
+}
+NR < b + 0 { next }
+NR > e + 0 { exit 0 }
+{
+  if (!found_x && !found_e && index($0, ep) == 1) {
+    found_e = 1
+    rem = substr($0, length(ep) + 1)
+    print rem > (d "/keep.entry")
+    fe = 1
+    if (rem == "(auto-detected)") entry = "P"; else entry = "K"
+    next
+  }
+  if (!found_x && $0 == "## Exports") { found_x = 1; next }
+  if (found_x && NR < e + 0) {
+    print $0 > (d "/keep.exports")
+    fx = 1
+    nx++
+    if (nx == 1) x1 = $0
+    if (nx == 2) x2 = $0
+  }
+}
+END {
+  if (found_x) {
+    if (nx == 0) exports = "N"
+    else if (nx == 1 && x1 == tmpl) exports = "P"
+    else if (nx == 2 && x1 == "" && x2 == tmpl) exports = "P"
+    else exports = "K"
+  }
+  if (fe) { r = close(d "/keep.entry"); if (r != 0) exit 3 }
+  if (fx) { r = close(d "/keep.exports"); if (r != 0) exit 3 }
+  printf "%s %s\n", entry, exports > (d "/keep.meta")
+  r = close(d "/keep.meta"); if (r != 0) exit 3
+}
+' "$src"
+    read -r k_entry k_exports < "$_GEN_DIR/keep.meta"
+    case "$k_entry" in K|P|N) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
+    case "$k_exports" in K|P|N) ;; *) log_fatal "keep: bad meta"; exit 1 ;; esac
+    if [ "$ENTRY_READ_FAILED" -eq 1 ]; then
+        if [ "$k_entry" = K ]; then
+            entry_points=$(cat -- "$_GEN_DIR/keep.entry")
+            log_warn_always "package.json read failed — kept the existing Entry points line unchanged"
+        else
+            log_warn_always "package.json read failed — no stored Entry points line to keep"
+        fi
+    fi
+    if [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
+        if [ "$k_exports" = K ]; then
+            exports_kept=1
+            log_warn_always "package.json read failed — kept the existing Exports section unchanged"
+        else
+            log_warn_always "package.json read failed — no stored Exports section to keep"
+        fi
+    fi
+}
+
 # _build_project_md SRC LABEL — regenerate the AUTO-GEN block of SRC (PROJECT.md itself, or the
 # --init template temp file) into a temp file, validate the whole file, and only then mv it to
 # PROJECT.md. LABEL names SRC in messages.
@@ -815,19 +903,24 @@ _build_project_md() {
     after=$(sed -n "$((end + 1)),\$p" "$src")
 
     # Generate new AUTO-GEN content (plain statements, errexit live: a failure aborts here)
-    local stack entry_points context_map exports
+    local stack entry_points context_map exports exports_kept=0
     _SINK_FAIL=0   # reset once, BEFORE the generators, so a generator-phase sink failure reaches check (a)
     _run_gens
     stack=$(cat -- "$_GEN_DIR/stack")
     entry_points=$(cat -- "$_GEN_DIR/entry")
     context_map=$(cat -- "$_GEN_DIR/map")
     exports=$(cat -- "$_GEN_DIR/exports")
+    # I-ONE-READ (v3 scope): inside _keep_sections (the Entry points / Exports keep), the stored block is read
+    # by ONE command, the awk pass. The Stack keep below (plan §3.6, out of scope) keeps its own rc-guarded
+    # sed+grep read and runs ONLY when a Stack scan or read failed — so an Entry/Exports-only keep reads the
+    # block once.
+    local old_block old_line stack_prefix='- **Stack:** '
     if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
         # A failed scan or manifest read (already warned on stderr, #248, #367): the partial result could drop a correct
         # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
-        local old_block old_line stack_prefix='- **Stack:** '
         old_block=$(sed -n "${begin},${end}p" "$src")
-        old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
+        rc=0; old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || rc=$?
+        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Stack line (grep exit $rc)"; return "$rc"; }
         case "$old_line" in
             "$stack_prefix"*)
                 if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
@@ -835,6 +928,9 @@ _build_project_md() {
                     log_warn_always "Stack scan or manifest read failed — kept the existing Stack line unchanged"
                 fi ;;
         esac
+    fi
+    if [ "$ENTRY_READ_FAILED" -eq 1 ] || [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
+        _keep_sections "$src" "$begin" "$end"
     fi
 
     # Rebuild atomically (write to temp, validate the whole file, then move). The group is a plain
@@ -856,8 +952,7 @@ _build_project_md() {
         printf '%s\n' "$context_map"
         emit_s ''
         emit_s '## Exports'
-        emit_s ''
-        printf '%s\n' "$exports"
+        if [ "${exports_kept:-0}" -eq 1 ]; then cat -- "$_GEN_DIR/keep.exports"; else emit_s ''; printf '%s\n' "$exports"; fi
         emit_s '<!-- AUTO-GEN:END -->'
         printf '%s\n' "$after"
     } > "$tmp_md"
@@ -946,6 +1041,8 @@ do_check() {
         _mk_gen_dir check
         STACK_SCAN_FAILED=0
         STACK_READ_FAILED=0
+        ENTRY_READ_FAILED=0
+        EXPORTS_READ_FAILED=0
         _GEN_NAME="Stack"; detect_stack > "$_GEN_DIR/stack"; _GEN_NAME=""
         current_stack=$(cat -- "$_GEN_DIR/stack")
         stack_failed=$STACK_SCAN_FAILED
