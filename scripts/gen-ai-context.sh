@@ -780,14 +780,17 @@ do_update() {
 # partial data (#419, I-KEEP v2). END_LINE is the line of the END marker inside OLD_BLOCK (the
 # block's last line, from autogen_span). A section whose stored value is still the template
 # placeholder keeps the fresh output and warns. Assigns the caller's entry_points / exports
-# (dynamic scope, as _pkg_has uses stack). A command failure here aborts through the ERR trap.
+# and exports_tight (dynamic scope, as _pkg_has uses stack; exports_tight=1 when the stored
+# heading is directly followed by content, so the emit skips its blank line). A command
+# failure here aborts through the ERR trap.
 _keep_sections() {
     local old_block=$1 end_line=$2 prefix='- **Entry points:** ' old_line
-    local xh_raw="" xh="" stored=""
+    local xh_raw="" xh="" stored="" rc=0 st=0 blank=""
     # Test-only: skips the keep, so a test can prove the comparison catches a missing keep.
     if [ "${GEN_AI_CONTEXT_TEST:-}" = "1" ] && [ "${GEN_AI_CONTEXT_TEST_NOKEEP:-}" = "1" ]; then return 0; fi
     if [ "$ENTRY_READ_FAILED" -eq 1 ]; then
-        old_line=$(grep -m1 -- '^- \*\*Entry points:\*\* ' <<< "$old_block") || old_line=""
+        rc=0; old_line=$(grep -m1 -- '^- \*\*Entry points:\*\* ' <<< "$old_block") || rc=$?
+        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Entry points line (grep exit $rc)"; return "$rc"; }
         case "$old_line" in
             "$prefix"*)
                 if [ "${old_line#"$prefix"}" != "(auto-detected)" ]; then
@@ -800,17 +803,32 @@ _keep_sections() {
         esac
     fi
     if [ "$EXPORTS_READ_FAILED" -eq 1 ]; then
-        # The stored content runs from the line two below the heading (the blank line is skipped)
-        # up to the line before the END marker.
-        xh_raw=$(grep -n -x -F -- '## Exports' <<< "$old_block" | sed -n '1p') || xh_raw=""
+        # The stored content runs from the line after the heading (one blank line directly after
+        # the heading is skipped if present) up to the line before the END marker. A grep error is
+        # never read as "no heading": only rc 1 (no match) means absent.
+        rc=0; xh_raw=$(grep -n -x -F -- '## Exports' <<< "$old_block") || rc=$?
+        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Exports heading (grep exit $rc)"; return "$rc"; }
+        xh_raw=${xh_raw%%$'\n'*}
         xh=${xh_raw%%:*}
         case "$xh" in ''|*[!0-9]*) xh="" ;; esac
-        if [ -n "$xh" ] && [ "$((xh + 2))" -le "$((end_line - 1))" ]; then
-            stored=$(sed -n "$((xh + 2)),$((end_line - 1))p" <<< "$old_block")
+        exports_tight=0
+        if [ -n "$xh" ] && [ "$xh" -lt "$end_line" ]; then
+            st=$((xh + 1))
+            rc=0; blank=$(sed -n "${st}p" <<< "$old_block") || rc=$?
+            [ "$rc" -eq 0 ] || { log_fatal "could not read the stored Exports section (sed exit $rc)"; return "$rc"; }
+            if [ -z "$blank" ]; then st=$((st + 1)); else exports_tight=1; fi
+        fi
+        if [ -n "$xh" ] && [ "$st" -le "$((end_line - 1))" ]; then
+            # The sentinel keeps trailing blank lines that $(...) would otherwise strip.
+            rc=0; stored=$(sed -n "${st},$((end_line - 1))p" <<< "$old_block"; printf 'x') || rc=$?
+            [ "$rc" -eq 0 ] || { log_fatal "could not read the stored Exports section (sed exit $rc)"; return "$rc"; }
+            stored=${stored%x}
+            stored=${stored%$'\n'}
             if [ "$stored" != "(auto-generated from code — endpoints, public functions, CLI commands)" ]; then
                 exports=$stored
                 log_warn_always "package.json read failed — kept the existing Exports section unchanged"
             else
+                exports_tight=0   # fresh output is used: keep the normal blank line after the heading
                 log_warn_always "package.json read failed — no stored Exports section to keep"
             fi
         else
@@ -867,7 +885,7 @@ _build_project_md() {
     after=$(sed -n "$((end + 1)),\$p" "$src")
 
     # Generate new AUTO-GEN content (plain statements, errexit live: a failure aborts here)
-    local stack entry_points context_map exports
+    local stack entry_points context_map exports exports_tight=0
     _SINK_FAIL=0   # reset once, BEFORE the generators, so a generator-phase sink failure reaches check (a)
     _run_gens
     stack=$(cat -- "$_GEN_DIR/stack")
@@ -880,7 +898,8 @@ _build_project_md() {
     if [ "$STACK_SCAN_FAILED" -eq 1 ] || [ "$STACK_READ_FAILED" -eq 1 ]; then
         # A failed scan or manifest read (already warned on stderr, #248, #367): the partial result could drop a correct
         # entry, so keep the stored line (the template placeholder is not a stored line); exit stays 0.
-        old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || old_line=""
+        rc=0; old_line=$(grep -m1 -- '^- \*\*Stack:\*\* ' <<< "$old_block") || rc=$?
+        [ "$rc" -le 1 ] || { log_fatal "could not read the stored Stack line (grep exit $rc)"; return "$rc"; }
         case "$old_line" in
             "$stack_prefix"*)
                 if [ "${old_line#"$stack_prefix"}" != "(auto-detected)" ]; then
@@ -912,7 +931,7 @@ _build_project_md() {
         printf '%s\n' "$context_map"
         emit_s ''
         emit_s '## Exports'
-        emit_s ''
+        [ "${exports_tight:-0}" -eq 1 ] || emit_s ''
         printf '%s\n' "$exports"
         emit_s '<!-- AUTO-GEN:END -->'
         printf '%s\n' "$after"
