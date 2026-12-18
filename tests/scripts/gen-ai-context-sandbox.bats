@@ -1931,22 +1931,106 @@ SH
   [ "$(n_end)" -eq 1 ]
 }
 
-@test "X-B80 K11: a grep error while reading the stored Exports heading aborts, PROJECT.md unchanged (never 'nothing stored')" {
+@test "X-B80 K11: ## Exports is the last line before END: failed read writes fresh output with its blank line and warns no stored section" {
   entry_pkg
-  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
-  local real; real=$(command -v grep); mkdir -p "$BATS_TEST_TMPDIR/shimkeep"
-  cat > "$BATS_TEST_TMPDIR/shimkeep/grep" <<SH
+  awk 'BEGIN{skip=0} /^## Exports$/{print; skip=1; next} /^<!-- AUTO-GEN:END -->$/{skip=0} !skip{print}' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  # the heading is directly followed by the END marker
+  awk '/^## Exports$/{getline; print; exit}' PROJECT.md | grep -qxF '<!-- AUTO-GEN:END -->'
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  [[ "$output" != *"kept the existing Exports section unchanged"* ]]
+  # fresh output with the normal blank line after the heading
+  [ "$(awk '/^## Exports$/{getline; print; exit}' PROJECT.md)" = "" ]
+  grep -qxF -- '### CLI Commands' PROJECT.md
+  [ "$(n_end)" -eq 1 ]
+}
+
+# awk shim that fails the keep pass only (matched by its unique -v keepmode=1 argument)
+keep_awk_shim() { # DIR BODY-SCRIPT: writes an awk shim in DIR; other awk calls exec the real awk
+  local dir=$1 body=$2 real
+  real=$(command -v awk)
+  mkdir -p "$dir"
+  cat > "$dir/awk" <<SH
 #!/bin/sh
-for a in "\$@"; do [ "\$a" = "## Exports" ] && exit 2; done
+for a in "\$@"; do [ "\$a" = "keepmode=1" ] && { $body ; }; done
 exec "$real" "\$@"
 SH
-  chmod +x "$BATS_TEST_TMPDIR/shimkeep/grep"
+  chmod +x "$dir/awk"
+}
+
+@test "X-B81 K12: awk keep pass exits 2: rc 1, PROJECT.md byte-identical, no kept warning (I-ONE-READ)" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  # the shim models an awk that died after writing its outputs (e.g. a close() failure): masking
+  # the exit status with "|| true" would then let the run continue as if the keep had succeeded
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk12" 'printf "%s\n" "dist/index.js, npm start → node dist/index.js, bin/tool" > "$KD/keep.entry"; printf "%s\n" "### CLI Commands" "" "- \`tool\`" > "$KD/keep.exports"; printf "%s %s\n" K K > "$KD/keep.meta"; exit 2'
   echo '{"engines":' > package.json
-  PATH="$BATS_TEST_TMPDIR/shimkeep:$PATH" run GEN --update
+  PATH="$BATS_TEST_TMPDIR/shimawk12:$PATH" run GEN --update
   echo "status=$status output=$output" >&2
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"could not read the stored Exports heading (grep exit 2)"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"kept the existing Entry points"* ]]
+  [[ "$output" != *"kept the existing Exports"* ]]
   cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B82 K13: awk keep pass exits 0 writing nothing: meta read fails, rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk13" 'exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk13:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"kept the existing Entry points"* ]]
+  [[ "$output" != *"kept the existing Exports"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B83 K14: awk keep pass writes a bad keep.meta token: keep: bad meta, rc 1, PROJECT.md byte-identical" {
+  entry_pkg
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  keep_awk_shim "$BATS_TEST_TMPDIR/shimawk14" 'printf "X K\n" > "$KD/keep.meta"; exit 0'
+  echo '{"engines":' > package.json
+  PATH="$BATS_TEST_TMPDIR/shimawk14:$PATH" run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"keep: bad meta"* ]]
+  cmp "$BATS_TEST_TMPDIR/before.md" PROJECT.md
+}
+
+@test "X-B84 K15: --init with a failed package.json read: template placeholders become P, fresh output written, warns no stored" {
+  local d
+  d=$(mktemp -d "$BATS_TEST_TMPDIR/init.XXXXXX"); cd "$d"
+  git init -q .; mkdir -p .prp; cp -r "$REPO_ROOT/templates" .prp/templates
+  echo '{"engines":' > package.json
+  run GEN --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — no stored Entry points line to keep"* ]]
+  [[ "$output" == *"package.json read failed — no stored Exports section to keep"* ]]
+  [[ "$output" != *"kept the existing"* ]]
+  grep -qxF -- '- **Entry points:** (none detected)' PROJECT.md
+  grep -qxF -- '(no exports detected — add manually)' PROJECT.md
+}
+
+@test "X-B85 K16: duplicate ## Exports heading in a hand-edited block: the first heading anchors, the rest is content, kept byte-identical" {
+  entry_pkg
+  awk '/^<!-- AUTO-GEN:END -->$/ && !d { print "## Exports"; d = 1 } { print }' PROJECT.md > "$BATS_TEST_TMPDIR/p.md"
+  cp "$BATS_TEST_TMPDIR/p.md" PROJECT.md
+  [ "$(grep -cxF -- '## Exports' PROJECT.md)" -ge 2 ]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/before.sect"
+  echo '{"engines":' > package.json
+  run GEN --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"package.json read failed — kept the existing Exports section unchanged"* ]]
+  sect PROJECT.md > "$BATS_TEST_TMPDIR/after.sect"
+  cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
+  [ "$(n_end)" -eq 1 ]
 }
 
 @test "X-B64: unreadable go.mod fails closed with a named warning: rc 1, PROJECT.md unchanged" {
