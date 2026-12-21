@@ -2590,6 +2590,7 @@ p1_sub() {
 
 @test "T-SUB6: the sentinel cannot be written (read-only temp dir): the run aborts, rc 1, PROJECT.md byte-identical" {
   local g
+  skip_root   # root writes into a read-only directory, so the sentinel would be recorded
   GEN --init > /dev/null 2>&1
   p1_sub .p1plant ': "$(chmod a-w "$_GEN_DIR"; dirname -- "$f.p1plant")"'
   mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
@@ -2623,4 +2624,47 @@ p1_sub() {
   grep -q 'after PROJECT.md was written' <<< "$output"
   absent -q 'not changed' <<< "$output"
   if cmp -s PROJECT.md before.md; then echo "PROJECT.md was not replaced" >&2; return 1; fi
+}
+
+# usr1_ign MODE: the script started by a parent that ignores SIGUSR1 (bash cannot trap it then)
+usr1_ign() { run bash -c "trap '' USR1; exec bash \"\$1\" \"\$2\"" _ "$REPO_ROOT/scripts/gen-ai-context.sh" "$1"; }
+
+@test "T-USR1a: SIGUSR1 ignored at entry refuses --update: rc 1, PROJECT.md byte-identical; without it --update writes" {
+  GEN --init > /dev/null 2>&1
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
+  cp PROJECT.md before.md
+  usr1_ign --update
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+  grep -q 'SIGUSR1 is ignored' <<< "$output"
+  absent -E '^\.PROJECT\.md\.gen\.' <<< "$(ls -A)"
+  run GEN --update
+  [ "$status" -eq 0 ]
+  if cmp -s PROJECT.md before.md; then echo "PROJECT.md was not replaced" >&2; return 1; fi
+}
+
+@test "T-USR1b: SIGUSR1 ignored at entry refuses --init: rc 1, no PROJECT.md" {
+  usr1_ign --init
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  grep -q 'SIGUSR1 is ignored' <<< "$output"
+}
+
+@test "T-USR1c: SIGUSR1 ignored at entry does not change --check (no write, no refusal)" {
+  GEN --init > /dev/null 2>&1
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?
+  usr1_ign --check
+  [ "$status" -eq "$s0" ]
+  absent -q 'SIGUSR1' <<< "$output"
+}
+
+@test "T-SUB7: a failing \$( ) under --check: exit code unchanged, no sentinel signal, no refusal text" {
+  GEN --init > /dev/null 2>&1
+  p1_sub .p1plant ': "$(dirname -- "x.p1plant")"' 'log_ok "PROJECT.md exists ('
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --check
+  [ "$status" -eq "$s0" ]
+  grep -q 'ERROR: a command failed (exit 1' <<< "$output"
+  absent -qE 'refuse the write|could not record|could not signal' <<< "$output"
+  absent -E '^\.PROJECT\.md\.gen\.' <<< "$(ls -A)"
 }
