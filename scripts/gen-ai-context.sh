@@ -987,7 +987,15 @@ do_check() {
     log "=== PROJECT.md Health Check: $PROJECT_NAME ==="
     log ""
 
-    # 1. Check PROJECT.md exists
+    # 1. Check PROJECT.md exists. A symlink gets its own message (#424): --init refuses one, so
+    # "run --init" would loop. Exit codes are unchanged (a link that is not a regular file was exit 1).
+    if [ -L "$PROJECT_MD" ] && [ ! -f "$PROJECT_MD" ]; then
+        log_fatal "PROJECT.md is a symlink that does not resolve to a regular file — replace it with a regular file (--init refuses a symlink)"
+        exit 1
+    fi
+    if [ -L "$PROJECT_MD" ]; then
+        log_warn_always "PROJECT.md is a symlink — --update and --init refuse it; checked through the link"
+    fi
     if [ ! -f "$PROJECT_MD" ]; then
         log_fatal "PROJECT.md does not exist (run: gen-ai-context.sh --init)"
         exit 1

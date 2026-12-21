@@ -2407,3 +2407,27 @@ p1_bare() { # a project with no sub-directory: its AUTO-GEN block has no backtic
   absent -q 'Skipping update' <<< "$output"
   [ -f PROJECT.md ]
 }
+
+@test "T-424a: --check on a dangling or directory PROJECT.md symlink names the link, exit 1, no --init hint" {
+  ln -s nowhere PROJECT.md
+  run GEN --check < /dev/null
+  [ "$status" -eq 1 ]
+  grep -q 'does not resolve to a regular file' <<< "$output"
+  absent -q 'run: gen-ai-context.sh --init' <<< "$output"
+  rm PROJECT.md; mkdir d; ln -s d PROJECT.md
+  run GEN --check < /dev/null
+  [ "$status" -eq 1 ]
+  grep -q 'does not resolve to a regular file' <<< "$output"
+  absent -q 'run: gen-ai-context.sh --init' <<< "$output"
+}
+
+@test "T-424b: --check through a live PROJECT.md symlink warns and exits as for the same regular file" {
+  local s1 s2
+  GEN --init > /dev/null 2>&1
+  mv PROJECT.md real.md; ln -s real.md PROJECT.md
+  s1=0; GEN --check > l.out 2> l.err < /dev/null || s1=$?
+  grep -q 'is a symlink' l.err
+  rm PROJECT.md; cp real.md PROJECT.md
+  s2=0; GEN --check > /dev/null 2>&1 < /dev/null || s2=$?
+  [ "$s1" -eq "$s2" ]
+}
