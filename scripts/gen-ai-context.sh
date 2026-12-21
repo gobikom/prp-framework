@@ -12,9 +12,10 @@
 # Installed by prp-framework. Source: scripts/gen-ai-context.sh
 
 set -Eeuo pipefail
-# Out of scope: A tool that fails inside a generator (for example inside a $( )) can leave a section
-# incomplete, as on origin/main. Whatever is written is still sanitised (I-SAN) and validated (I-VAL).
-# Fail-closed on tool failure is tracked in #415 and is not a property of this script.
+# Fail-closed on a tool failure (#415, I-SUB): a command that fails with the ERR trap live, in the parent
+# or in any $( ) at any depth, makes --update/--init exit 1 with PROJECT.md unchanged (the subshell's ERR
+# trap leaves $_GEN_DIR/failed, checked before the write). Bash runs no ERR trap in a conditional context;
+# every $( ) there is listed in the X-L7 allowlist and handles its own status.
 # inherit_errexit (bash >= 4.4) and the temp-file generator form are best effort, not a guarantee.
 shopt -s inherit_errexit 2>/dev/null || true
 
@@ -596,12 +597,20 @@ detect_exports() {
 _GEN_DIR=""
 _INIT_TMP=""
 _GEN_NAME=""
+_WRITTEN=0   # 1 right after the mv that replaces or creates PROJECT.md
 # ERR trap (set -E): any command that fails with errexit live aborts the run here, before anything
 # can replace PROJECT.md. A failing sink (emit_*) is named as such; _GEN_NAME names the generator.
+# In a subshell ($( ), <( )) the exit only leaves the subshell, so it also leaves the sentinel
+# $_GEN_DIR/failed, which _build_project_md checks before the write (#415).
 _on_err() { # LINENO
     local rc=$?
     trap - ERR
-    if [ "$_SINK_FAIL" -eq 1 ]; then
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ] && [ -n "$_GEN_DIR" ] && [ -d "$_GEN_DIR" ]; then
+        : > "$_GEN_DIR/failed" || printf 'WARNING: could not record a subshell failure\n' >&2
+    fi
+    if [ "$_WRITTEN" -eq 1 ]; then
+        printf 'ERROR: a command failed (exit %s, line %s) after PROJECT.md was written\n' "$rc" "$1" >&2
+    elif [ "$_SINK_FAIL" -eq 1 ]; then
         printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "${_GEN_NAME:-output}" >&2
     else
         printf 'ERROR: a command failed (exit %s, line %s)%s; PROJECT.md not changed\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" >&2
@@ -619,7 +628,7 @@ _on_exit() {
     trap - ERR
     _rm_tmp "$_TMP_MD" "$_INIT_TMP"
     if [ -n "$_GEN_DIR" ]; then
-        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta"
+        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta" "$_GEN_DIR/failed"
         rmdir -- "$_GEN_DIR" || printf 'WARNING: could not remove temp directory %s\n' "$_GEN_DIR" >&2
     fi
     if [ "$rc" -eq 97 ]; then exit 1; fi
@@ -640,9 +649,16 @@ _mk_gen_dir() { # [check]: --check never needs the project dir writable: TMPDIR 
         _GEN_DIR=$(mktemp -d "$PROJECT_DIR/.PROJECT.md.gen.XXXXXX") || { _GEN_DIR=""; log_fatal "cannot create a temp directory next to PROJECT.md"; exit 1; }
     fi
 }
+# _sub_check: refuse the write when a subshell's ERR trap left the sentinel (#415, I-SUB)
+_sub_check() {
+    if [ -n "$_GEN_DIR" ] && [ -e "$_GEN_DIR/failed" ]; then
+        printf 'ERROR: a command failed inside a subshell (see above); PROJECT.md not changed\n' >&2
+        exit 1
+    fi
+}
 # _run_gens: each generator writes to a temp file as a plain statement (best effort; see the header).
 _run_gens() {
-    _mk_gen_dir
+    [ -n "$_GEN_DIR" ] || _mk_gen_dir   # do_init/do_update made it first, so the sentinel reaches every command substitution
     STACK_SCAN_FAILED=0
     STACK_READ_FAILED=0
     ENTRY_READ_FAILED=0
@@ -731,6 +747,7 @@ do_init() {
         log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
+    _mk_gen_dir   # before the first command substitution: a subshell failure below leaves the sentinel (#415)
 
     # Find template
     local tmpl=""
@@ -772,6 +789,7 @@ do_update() {
         log_fatal "PROJECT.md not found. Use --init to create it first."
         exit 1
     fi
+    _mk_gen_dir   # before the first command substitution (#415)
     _build_project_md "$PROJECT_MD" "$PROJECT_MD"
 }
 
@@ -871,9 +889,11 @@ _build_project_md() {
     if [ "$rc" -eq 1 ]; then
         if [ "$src" != "$PROJECT_MD" ]; then   # --init: the markerless template becomes PROJECT.md as is
             _TMP_MD=$src
+            _sub_check
             _validate_generated "$src" "" "" plain || exit 1
             chmod 0644 -- "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
             mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
+            _WRITTEN=1
             _TMP_MD=""; _INIT_TMP=""
             log_c "$YELLOW" "Template has no AUTO-GEN markers — created PROJECT.md without generated sections"
             return 0   # do_init prints its Created line (#417)
@@ -960,6 +980,7 @@ _build_project_md() {
     } > "$tmp_md"
     _GEN_NAME=""
     _test_corrupt "$tmp_md"
+    _sub_check
     if ! _validate_generated "$tmp_md" "$before" "$after" "$nblocks"; then
         exit 1
     fi
@@ -970,6 +991,7 @@ _build_project_md() {
         log_fatal "Failed to write PROJECT.md — original preserved"
         exit 1
     fi
+    _WRITTEN=1
     _TMP_MD=""
     _rm_tmp "$_INIT_TMP"   # --init: the template temp was only the source; PROJECT.md holds the result
     _INIT_TMP=""
