@@ -2374,3 +2374,36 @@ EOF
   local script="$REPO_ROOT/scripts/gen-ai-context.sh"
   absent -nE '^[^#]*(declare -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)\}|\|&|;;&|local -[[:space:]]|coproc)' "$script"
 }
+
+# ── batch P1 (#417, #424, #415) ──
+p1_bare() { # a project with no sub-directory: its AUTO-GEN block has no backticked dir/ entry
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/p1.XXXXXX"); cd "$d" || return 1
+  git init -q . && mkdir -p .prp && cp -r "$REPO_ROOT/templates" .prp/templates && GEN --init >/dev/null 2>&1
+}
+
+@test "T-417a: --check on a block without a backticked dir entry prints no ERROR line, exit 0 as main" {
+  p1_bare
+  run GEN --check < /dev/null
+  [ "$status" -eq 0 ]
+  absent -q 'ERROR:' <<< "$output"
+}
+
+@test "T-417b: grep exit 2 in the --check reverse scan still fails, once, with exit 2" {
+  p1_bare
+  local real; real=$(command -v grep)
+  mkdir -p .shim-bin
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in "-oE "*%s*) exit 2 ;; esac\nexec %q "$@"\n' '\`' "$real" > .shim-bin/grep
+  chmod +x .shim-bin/grep
+  PATH="$PWD/.shim-bin:$PATH" GEN --check > c.out 2> c.err < /dev/null || true
+  [ "$(grep -c 'ERROR: a command failed (exit 2' c.err)" -eq 1 ]
+}
+
+@test "T-417c: markerless --init prints the Created line, rc 0" {
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  run GEN --init < /dev/null
+  [ "$status" -eq 0 ]
+  grep -q 'Created PROJECT.md' <<< "$output"
+  grep -q 'Template has no AUTO-GEN markers' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
+  [ -f PROJECT.md ]
+}

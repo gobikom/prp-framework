@@ -869,14 +869,16 @@ _build_project_md() {
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
-        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         if [ "$src" != "$PROJECT_MD" ]; then   # --init: the markerless template becomes PROJECT.md as is
             _TMP_MD=$src
             _validate_generated "$src" "" "" plain || exit 1
             chmod 0644 -- "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
             mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
             _TMP_MD=""; _INIT_TMP=""
+            log_c "$YELLOW" "Template has no AUTO-GEN markers — created PROJECT.md without generated sections"
+            return 0   # do_init prints its Created line (#417)
         fi
+        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -1112,7 +1114,8 @@ do_check() {
                         stale=1
                         ;;
                 esac
-            done < <(printf '%s\n' "$autogen_block" | grep -oE '`[^`]+/`' | tr -d '`' | sed 's|/$||')
+            # grep rc 1 is "no backticked dir entry", not a failure (#417); rc >= 2 still fails with its own rc
+            done < <(printf '%s\n' "$autogen_block" | { grep -oE '`[^`]+/`' || { r=$?; [ "$r" -eq 1 ] || exit "$r"; }; } | tr -d '`' | sed 's|/$||')
         fi
     fi
 

@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/gen-ai-context.sh` (#417): `--check` no longer prints a false `ERROR: a command failed` when the AUTO-GEN block has no backticked `dir/` entry (grep exit 1 in the reverse scan is "no match"; exit 2 or more still fails, once, with its own exit code). Exit codes are unchanged. A markerless `--init` template now ends with the "✅ Created PROJECT.md" line instead of the `--update` "Skipping update" line. Tests T-417a/b/c.
+
 ## [3.0.4] — 2026-12-18
 
 ### Fixed
