@@ -2636,7 +2636,7 @@ usr1_ign() { run bash -c "trap '' USR1; exec bash \"\$1\" \"\$2\"" _ "$REPO_ROOT
   usr1_ign --update
   [ "$status" -eq 1 ]
   cmp PROJECT.md before.md
-  grep -q 'SIGUSR1 is ignored' <<< "$output"
+  grep -q 'SIGUSR1 cannot be delivered' <<< "$output"
   absent -E '^\.PROJECT\.md\.gen\.' <<< "$(ls -A)"
   run GEN --update
   [ "$status" -eq 0 ]
@@ -2647,7 +2647,7 @@ usr1_ign() { run bash -c "trap '' USR1; exec bash \"\$1\" \"\$2\"" _ "$REPO_ROOT
   usr1_ign --init
   [ "$status" -eq 1 ]
   [ ! -e PROJECT.md ]
-  grep -q 'SIGUSR1 is ignored' <<< "$output"
+  grep -q 'SIGUSR1 cannot be delivered' <<< "$output"
 }
 
 @test "T-USR1c: SIGUSR1 ignored at entry does not change --check (no write, no refusal)" {
@@ -2656,6 +2656,12 @@ usr1_ign() { run bash -c "trap '' USR1; exec bash \"\$1\" \"\$2\"" _ "$REPO_ROOT
   usr1_ign --check
   [ "$status" -eq "$s0" ]
   absent -q 'SIGUSR1' <<< "$output"
+}
+
+@test "T-USR1d: the SIGUSR1 check is a behavioural self-probe, not trap text parsing (regression guard)" {
+  run grep -c 'trap -p' "$REPO_ROOT/scripts/gen-ai-context.sh"
+  [ "$output" = 0 ]
+  grep -qF "trap '_USR1_OK=1' USR1" "$REPO_ROOT/scripts/gen-ai-context.sh"
 }
 
 @test "T-SUB7: a failing \$( ) under --check: exit code unchanged, no sentinel signal, no refusal text" {

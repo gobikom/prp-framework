@@ -607,7 +607,7 @@ _WRITE_MODE=0   # 1 in --init/--update (set before _mk_gen_dir): only then does 
 # In a subshell ($( ), <( )) the exit only leaves the subshell. In a write mode it also leaves the
 # sentinel $_GEN_DIR/failed, which _build_project_md checks before the write (#415); when the
 # sentinel cannot be written it signals the run (SIGUSR1 to $$), whose _on_abort exits 1 first.
-# A write mode starts only when that trap took (_USR1_OK, checked by _require_usr1 at startup).
+# A write mode starts only when a startup self-signal reached a handler (_USR1_OK, checked by _require_usr1).
 _on_err() { # LINENO
     local rc=$? suffix='; PROJECT.md not changed'
     trap - ERR
@@ -641,11 +641,11 @@ _on_abort() {
     fi
     exit 1
 }
-# _require_usr1: --init/--update refuse before any temp dir or generator when SIGUSR1 was ignored at
-# entry (the parent ran trap '' USR1): a subshell failure could then not stop the write (I-SUB).
+# _require_usr1: --init/--update refuse before any temp dir or generator when the startup self-signal
+# reached no handler (e.g. the parent ran trap '' USR1): a subshell failure could then not stop the write (I-SUB).
 _require_usr1() {
     [ "$_USR1_OK" -eq 1 ] && return 0
-    log_fatal "SIGUSR1 is ignored by the parent process; a subshell failure could not stop the write — PROJECT.md not changed"
+    log_fatal "SIGUSR1 cannot be delivered to this run (ignored by the parent?); a subshell failure could not stop the write — PROJECT.md not changed"
     exit 1
 }
 _rm_tmp() { # FILE...: remove the script's own temp files; a failure is shown, never silent
@@ -668,11 +668,14 @@ _on_exit() {
 trap _on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# A signal ignored when bash started cannot be trapped, and bash says nothing (I-SUB). Probe by
+# behaviour, not by reading trap text: send ourselves one SIGUSR1 under a marker trap. Bash runs the
+# handler before the next command, so _USR1_OK is 1 only when a SIGUSR1 to $$ really reaches a handler
+# here; when it was ignored at entry both trap calls do nothing and the signal is discarded.
+_USR1_OK=0
+trap '_USR1_OK=1' USR1
+kill -USR1 "$$" 2> /dev/null || true # a failed self-signal leaves _USR1_OK=0: write modes refuse (fail-closed)
 trap _on_abort USR1
-# A signal ignored when bash started cannot be trapped, and bash says nothing (I-SUB): record whether
-# the trap took, so a write mode refuses up front instead of relying on a signal nobody catches.
-_USR1_TRAP=$(trap -p USR1)
-case "$_USR1_TRAP" in *_on_abort*) _USR1_OK=1 ;; *) _USR1_OK=0 ;; esac
 trap '_on_err $LINENO' ERR
 
 # _mk_gen_dir: a private temp directory next to PROJECT.md (hidden: the Context Map never lists it)
