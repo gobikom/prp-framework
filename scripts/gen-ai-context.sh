@@ -13,9 +13,11 @@
 
 set -Eeuo pipefail
 # Fail-closed on a tool failure (#415, I-SUB): a command that fails with the ERR trap live, in the parent
-# or in any $( ) at any depth, makes --update/--init exit 1 with PROJECT.md unchanged (the subshell's ERR
-# trap leaves $_GEN_DIR/failed, checked before the write). Bash runs no ERR trap in a conditional context;
-# every $( ) there is listed in the X-L7 allowlist and handles its own status.
+# or in a failing $( ) whose ERR trap fires (statement-initial NAME=$(…), or an argument-position $( )
+# inside a statement), makes --update/--init exit 1 with PROJECT.md unchanged (the subshell's ERR trap
+# leaves $_GEN_DIR/failed, checked before the write, or signals the run when it cannot). Bash runs no ERR
+# trap in a conditional context. X-L7 freezes the allowed shapes: every $( ) line is statement-initial
+# NAME=$( or on its allow-list; each allow-listed conditional-context line handles its own status.
 # inherit_errexit (bash >= 4.4) and the temp-file generator form are best effort, not a guarantee.
 shopt -s inherit_errexit 2>/dev/null || true
 
@@ -244,8 +246,8 @@ _pkg_has() {
 }
 
 # Prints the stack; a failed scan sets the global STACK_SCAN_FAILED=1 (the warning is already
-# on stderr) and the function still returns 0. A tool failure is out of scope (#415) and is
-# never mapped onto the scan flag. Callers: --update keeps the stored Stack line; --check skips
+# on stderr) and the function still returns 0. A tool failure is not the scan flag: it is
+# I-SUB (#415). Callers: --update keeps the stored Stack line; --check skips
 # the Stack comparison.
 STACK_SCAN_FAILED=0
 STACK_READ_FAILED=0   # a package.json read failed (jq or grep): --update keeps the stored Stack line (#367)
@@ -598,22 +600,40 @@ _GEN_DIR=""
 _INIT_TMP=""
 _GEN_NAME=""
 _WRITTEN=0   # 1 right after the mv that replaces or creates PROJECT.md
+_WRITE_MODE=0   # 1 in --init/--update (set before _mk_gen_dir): only then does a subshell failure refuse the write
 # ERR trap (set -E): any command that fails with errexit live aborts the run here, before anything
 # can replace PROJECT.md. A failing sink (emit_*) is named as such; _GEN_NAME names the generator.
-# In a subshell ($( ), <( )) the exit only leaves the subshell, so it also leaves the sentinel
-# $_GEN_DIR/failed, which _build_project_md checks before the write (#415).
+# In a subshell ($( ), <( )) the exit only leaves the subshell. In a write mode it also leaves the
+# sentinel $_GEN_DIR/failed, which _build_project_md checks before the write (#415); when the
+# sentinel cannot be written it signals the run (SIGUSR1 to $$), whose _on_abort exits 1 first.
 _on_err() { # LINENO
-    local rc=$?
+    local rc=$? suffix='; PROJECT.md not changed'
     trap - ERR
-    if [ "${BASH_SUBSHELL:-0}" -gt 0 ] && [ -n "$_GEN_DIR" ] && [ -d "$_GEN_DIR" ]; then
-        : > "$_GEN_DIR/failed" || printf 'WARNING: could not record a subshell failure\n' >&2
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
+        if [ "$_WRITE_MODE" -eq 1 ]; then suffix=' inside a subshell; the run will refuse the write'; else suffix=''; fi
     fi
     if [ "$_WRITTEN" -eq 1 ]; then
         printf 'ERROR: a command failed (exit %s, line %s) after PROJECT.md was written\n' "$rc" "$1" >&2
     elif [ "$_SINK_FAIL" -eq 1 ]; then
         printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "${_GEN_NAME:-output}" >&2
     else
-        printf 'ERROR: a command failed (exit %s, line %s)%s; PROJECT.md not changed\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" >&2
+        printf 'ERROR: a command failed (exit %s, line %s)%s%s\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" "$suffix" >&2
+    fi
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ] && [ "$_WRITE_MODE" -eq 1 ]; then
+        if [ -z "$_GEN_DIR" ] || [ ! -d "$_GEN_DIR" ] || ! { : > "$_GEN_DIR/failed"; } 2> /dev/null; then
+            printf 'ERROR: could not record a subshell failure; aborting the run\n' >&2
+            kill -USR1 "$$" || true   # a signal needs no disk: the run's _on_abort exits 1 before any write
+        fi
+    fi
+    exit 1
+}
+# _on_abort: SIGUSR1 from a subshell whose failure could not be recorded in the sentinel (#415, I-SUB)
+_on_abort() {
+    trap - ERR
+    if [ "$_WRITTEN" -eq 1 ]; then
+        printf 'ERROR: a command failed inside a subshell after PROJECT.md was written\n' >&2
+    else
+        printf 'ERROR: a command failed inside a subshell and the failure could not be recorded; PROJECT.md not changed\n' >&2
     fi
     exit 1
 }
@@ -637,6 +657,7 @@ _on_exit() {
 trap _on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap _on_abort USR1
 trap '_on_err $LINENO' ERR
 
 # _mk_gen_dir: a private temp directory next to PROJECT.md (hidden: the Context Map never lists it)
@@ -651,7 +672,12 @@ _mk_gen_dir() { # [check]: --check never needs the project dir writable: TMPDIR 
 }
 # _sub_check: refuse the write when a subshell's ERR trap left the sentinel (#415, I-SUB)
 _sub_check() {
-    if [ -n "$_GEN_DIR" ] && [ -e "$_GEN_DIR/failed" ]; then
+    # Reached only in write modes, after _mk_gen_dir: without the temp dir no sentinel can be read, so refuse
+    if [ -z "$_GEN_DIR" ] || [ ! -d "$_GEN_DIR" ]; then
+        log_fatal "no temp directory for the subshell sentinel"
+        exit 1
+    fi
+    if [ -e "$_GEN_DIR/failed" ]; then
         printf 'ERROR: a command failed inside a subshell (see above); PROJECT.md not changed\n' >&2
         exit 1
     fi
@@ -747,6 +773,7 @@ do_init() {
         log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
+    _WRITE_MODE=1
     _mk_gen_dir   # before the first command substitution: a subshell failure below leaves the sentinel (#415)
 
     # Find template
@@ -789,6 +816,7 @@ do_update() {
         log_fatal "PROJECT.md not found. Use --init to create it first."
         exit 1
     fi
+    _WRITE_MODE=1
     _mk_gen_dir   # before the first command substitution (#415)
     _build_project_md "$PROJECT_MD" "$PROJECT_MD"
 }
@@ -987,6 +1015,7 @@ _build_project_md() {
     if [ "$src" != "$PROJECT_MD" ]; then   # --init: 0644, not mktemp's 0600
         chmod 0644 -- "$tmp_md" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
     fi
+    _sub_check   # again directly before the mv: a subshell in the validator or chmod step is covered too
     if ! mv -- "$tmp_md" "$PROJECT_MD"; then
         log_fatal "Failed to write PROJECT.md — original preserved"
         exit 1
@@ -1144,7 +1173,8 @@ do_check() {
                         stale=1
                         ;;
                 esac
-            # grep rc 1 is "no backticked dir entry", not a failure (#417); rc >= 2 still fails with its own rc
+            # grep rc 1 = no entry (#417); rc >= 2 prints ERROR once; --check's exit code is unchanged
+            # (a <( ) status is not visible to the loop)
             done < <(printf '%s\n' "$autogen_block" | { grep -oE '`[^`]+/`' || { r=$?; [ "$r" -eq 1 ] || exit "$r"; }; } | tr -d '`' | sed 's|/$||')
         fi
     fi

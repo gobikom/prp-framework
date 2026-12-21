@@ -2486,14 +2486,17 @@ p1_bare() { # a project with no sub-directory: its AUTO-GEN block has no backtic
   absent -q 'ERROR:' <<< "$output"
 }
 
-@test "T-417b: grep exit 2 in the --check reverse scan still fails, once, with exit 2" {
+@test "T-417b: grep exit 2 in the --check reverse scan prints ERROR once; exit code unchanged" {
   p1_bare
-  local real; real=$(command -v grep)
+  local real s0 s1; real=$(command -v grep)
   mkdir -p .shim-bin
   printf '#!/usr/bin/env bash\ncase "$1 $2" in "-oE "*%s*) exit 2 ;; esac\nexec %q "$@"\n' '\`' "$real" > .shim-bin/grep
   chmod +x .shim-bin/grep
-  PATH="$PWD/.shim-bin:$PATH" GEN --check > c.out 2> c.err < /dev/null || true
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?   # reference: the same tree without the shim
+  s1=0; PATH="$PWD/.shim-bin:$PATH" GEN --check > c.out 2> c.err < /dev/null || s1=$?
+  [ "$s1" -eq "$s0" ] || { echo "status $s1, without the shim $s0" >&2; return 1; }
   [ "$(grep -c 'ERROR: a command failed (exit 2' c.err)" -eq 1 ]
+  absent -q 'PROJECT.md not changed' < c.err
 }
 
 @test "T-417c: markerless --init prints the Created line, rc 0" {
@@ -2533,9 +2536,10 @@ p1_bare() { # a project with no sub-directory: its AUTO-GEN block has no backtic
 # p1_sub FAIL-SUFFIX: pkg/__main__.py project, a dirname shim that exits 1 when its operand ends in
 # FAIL-SUFFIX, and PLANTED = a script copy with a future-style argument-position $( ) after the
 # __main__.py entries+= line. Its operand carries .p1plant, so the shim can fail it alone (the
-# entries+= line itself already fails closed in the parent: T-SUB2).
+# entries+= line itself already fails closed in the parent: T-SUB2). Optional 2nd arg: another
+# PLANT line; optional 3rd arg: another ANCHOR (a substring of the line the plant follows).
 p1_sub() {
-  local anchor='entries+=("python -m $(dirname -- "$f")")' plant=': "$(dirname -- "$f.p1plant")"'
+  local anchor=${3:-'entries+=("python -m $(dirname -- "$f")")'} plant=${2:-': "$(dirname -- "$f.p1plant")"'}
   mkdir -p pkg .shim-bin && touch pkg/__main__.py
   printf '#!/usr/bin/env bash\ncase "${2:-}" in *%s) exit 1 ;; esac\nexec %q "$@"\n' "$1" "$(command -v dirname)" > .shim-bin/dirname
   chmod +x .shim-bin/dirname
@@ -2574,6 +2578,32 @@ p1_sub() {
   absent -E '^(\.PROJECT\.md\.gen\.|PROJECT\.md\.(init|tmp)\.)' <<< "$(ls -A)"
 }
 
+@test "T-SUB3b: a subshell failure under a markerless --init: rc 1, no PROJECT.md, no temp left" {
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  p1_sub .p1plant ': "$(dirname -- "x.p1plant")"' 'safe_name=$(printf'
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --init
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  grep -q 'failed inside a subshell' <<< "$output"
+  absent -E '^(\.PROJECT\.md\.gen\.|PROJECT\.md\.(init|tmp)\.)' <<< "$(ls -A)"
+}
+
+@test "T-SUB6: the sentinel cannot be written (read-only temp dir): the run aborts, rc 1, PROJECT.md byte-identical" {
+  local g
+  GEN --init > /dev/null 2>&1
+  p1_sub .p1plant ': "$(chmod a-w "$_GEN_DIR"; dirname -- "$f.p1plant")"'
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
+  cp PROJECT.md before.md
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --update
+  while IFS= read -r g; do [ -z "$g" ] || chmod -R u+w -- "$g"; done <<< "$(ls -A | grep '^\.PROJECT\.md\.gen\.' || true)"
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+  grep -q 'could not record a subshell failure' <<< "$output"
+  grep -q 'could not be recorded; PROJECT.md not changed' <<< "$output"
+  # case (c), unreachable on valid input: _sub_check refuses without a temp dir
+  grep -q 'no temp directory for the subshell sentinel' "$REPO_ROOT/scripts/gen-ai-context.sh"
+}
+
 @test "T-SUB4: no subshell failure: the planted copy and the live script both write (rc 0)" {
   GEN --init > /dev/null 2>&1
   p1_sub .no-such-suffix
@@ -2586,8 +2616,11 @@ p1_sub() {
 
 @test "T-SUB5: a failure after the mv never says 'not changed'" {
   GEN --init > /dev/null 2>&1
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update changes the Context Map
+  cp PROJECT.md before.md
   run bash -c 'bash "$1" --update > /dev/full' _ "$REPO_ROOT/scripts/gen-ai-context.sh"
   [ "$status" -ne 0 ]
   grep -q 'after PROJECT.md was written' <<< "$output"
   absent -q 'not changed' <<< "$output"
+  if cmp -s PROJECT.md before.md; then echo "PROJECT.md was not replaced" >&2; return 1; fi
 }
