@@ -2381,10 +2381,14 @@ EOF
 
 # _first_dir fails closed (I-FD, #426). fd_shim_ls MODE: a PATH shim for ls in $BATS_TEST_TMPDIR/shimls;
 # only `ls` calls with -d among their args are faked (every other ls call execs the real one).
-# MODE eio: print an EIO message for each operand and exit 2; MODE empty: print nothing and exit 0.
+# MODE eio: print an EIO message for each operand and exit 2; MODE empty: print nothing and exit 0;
+# MODE partial: print the first operand on stdout and exit 2 (a later operand failed).
 fd_shim_ls() {
   local realls; realls=$(command -v ls); mkdir -p "$BATS_TEST_TMPDIR/shimls"
   case "$1" in
+    partial) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && { for o in "$@"; do case "$o" in -*) ;; *) echo "$o"; exit 2 ;; esac; done; exit 2; }; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
     eio) printf '%s\n' '#!/bin/sh' \
       'for a in "$@"; do [ "$a" = -d ] && { for o in "$@"; do case "$o" in -*) ;; *) echo "ls: cannot access '"'"'$o'"'"': Input/output error" >&2 ;; esac; done; exit 2; }; done' \
       "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
@@ -2395,7 +2399,7 @@ fd_shim_ls() {
   chmod +x "$BATS_TEST_TMPDIR/shimls/ls"
 }
 
-# fd_load: define _first_dir from the live script (and a recording log_warn) in this shell.
+# fd_load: define _first_dir from the live script (and a log_warn stub printing W:<msg> on stderr) in this shell.
 fd_load() {
   local src; src=$(sed -n '/^_first_dir() {/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh")
   [ -n "$src" ] || { echo "_first_dir not found in the script" >&2; return 1; }
@@ -2447,6 +2451,18 @@ fd_load() {
   [ "$rc" -ne 0 ] || { echo "rc 0 on empty ls output (out=$out)" >&2; return 1; }
   [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
   [ "$err" = "W:could not list a (exit 0 from ls -d)" ] || { echo "unexpected stderr: $err" >&2; return 1; }
+}
+
+@test "X-FD6: _first_dir when ls prints a path but exits 2 returns 2, prints nothing, warns (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd6/a" "$BATS_TEST_TMPDIR/fd6/b"; cd "$BATS_TEST_TMPDIR/fd6"
+  fd_shim_ls partial
+  local rc=0 out err
+  out=$(PATH="$BATS_TEST_TMPDIR/shimls:$PATH" _first_dir a b 2>"$BATS_TEST_TMPDIR/fd6.err") || rc=$?
+  err=$(cat "$BATS_TEST_TMPDIR/fd6.err")
+  [ "$rc" -eq 2 ] || { echo "rc $rc on partial ls output (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+  [ "$err" = "W:could not list a b (exit 2 from ls -d)" ] || { echo "unexpected stderr: $err" >&2; return 1; }
 }
 
 @test "X-FD5: a Context Map candidate that is a plain file or dangling symlink is skipped; the next directory is listed (#426)" {
