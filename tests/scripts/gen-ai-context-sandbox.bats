@@ -2374,3 +2374,303 @@ EOF
   local script="$REPO_ROOT/scripts/gen-ai-context.sh"
   absent -nE '^[^#]*(declare -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)\}|\|&|;;&|local -[[:space:]]|coproc)' "$script"
 }
+
+# x_l7_lint FILE [ALLOW]: every logical line with a command substitution must be one statement-initial
+# NAME=$( (after optional NAME=VALUE; prefixes, no &&, optionally || handler) or an exact allow-listed
+# line (#415, I-SUB: the ERR trap is live there, or the site handles its own status). rc 0 clean,
+# 1 hits ("N: line" on stdout), 2 cannot lint. ALLOW replaces the built-in allow-list (tamper test).
+x_l7_lint() {
+  [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] || { echo "x_l7_lint: cannot read ${1:-<empty>}" >&2; return 2; }
+  local allow rc out last body
+  if [ "$#" -ge 2 ]; then allow=$2; else
+  rc=0
+  read -r -d '' allow <<'EOF' || rc=$?
+# reason: the sink helper; its own || _sink_fatal handles the status
+_tc() { _TC=$(term_clean "$1") || _sink_fatal; }
+# reason: NAME=$( statement whose && is inside the awk program text (continuation joined)
+pyproject_scripts=$(awk '/^\[project\.scripts\]/{found=1; next} found && /^\[/{exit} found && /=/ { k=$0; sub(/=.*/, "", k); gsub(/[ \t]/, "", k); print k; if (++n == 3) exit }' pyproject.toml) || { rc=$?; _read_fail pyproject.toml "$rc"; return "$rc"; }
+# reason: the parent ERR fires on a failed array assignment (T-SUB2)
+[ -f "$f" ] && entries+=("python -m $(dirname -- "$f")")
+# reason: if ! — a failed find warns (could not scan) and the scan reads as no entry
+if ! java_entry=$(find src/main/java -maxdepth 6 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "Application.java" -o -name "Main.java" \) -print -quit \)); then
+# reason: if ! — a failed find warns (could not scan) and the dir is skipped
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.java" -o -name "*.yaml" -o -name "*.yml" -o -name "*.sh" \) -print -quit \)); then
+# reason: validator message only; a failed sed shows "?"
+if [ "$b" -gt 1 ]; then got=$(sed -n "1,$((b - 1))p" "$tmp") || got="?"; else got=""; fi
+# reason: --check only (outside I-SUB); || _sink_fatal handles the status
+elif cur_line=$(one_line "$current_stack") || _sink_fatal
+# reason: --check only (outside I-SUB); if ! warns (could not scan)
+if ! dir_scan=$(find "./$dir" -maxdepth 2 \( -type d -name '.sandbox-*' -prune \) -o \( -type f \( -name "*.py" -o -name "*.ts" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.sh" -o -name "*.yaml" \) -print -quit \)); then
+EOF
+  [ "$rc" -eq 1 ] || { echo "x_l7_lint: allow-list read failed (rc=$rc)" >&2; return 2; }
+  fi
+  [ -n "$allow" ] || { echo "x_l7_lint: empty allow-list" >&2; return 2; }
+  rc=0
+  out=$(X_L7_ALLOW="$allow" awk '
+function check(line, start,   t, s, n) {
+  t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (t ~ /^#/ || (t in allowed)) return
+  s = t; gsub(/\$\(\(/, "", s); n = gsub(/\$\(/, "", s)
+  if (n == 0) return
+  if (n == 1 && t !~ /&&/ && t ~ /^([A-Za-z_][A-Za-z0-9_]*=[^ \t;$]*;[ \t]*)*[A-Za-z_][A-Za-z0-9_]*=\$\(/) return
+  print start ": " t; any = 1
+}
+BEGIN { n = split(ENVIRON["X_L7_ALLOW"], al, "\n"); for (i = 1; i <= n; i++) if (al[i] != "" && al[i] !~ /^#/) allowed[al[i]] = 1 }
+{
+  sub(/\r$/, "")
+  if (buf == "") { if ($0 ~ /^[ \t]*#/) next; start = NR } else sub(/^[ \t]+/, "")
+  if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
+  check(buf $0, start); buf = ""
+}
+END { if (buf != "") check(buf, start); print "__X_L7_END__"; exit any ? 42 : 0 }
+' < "$1") || rc=$?
+  last=${out##*$'\n'}; body=${out%"$last"}
+  [ "$last" = "__X_L7_END__" ] || { echo "x_l7_lint: awk failed or incomplete (exit $rc) on $1" >&2; return 2; }
+  if [ "$rc" -eq 0 ] && [ -z "$body" ]; then return 0; fi
+  if [ "$rc" -eq 42 ] && [ -n "$body" ]; then printf '%s' "$body"; return 1; fi
+  echo "x_l7_lint: inconsistent verdict (exit $rc) on $1" >&2; return 2
+}
+
+@test "X-L7: every command substitution is NAME=\$( statement-initial or allow-listed (#415), with negative self-tests" {
+  local script="$REPO_ROOT/scripts/gen-ai-context.sh" d="$BATS_TEST_TMPDIR/l7" i=0 rc out
+  mkdir -p "$d/shim"
+  rc=0; out=$(x_l7_lint "$script") || rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || { echo "live script flagged (rc=$rc): $out" >&2; return 1; }
+  while IFS= read -r probe; do
+    i=$((i + 1)); printf '%s\n' "$probe" > "$d/bad$i"
+    rc=0; out=$(x_l7_lint "$d/bad$i") || rc=$?
+    [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "not flagged (rc=$rc, out=$out): $probe" >&2; return 1; }
+  done <<'EOF'
+emit_line "$(tool)"
+local v=$(tool)
+[ -n "$(tool)" ] && x
+if [ -n "$(tool)" ]; then
+x=$(tool) && y
+x=$(a); echo "$(b)"
+echo "$(
+EOF
+  printf 'echo \\\n  "$(tool)"\n' > "$d/cont"
+  rc=0; out=$(x_l7_lint "$d/cont") || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == 1:* ]] || { echo "continued line not flagged (rc=$rc): $out" >&2; return 1; }
+  # tamper: an emptied allow-list makes the live script fail
+  rc=0; out=$(x_l7_lint "$script" '# none') || rc=$?
+  [ "$rc" -eq 1 ] && [ "$(grep -c '^[0-9]*: ' <<< "$out")" -eq 8 ] || { echo "emptied allow-list not 8 hits (rc=$rc): $out" >&2; return 1; }
+  # cannot lint: a directory, or an awk that dies, is rc 2, never clean
+  rc=0; x_l7_lint "$d" 2> /dev/null || rc=$?
+  [ "$rc" -eq 2 ] || { echo "directory input not rc 2 (rc=$rc)" >&2; return 1; }
+  printf '#!/bin/sh\nexit 2\n' > "$d/shim/awk"; chmod +x "$d/shim/awk"
+  rc=0; PATH="$d/shim:$PATH" x_l7_lint "$d/bad1" 2> /dev/null || rc=$?
+  [ "$rc" -eq 2 ] || { echo "dead awk not rc 2 (rc=$rc)" >&2; return 1; }
+  while IFS= read -r ok; do
+    i=$((i + 1)); printf '%s\n' "$ok" > "$d/ok$i"
+    rc=0; out=$(x_l7_lint "$d/ok$i") || rc=$?
+    [ "$rc" -eq 0 ] && [ -z "$out" ] || { echo "legal shape flagged (rc=$rc, out=$out): $ok" >&2; return 1; }
+  done <<'EOF'
+x=$(tool)
+rc=0; x=$(tool) || rc=$?
+echo "$((a + 1))"
+# emit_line "$(tool)"
+EOF
+}
+
+# ── batch P1 (#417, #424, #415) ──
+p1_bare() { # a project with no sub-directory: its AUTO-GEN block has no backticked dir/ entry
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/p1.XXXXXX"); cd "$d" || return 1
+  git init -q . && mkdir -p .prp && cp -r "$REPO_ROOT/templates" .prp/templates && GEN --init >/dev/null 2>&1
+}
+
+@test "T-417a: --check on a block without a backticked dir entry prints no ERROR line, exit 0 as main" {
+  p1_bare
+  run GEN --check < /dev/null
+  [ "$status" -eq 0 ]
+  absent -q 'ERROR:' <<< "$output"
+}
+
+@test "T-417b: grep exit 2 in the --check reverse scan prints ERROR once; exit code unchanged" {
+  p1_bare
+  local real s0 s1; real=$(command -v grep)
+  mkdir -p .shim-bin
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in "-oE "*%s*) exit 2 ;; esac\nexec %q "$@"\n' '\`' "$real" > .shim-bin/grep
+  chmod +x .shim-bin/grep
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?   # reference: the same tree without the shim
+  s1=0; PATH="$PWD/.shim-bin:$PATH" GEN --check > c.out 2> c.err < /dev/null || s1=$?
+  [ "$s1" -eq "$s0" ] || { echo "status $s1, without the shim $s0" >&2; return 1; }
+  [ "$(grep -c 'ERROR: a command failed (exit 2' c.err)" -eq 1 ]
+  absent -q 'PROJECT.md not changed' < c.err
+}
+
+@test "T-417c: markerless --init prints the Created line, rc 0" {
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  run GEN --init < /dev/null
+  [ "$status" -eq 0 ]
+  grep -q 'Created PROJECT.md' <<< "$output"
+  grep -q 'Template has no AUTO-GEN markers' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
+  [ -f PROJECT.md ]
+}
+
+@test "T-424a: --check on a dangling or directory PROJECT.md symlink names the link, exit 1, no --init hint" {
+  ln -s nowhere PROJECT.md
+  run GEN --check < /dev/null
+  [ "$status" -eq 1 ]
+  grep -q 'does not resolve to a regular file' <<< "$output"
+  absent -q 'run: gen-ai-context.sh --init' <<< "$output"
+  rm PROJECT.md; mkdir d; ln -s d PROJECT.md
+  run GEN --check < /dev/null
+  [ "$status" -eq 1 ]
+  grep -q 'does not resolve to a regular file' <<< "$output"
+  absent -q 'run: gen-ai-context.sh --init' <<< "$output"
+}
+
+@test "T-424b: --check through a live PROJECT.md symlink warns and exits as for the same regular file" {
+  local s1 s2
+  GEN --init > /dev/null 2>&1
+  mv PROJECT.md real.md; ln -s real.md PROJECT.md
+  s1=0; GEN --check > l.out 2> l.err < /dev/null || s1=$?
+  grep -q 'is a symlink' l.err
+  rm PROJECT.md; cp real.md PROJECT.md
+  s2=0; GEN --check > /dev/null 2>&1 < /dev/null || s2=$?
+  [ "$s1" -eq "$s2" ]
+}
+
+# p1_sub FAIL-SUFFIX: pkg/__main__.py project, a dirname shim that exits 1 when its operand ends in
+# FAIL-SUFFIX, and PLANTED = a script copy with a future-style argument-position $( ) after the
+# __main__.py entries+= line. Its operand carries .p1plant, so the shim can fail it alone (the
+# entries+= line itself already fails closed in the parent: T-SUB2). Optional 2nd arg: another
+# PLANT line; optional 3rd arg: another ANCHOR (a substring of the line the plant follows).
+p1_sub() {
+  local anchor=${3:-'entries+=("python -m $(dirname -- "$f")")'} plant=${2:-': "$(dirname -- "$f.p1plant")"'}
+  mkdir -p pkg .shim-bin && touch pkg/__main__.py
+  printf '#!/usr/bin/env bash\ncase "${2:-}" in *%s) exit 1 ;; esac\nexec %q "$@"\n' "$1" "$(command -v dirname)" > .shim-bin/dirname
+  chmod +x .shim-bin/dirname
+  PLANTED="$BATS_TEST_TMPDIR/planted.sh"
+  P1_PLANT=$plant awk -v a="$anchor" '{ print } index($0, a) { print ENVIRON["P1_PLANT"] }' "$REPO_ROOT/scripts/gen-ai-context.sh" > "$PLANTED"
+  [ "$(grep -cF -- "$plant" "$PLANTED")" -eq 1 ]
+}
+
+@test "T-SUB1: a tool failing inside an argument-position \$( ) refuses --update: rc 1, PROJECT.md byte-identical, no temp left" {
+  GEN --init > /dev/null 2>&1
+  p1_sub .p1plant
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
+  cp PROJECT.md before.md
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --update
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+  grep -q 'failed inside a subshell' <<< "$output"
+  absent -E '^(\.PROJECT\.md\.gen\.|PROJECT\.md\.tmp\.)' <<< "$(ls -A)"
+}
+
+@test "T-SUB2: the live __main__.py entries+= site fails closed in the parent: rc 1, PROJECT.md byte-identical" {
+  GEN --init > /dev/null 2>&1
+  p1_sub __main__.py
+  mkdir newdir && echo 'x=1' > newdir/a.py
+  cp PROJECT.md before.md
+  PATH="$PWD/.shim-bin:$PATH" run GEN --update
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+}
+
+@test "T-SUB3: a subshell failure under --init: rc 1, no PROJECT.md, no temp left" {
+  p1_sub .p1plant
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --init
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  absent -E '^(\.PROJECT\.md\.gen\.|PROJECT\.md\.(init|tmp)\.)' <<< "$(ls -A)"
+}
+
+@test "T-SUB3b: a subshell failure under a markerless --init: rc 1, no PROJECT.md, no temp left" {
+  local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/ml.XXXXXX"); mk_markerless "$d"
+  p1_sub .p1plant ': "$(dirname -- "x.p1plant")"' 'safe_name=$(printf'
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --init
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  grep -q 'failed inside a subshell' <<< "$output"
+  absent -E '^(\.PROJECT\.md\.gen\.|PROJECT\.md\.(init|tmp)\.)' <<< "$(ls -A)"
+}
+
+@test "T-SUB6: the sentinel cannot be written (read-only temp dir): the run aborts, rc 1, PROJECT.md byte-identical" {
+  local g
+  skip_root   # root writes into a read-only directory, so the sentinel would be recorded
+  GEN --init > /dev/null 2>&1
+  p1_sub .p1plant ': "$(chmod a-w "$_GEN_DIR"; dirname -- "$f.p1plant")"'
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
+  cp PROJECT.md before.md
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --update
+  while IFS= read -r g; do [ -z "$g" ] || chmod -R u+w -- "$g"; done <<< "$(ls -A | grep '^\.PROJECT\.md\.gen\.' || true)"
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+  grep -q 'could not record a subshell failure' <<< "$output"
+  grep -q 'could not be recorded; PROJECT.md not changed' <<< "$output"
+  # case (c), unreachable on valid input: _sub_check refuses without a temp dir
+  grep -q 'no temp directory for the subshell sentinel' "$REPO_ROOT/scripts/gen-ai-context.sh"
+}
+
+@test "T-SUB4: no subshell failure: the planted copy and the live script both write (rc 0)" {
+  GEN --init > /dev/null 2>&1
+  p1_sub .no-such-suffix
+  run bash "$PLANTED" --update
+  [ "$status" -eq 0 ]
+  run GEN --update
+  [ "$status" -eq 0 ]
+  grep -q 'python -m pkg' PROJECT.md
+}
+
+@test "T-SUB5: a failure after the mv never says 'not changed'" {
+  GEN --init > /dev/null 2>&1
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update changes the Context Map
+  cp PROJECT.md before.md
+  run bash -c 'bash "$1" --update > /dev/full' _ "$REPO_ROOT/scripts/gen-ai-context.sh"
+  [ "$status" -ne 0 ]
+  grep -q 'after PROJECT.md was written' <<< "$output"
+  absent -q 'not changed' <<< "$output"
+  if cmp -s PROJECT.md before.md; then echo "PROJECT.md was not replaced" >&2; return 1; fi
+}
+
+# usr1_ign MODE: the script started by a parent that ignores SIGUSR1 (bash cannot trap it then)
+usr1_ign() { run bash -c "trap '' USR1; exec bash \"\$1\" \"\$2\"" _ "$REPO_ROOT/scripts/gen-ai-context.sh" "$1"; }
+
+@test "T-USR1a: SIGUSR1 ignored at entry refuses --update: rc 1, PROJECT.md byte-identical; without it --update writes" {
+  GEN --init > /dev/null 2>&1
+  mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
+  cp PROJECT.md before.md
+  usr1_ign --update
+  [ "$status" -eq 1 ]
+  cmp PROJECT.md before.md
+  grep -q 'SIGUSR1 cannot be delivered' <<< "$output"
+  absent -E '^\.PROJECT\.md\.gen\.' <<< "$(ls -A)"
+  run GEN --update
+  [ "$status" -eq 0 ]
+  if cmp -s PROJECT.md before.md; then echo "PROJECT.md was not replaced" >&2; return 1; fi
+}
+
+@test "T-USR1b: SIGUSR1 ignored at entry refuses --init: rc 1, no PROJECT.md" {
+  usr1_ign --init
+  [ "$status" -eq 1 ]
+  [ ! -e PROJECT.md ]
+  grep -q 'SIGUSR1 cannot be delivered' <<< "$output"
+}
+
+@test "T-USR1c: SIGUSR1 ignored at entry does not change --check (no write, no refusal)" {
+  GEN --init > /dev/null 2>&1
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?
+  usr1_ign --check
+  [ "$status" -eq "$s0" ]
+  absent -q 'SIGUSR1' <<< "$output"
+}
+
+@test "T-USR1d: the SIGUSR1 check is a behavioural self-probe, not trap text parsing (regression guard)" {
+  run grep -c 'trap -p' "$REPO_ROOT/scripts/gen-ai-context.sh"
+  [ "$output" = 0 ]
+  grep -qF "trap '_USR1_OK=1' USR1" "$REPO_ROOT/scripts/gen-ai-context.sh"
+}
+
+@test "T-SUB7: a failing \$( ) under --check: exit code unchanged, no sentinel signal, no refusal text" {
+  GEN --init > /dev/null 2>&1
+  p1_sub .p1plant ': "$(dirname -- "x.p1plant")"' 'log_ok "PROJECT.md exists ('
+  s0=0; GEN --check > /dev/null 2>&1 < /dev/null || s0=$?
+  PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --check
+  [ "$status" -eq "$s0" ]
+  grep -q 'ERROR: a command failed (exit 1' <<< "$output"
+  absent -qE 'refuse the write|could not record|could not signal' <<< "$output"
+  absent -E '^\.PROJECT\.md\.gen\.' <<< "$(ls -A)"
+}

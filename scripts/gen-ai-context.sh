@@ -12,9 +12,13 @@
 # Installed by prp-framework. Source: scripts/gen-ai-context.sh
 
 set -Eeuo pipefail
-# Out of scope: A tool that fails inside a generator (for example inside a $( )) can leave a section
-# incomplete, as on origin/main. Whatever is written is still sanitised (I-SAN) and validated (I-VAL).
-# Fail-closed on tool failure is tracked in #415 and is not a property of this script.
+# Fail-closed on a tool failure (#415, I-SUB): a command that fails with the ERR trap live, in the parent
+# or in a failing $( ) whose ERR trap fires (statement-initial NAME=$(…), or an argument-position $( )
+# inside a statement), makes --update/--init exit 1 with PROJECT.md unchanged (the subshell's ERR trap
+# leaves $_GEN_DIR/failed, checked before the write, or signals the run when it cannot). Bash runs no ERR
+# trap in a conditional context. X-L7 freezes the allowed shapes: every $( ) line is statement-initial
+# NAME=$( or on its allow-list; each allow-listed line either handles its own status or keeps the
+# parent ERR trap live (a failed array assignment).
 # inherit_errexit (bash >= 4.4) and the temp-file generator form are best effort, not a guarantee.
 shopt -s inherit_errexit 2>/dev/null || true
 
@@ -243,8 +247,8 @@ _pkg_has() {
 }
 
 # Prints the stack; a failed scan sets the global STACK_SCAN_FAILED=1 (the warning is already
-# on stderr) and the function still returns 0. A tool failure is out of scope (#415) and is
-# never mapped onto the scan flag. Callers: --update keeps the stored Stack line; --check skips
+# on stderr) and the function still returns 0. A tool failure is not the scan flag: it is
+# I-SUB (#415). Callers: --update keeps the stored Stack line; --check skips
 # the Stack comparison.
 STACK_SCAN_FAILED=0
 STACK_READ_FAILED=0   # a package.json read failed (jq or grep): --update keeps the stored Stack line (#367)
@@ -596,16 +600,52 @@ detect_exports() {
 _GEN_DIR=""
 _INIT_TMP=""
 _GEN_NAME=""
+_WRITTEN=0   # 1 right after the mv that replaces or creates PROJECT.md
+_WRITE_MODE=0   # 1 in --init/--update (set before _mk_gen_dir): only then does a subshell failure refuse the write
 # ERR trap (set -E): any command that fails with errexit live aborts the run here, before anything
 # can replace PROJECT.md. A failing sink (emit_*) is named as such; _GEN_NAME names the generator.
+# In a subshell ($( ), <( )) the exit only leaves the subshell. In a write mode it also leaves the
+# sentinel $_GEN_DIR/failed, which _build_project_md checks before the write (#415); when the
+# sentinel cannot be written it signals the run (SIGUSR1 to $$), whose _on_abort exits 1 first.
+# A write mode starts only when a startup self-signal reached a handler (_USR1_OK, checked by _require_usr1).
 _on_err() { # LINENO
-    local rc=$?
+    local rc=$? suffix='; PROJECT.md not changed'
     trap - ERR
-    if [ "$_SINK_FAIL" -eq 1 ]; then
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
+        if [ "$_WRITE_MODE" -eq 1 ]; then suffix=' inside a subshell; the run will refuse the write'; else suffix=''; fi
+    fi
+    if [ "$_WRITTEN" -eq 1 ]; then
+        printf 'ERROR: a command failed (exit %s, line %s) after PROJECT.md was written\n' "$rc" "$1" >&2
+    elif [ "$_SINK_FAIL" -eq 1 ]; then
         printf 'ERROR: output sanitizer failed while generating %s; PROJECT.md not changed\n' "${_GEN_NAME:-output}" >&2
     else
-        printf 'ERROR: a command failed (exit %s, line %s)%s; PROJECT.md not changed\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" >&2
+        printf 'ERROR: a command failed (exit %s, line %s)%s%s\n' "$rc" "$1" "${_GEN_NAME:+ while generating $_GEN_NAME}" "$suffix" >&2
     fi
+    if [ "${BASH_SUBSHELL:-0}" -gt 0 ] && [ "$_WRITE_MODE" -eq 1 ]; then
+        if [ -z "$_GEN_DIR" ] || [ ! -d "$_GEN_DIR" ] || ! { : > "$_GEN_DIR/failed"; } 2> /dev/null; then
+            printf 'ERROR: could not record a subshell failure; aborting the run\n' >&2
+            # a signal needs no disk: the run's _on_abort exits 1 before any write. A kill to $$ from the
+            # same user fails only when the run is already gone, so no write can follow; say so anyway.
+            kill -USR1 "$$" 2> /dev/null || printf 'ERROR: could not signal the run\n' >&2
+        fi
+    fi
+    exit 1
+}
+# _on_abort: SIGUSR1 from a subshell whose failure could not be recorded in the sentinel (#415, I-SUB)
+_on_abort() {
+    trap - ERR
+    if [ "$_WRITTEN" -eq 1 ]; then
+        printf 'ERROR: a command failed inside a subshell after PROJECT.md was written\n' >&2
+    else
+        printf 'ERROR: a command failed inside a subshell and the failure could not be recorded; PROJECT.md not changed\n' >&2
+    fi
+    exit 1
+}
+# _require_usr1: --init/--update refuse before any temp dir or generator when the startup self-signal
+# reached no handler (e.g. the parent ran trap '' USR1): a subshell failure could then not stop the write (I-SUB).
+_require_usr1() {
+    [ "$_USR1_OK" -eq 1 ] && return 0
+    log_fatal "SIGUSR1 cannot be delivered to this run (ignored by the parent?); a subshell failure could not stop the write — PROJECT.md not changed"
     exit 1
 }
 _rm_tmp() { # FILE...: remove the script's own temp files; a failure is shown, never silent
@@ -619,7 +659,7 @@ _on_exit() {
     trap - ERR
     _rm_tmp "$_TMP_MD" "$_INIT_TMP"
     if [ -n "$_GEN_DIR" ]; then
-        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta"
+        _rm_tmp "$_GEN_DIR/stack" "$_GEN_DIR/entry" "$_GEN_DIR/map" "$_GEN_DIR/exports" "$_GEN_DIR/keep.entry" "$_GEN_DIR/keep.exports" "$_GEN_DIR/keep.meta" "$_GEN_DIR/failed"
         rmdir -- "$_GEN_DIR" || printf 'WARNING: could not remove temp directory %s\n' "$_GEN_DIR" >&2
     fi
     if [ "$rc" -eq 97 ]; then exit 1; fi
@@ -628,6 +668,14 @@ _on_exit() {
 trap _on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# A signal ignored when bash started cannot be trapped, and bash says nothing (I-SUB). Probe by
+# behaviour, not by reading trap text: send ourselves one SIGUSR1 under a marker trap. Bash runs the
+# handler before the next command, so _USR1_OK is 1 only when a SIGUSR1 to $$ really reaches a handler
+# here; when it was ignored at entry both trap calls do nothing and the signal is discarded.
+_USR1_OK=0
+trap '_USR1_OK=1' USR1
+kill -USR1 "$$" 2> /dev/null || true # a failed self-signal leaves _USR1_OK=0: write modes refuse (fail-closed)
+trap _on_abort USR1
 trap '_on_err $LINENO' ERR
 
 # _mk_gen_dir: a private temp directory next to PROJECT.md (hidden: the Context Map never lists it)
@@ -640,9 +688,21 @@ _mk_gen_dir() { # [check]: --check never needs the project dir writable: TMPDIR 
         _GEN_DIR=$(mktemp -d "$PROJECT_DIR/.PROJECT.md.gen.XXXXXX") || { _GEN_DIR=""; log_fatal "cannot create a temp directory next to PROJECT.md"; exit 1; }
     fi
 }
+# _sub_check: refuse the write when a subshell's ERR trap left the sentinel (#415, I-SUB)
+_sub_check() {
+    # Reached only in write modes, after _mk_gen_dir: without the temp dir no sentinel can be read, so refuse
+    if [ -z "$_GEN_DIR" ] || [ ! -d "$_GEN_DIR" ]; then
+        log_fatal "no temp directory for the subshell sentinel"
+        exit 1
+    fi
+    if [ -e "$_GEN_DIR/failed" ]; then
+        printf 'ERROR: a command failed inside a subshell (see above); PROJECT.md not changed\n' >&2
+        exit 1
+    fi
+}
 # _run_gens: each generator writes to a temp file as a plain statement (best effort; see the header).
 _run_gens() {
-    _mk_gen_dir
+    [ -n "$_GEN_DIR" ] || _mk_gen_dir   # do_init/do_update made it first, so the sentinel reaches every command substitution
     STACK_SCAN_FAILED=0
     STACK_READ_FAILED=0
     ENTRY_READ_FAILED=0
@@ -731,6 +791,9 @@ do_init() {
         log_c "$YELLOW" "PROJECT.md already exists. Use --update to refresh AUTO-GEN sections."
         exit 0
     fi
+    _require_usr1
+    _WRITE_MODE=1
+    _mk_gen_dir   # before the first command substitution: a subshell failure below leaves the sentinel (#415)
 
     # Find template
     local tmpl=""
@@ -772,6 +835,9 @@ do_update() {
         log_fatal "PROJECT.md not found. Use --init to create it first."
         exit 1
     fi
+    _require_usr1
+    _WRITE_MODE=1
+    _mk_gen_dir   # before the first command substitution (#415)
     _build_project_md "$PROJECT_MD" "$PROJECT_MD"
 }
 
@@ -785,8 +851,8 @@ do_update() {
 # part of an ||, &&, ;-list, pipeline or $(...).
 # Each token is validated; a failed read, a missing or unreadable output file, or a bad meta
 # token aborts through the ERR trap, rc 1 and PROJECT.md unchanged — never read as "nothing
-# stored". Assigns the caller's entry_points / exports and exports_kept (dynamic scope, as
-# _pkg_has uses stack).
+# stored". Assigns the caller's entry_points and exports_kept (dynamic scope, as _pkg_has uses
+# stack); the caller reads a kept Exports body from $_GEN_DIR/keep.exports.
 _keep_sections() {
     local src=$1 begin=$2 end=$3 k_entry="" k_exports=""
     # Test-only: skips the keep, so a test can prove the comparison catches a missing keep.
@@ -869,14 +935,18 @@ _build_project_md() {
         exit 1
     fi
     if [ "$rc" -eq 1 ]; then
-        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         if [ "$src" != "$PROJECT_MD" ]; then   # --init: the markerless template becomes PROJECT.md as is
             _TMP_MD=$src
+            _sub_check
             _validate_generated "$src" "" "" plain || exit 1
             chmod 0644 -- "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
             mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
+            _WRITTEN=1
             _TMP_MD=""; _INIT_TMP=""
+            log_c "$YELLOW" "Template has no AUTO-GEN markers — created PROJECT.md without generated sections"
+            return 0   # do_init prints its Created line (#417)
         fi
+        log_c "$YELLOW" "No AUTO-GEN markers found in PROJECT.md. Skipping update."
         exit 0
     fi
     if [ "$rc" -eq 2 ]; then
@@ -958,16 +1028,19 @@ _build_project_md() {
     } > "$tmp_md"
     _GEN_NAME=""
     _test_corrupt "$tmp_md"
+    _sub_check
     if ! _validate_generated "$tmp_md" "$before" "$after" "$nblocks"; then
         exit 1
     fi
     if [ "$src" != "$PROJECT_MD" ]; then   # --init: 0644, not mktemp's 0600
         chmod 0644 -- "$tmp_md" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
     fi
+    _sub_check   # again directly before the mv: a subshell in the validator or chmod step is covered too
     if ! mv -- "$tmp_md" "$PROJECT_MD"; then
         log_fatal "Failed to write PROJECT.md — original preserved"
         exit 1
     fi
+    _WRITTEN=1
     _TMP_MD=""
     _rm_tmp "$_INIT_TMP"   # --init: the template temp was only the source; PROJECT.md holds the result
     _INIT_TMP=""
@@ -985,7 +1058,15 @@ do_check() {
     log "=== PROJECT.md Health Check: $PROJECT_NAME ==="
     log ""
 
-    # 1. Check PROJECT.md exists
+    # 1. Check PROJECT.md exists. A symlink gets its own message (#424): --init refuses one, so
+    # "run --init" would loop. Exit codes are unchanged (a link that is not a regular file was exit 1).
+    if [ -L "$PROJECT_MD" ] && [ ! -f "$PROJECT_MD" ]; then
+        log_fatal "PROJECT.md is a symlink that does not resolve to a regular file — replace it with a regular file (--init refuses a symlink)"
+        exit 1
+    fi
+    if [ -L "$PROJECT_MD" ]; then
+        log_warn_always "PROJECT.md is a symlink — --update and --init refuse it; checked through the link"
+    fi
     if [ ! -f "$PROJECT_MD" ]; then
         log_fatal "PROJECT.md does not exist (run: gen-ai-context.sh --init)"
         exit 1
@@ -1112,7 +1193,9 @@ do_check() {
                         stale=1
                         ;;
                 esac
-            done < <(printf '%s\n' "$autogen_block" | grep -oE '`[^`]+/`' | tr -d '`' | sed 's|/$||')
+            # grep rc 1 = no entry (#417); rc >= 2 prints ERROR once; --check's exit code is unchanged
+            # (a <( ) status is not visible to the loop)
+            done < <(printf '%s\n' "$autogen_block" | { grep -oE '`[^`]+/`' || { r=$?; [ "$r" -eq 1 ] || exit "$r"; }; } | tr -d '`' | sed 's|/$||')
         fi
     fi
 
