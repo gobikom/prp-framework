@@ -47,7 +47,7 @@ teardown() {
   echo 'x=1' > foo/.sandbox-home/x.py
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qF "Directory 'foo/' not in Context Map" <<< "$output"
+  absent -qF "Directory 'foo/' not in Context Map" <<< "$output"
 }
 
 @test "S-REAL-NESTED: real code one level down still appears in the Context Map" {
@@ -80,7 +80,7 @@ teardown() {
   [ "$status" -eq 0 ]
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qi 'sandbox' <<< "$output"
+  absent -qi 'sandbox' <<< "$output"
 }
 
 @test "S-NESTED-JAVA: sandbox under src/main/java never becomes an Entry point, real one does" {
@@ -130,7 +130,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q "could not scan 'foo/'" <<< "$output"
-  ! grep -q 'PROJECT.md is up-to-date' <<< "$output"
+  absent -q 'PROJECT.md is up-to-date' <<< "$output"
 }
 
 @test "S-J1-CONTROL: readable src/main/java lists the entry and warns nothing" {
@@ -139,7 +139,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
   grep -qF 'src/main/java/app/Application.java' PROJECT.md
-  ! grep -q "could not scan 'src/main/java/'" <<< "$output"
+  absent -q "could not scan 'src/main/java/'" <<< "$output"
 }
 
 @test "S-J3-FAIL-VISIBLE: an unreadable src/main/java warns on stderr" {
@@ -151,7 +151,7 @@ EOF
   # is log_warn output and must be on stderr only.
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
   grep -q "could not scan 'src/main/java/'" stderr.log
-  ! grep -q "could not scan 'src/main/java/'" stdout.log
+  absent -q "could not scan 'src/main/java/'" stdout.log
 }
 
 @test "S-J4-FAIL-VISIBLE-ELSEWHERE: a scan that errors after printing a match discards it and still warns" {
@@ -179,7 +179,7 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
   grep -q "could not scan 'src/main/java/'" <<< "$output"
-  ! grep -q 'Main\.java' PROJECT.md
+  absent -q 'Main\.java' PROJECT.md
 }
 
 @test "S1-STREAMS: check-path could-not-scan warnings go to stderr, not stdout" {
@@ -207,7 +207,7 @@ SH
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -ne 0 ]
   grep -q "could not scan 'foo/'" stderr.log
-  ! grep -q "could not scan 'foo/'" stdout.log
+  absent -q "could not scan 'foo/'" stdout.log
 }
 
 @test "S2-UNTERMINATED: BEGIN without END reads as stale, never up-to-date" {
@@ -222,7 +222,7 @@ SH
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'AUTO-GEN:BEGIN found but AUTO-GEN:END missing' <<< "$output"
-  ! grep -q 'Stack is up-to-date' <<< "$output"
+  absent -q 'Stack is up-to-date' <<< "$output"
 }
 
 @test "S3-FILES-ONLY: a repo with no top-level dirs never scans a phantom glob" {
@@ -232,10 +232,10 @@ SH
   rm -rf src .sandbox-home .sandbox-tmp .sandbox-custom
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
   [ "$status" -eq 0 ]
-  ! grep -qF "could not scan '*/'" <<< "$output"
+  absent -qF "could not scan '*/'" <<< "$output"
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -qF "could not scan '*/'" <<< "$output"
+  absent -qF "could not scan '*/'" <<< "$output"
 }
 
 # ─── Invariant M (r4 of #245, re-route of #249): one marker predicate ───
@@ -299,7 +299,7 @@ PRE
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'refusing to update' <<< "$output"
-  ! grep -q 'Updated AUTO-GEN sections' <<< "$output"
+  absent -q 'Updated AUTO-GEN sections' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
 }
 
@@ -324,7 +324,7 @@ PRE
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'END missing' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  absent -q 'up-to-date' <<< "$output"
 }
 
 @test "M3: END mid-line in prose refuses update and reports stale" {
@@ -421,11 +421,11 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update >u.out 2>u.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   grep -q 'cannot read' u.err
-  ! grep -q 'Skipping update' u.out
+  absent -q 'Skipping update' u.out
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >c.out 2>c.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   grep -q 'cannot read' c.err
-  ! grep -q 'up-to-date' c.out
+  absent -q 'up-to-date' c.out
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >q.out 2>q.err && rc=0 || rc=$?
   [ "$rc" -eq 1 ]
   [ ! -s q.out ]
@@ -466,7 +466,7 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
 }
 
@@ -483,12 +483,12 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  absent -q 'up-to-date' <<< "$output"
 }
 
 @test "M-NUL-44K-END: a 44KB marker-ful file with a trailing NUL refuses rc 3 in both modes (psak's reproduced boundary shape; option C probe is buffer-independent)" {
@@ -501,12 +501,12 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
   cmp PROJECT.md PROJECT.md.copy
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  absent -q 'up-to-date' <<< "$output"
 }
 
 @test "M-NUL-1M: a 1MB marker-ful file refuses rc 3 with NUL at EOF or as the first byte (far past grep's read buffer — the R3 High shape the old output-shape arm never caught)" {
@@ -523,13 +523,13 @@ init_ok() { run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init; [ "$status" 
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'up-to-date' <<< "$output"
+  absent -q 'up-to-date' <<< "$output"
   # NUL BEFORE the BEGIN line — the probe covers the whole file, not the tail only
   { head -c 1 /dev/zero; cat PROJECT.md.copy; } > PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
   [ "$status" -eq 1 ]
   grep -q 'cannot read' <<< "$output"
-  ! grep -q 'Skipping update' <<< "$output"
+  absent -q 'Skipping update' <<< "$output"
 }
 
 @test "M-NO-NUL-1M: a 1MB clean marker-ful file updates and checks normally — the probe never false-positives at scale" {
@@ -582,7 +582,7 @@ EOF
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -ne 0 ]
   grep -q 'extra AUTO-GEN block' <<< "$output"
-  ! grep -q 'matches backup-dir skip pattern' <<< "$output"
+  absent -q 'matches backup-dir skip pattern' <<< "$output"
 }
 
 @test "R-BACKUP-PROSE: a backup-style path in body prose never warns" {
@@ -590,7 +590,7 @@ EOF
   printf '%s\n' 'see `old/` for legacy notes' >> PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
   [ "$status" -eq 0 ]
-  ! grep -q 'matches backup-dir skip pattern' <<< "$output"
+  absent -q 'matches backup-dir skip pattern' <<< "$output"
 }
 
 @test "W-CONTRACT: --update refreshes Stack inside the span, keeps prelude and tail byte-identical, second run is a no-op" {
@@ -622,7 +622,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init >stdout.log 2>stderr.log
   [ -f PROJECT.md ]
   grep -q "could not scan 'locked/'" stderr.log
-  ! grep -q "could not scan 'locked/'" stdout.log
+  absent -q "could not scan 'locked/'" stdout.log
 }
 
 # ─── Invariant W (r4 of #245): every warning reaches stderr ───
@@ -633,7 +633,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
   grep -q 'Key Decisions section MISSING' stderr.log
-  ! grep -q 'Key Decisions section MISSING' stdout.log
+  absent -q 'Key Decisions section MISSING' stdout.log
 }
 
 @test "W2: --quiet emits no warning on either stream" {
@@ -642,7 +642,7 @@ EOF
   bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check --quiet >stdout.log 2>stderr.log && rc=0 || rc=$?
   [ "$rc" -eq 0 ]
   [ ! -s stderr.log ]
-  ! grep -q 'section MISSING' stdout.log
+  absent -q 'section MISSING' stdout.log
 }
 
 # ─── #248 / #247: scan errors are never "not found"; scanned values are data ───
@@ -966,7 +966,7 @@ SH
   init_ok
   grep -qF '`a[b/`' PROJECT.md
   run bash "$REPO_ROOT/scripts/gen-ai-context.sh" --check
-  ! grep -qF "Directory 'a[b/' not in Context Map" <<< "$output"
+  absent -qF "Directory 'a[b/' not in Context Map" <<< "$output"
 }
 # ─── #367: one chokepoint per defect family (I-SINK / I-READ / I-SAME) ───
 
@@ -986,6 +986,15 @@ no_raw_ctl() { # FILE
 # `! grep` in the middle of a test never fails it (errexit ignores a negated command); absent() does
 absent() { local rc=0; grep "$@" || rc=$?; [ "$rc" -eq 1 ]; }  # rc 2 (missing file/bad pattern) is a failure, not "absent"
 skip_root() { if [ "$(id -u)" = "0" ]; then skip "running as root — chmod 000 is still readable"; fi; }
+
+@test "X-ABS1: absent() fails on a grep error (rc 2) and passes only on no match (rc 1) (#400)" {
+  local rc
+  printf 'abc\n' > f
+  absent -q zzz f
+  rc=0; absent -q abc f || rc=$?; [ "$rc" -ne 0 ]
+  rc=0; absent -q x "$BATS_TEST_TMPDIR/nonexistent" 2>/dev/null || rc=$?; [ "$rc" -ne 0 ]
+  rc=0; absent -qE '(' f 2>/dev/null || rc=$?; [ "$rc" -ne 0 ]
+}
 
 @test "X-B1: dir name with LF + END marker is one Context Map row; END/BEGIN count 1" {
   mkdir -p $'d\n<!-- AUTO-GEN:END -->'
@@ -1815,7 +1824,7 @@ SH
   sect PROJECT.md | sed -n '/^## Exports$/,$p' > "$BATS_TEST_TMPDIR/after.exports"
   cmp "$BATS_TEST_TMPDIR/before.exports" "$BATS_TEST_TMPDIR/after.exports"
   grep -qF -- 'server.py' PROJECT.md
-  if grep -qF -- 'api.py:1:@app.get("/x")' PROJECT.md; then false; fi
+  absent -qF -- 'api.py:1:@app.get("/x")' PROJECT.md
 }
 
 @test "X-B73 K4: jq fails only on the .main read: Entry points kept, Exports regenerated normally" {
@@ -2098,8 +2107,8 @@ SH
   cmp "$BATS_TEST_TMPDIR/before.sect" "$BATS_TEST_TMPDIR/after.sect"
   # the sed shim saw the before/after reads (log non-empty) but never the stored block's begin..end range
   [ -s "$BATS_TEST_TMPDIR/shimsed18/log" ]
-  if grep -qF -- "${begin},${end}p" "$BATS_TEST_TMPDIR/shimsed18/log"; then
-    echo "the keep path read the stored block with sed (${begin},${end}p)" >&2
+  if ! absent -qF -- "${begin},${end}p" "$BATS_TEST_TMPDIR/shimsed18/log"; then
+    echo "the keep path read the stored block with sed (${begin},${end}p), or grep failed" >&2
     cat "$BATS_TEST_TMPDIR/shimsed18/log" >&2
     return 1
   fi
@@ -2157,6 +2166,7 @@ SH
 # outcome (any other awk status, a missing marker, rc 42 without a hit line, a hit line with rc 0)
 # returns 2 with a message on stderr — never reported as clean.
 x_l6_lint() {
+  [ "$#" -eq 1 ] || { echo "x_l6_lint: expected 1 path, got $#" >&2; return 2; }
   [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] || { echo "x_l6_lint: cannot read ${1:-<empty>}" >&2; return 2; }
   local allow rc out last body marker h hs
   rc=0
@@ -2301,6 +2311,11 @@ EOF
   [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "directory input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
   rc=0; err=$(x_l6_lint "$d/nope" 2>&1 >/dev/null) || rc=$?
   [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "missing input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  # exactly one path (I-ARGC, #426): extra paths are not silently ignored, and no path is rc 2
+  rc=0; err=$(x_l6_lint "$d/cont" "$d/bad1" 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "two paths not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  rc=0; err=$(x_l6_lint 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "no path not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
   # engine-failure and incomplete-verdict shims: every outcome without positive evidence is rc 2.
   # Contract: clean needs awk exit 0 + marker + no hit line; a hit needs exit 42 + marker + hit line.
   shim_rc2() { # NAME BODY-LINE [BODY-LINE...]: the shim prints these lines, then exits with $1
@@ -2362,6 +2377,102 @@ head -n 1 -- "$f"
 # cat "$f"
 ls -d -- "$@"
 EOF
+}
+
+# _first_dir fails closed (I-FD, #426). fd_shim_ls MODE: a PATH shim for ls in $BATS_TEST_TMPDIR/shimls;
+# only `ls` calls with -d among their args are faked (every other ls call execs the real one).
+# MODE eio: print an EIO message for each operand and exit 2; MODE empty: print nothing and exit 0;
+# MODE partial: print the first operand on stdout and exit 2 (a later operand failed).
+fd_shim_ls() {
+  local realls; realls=$(command -v ls); mkdir -p "$BATS_TEST_TMPDIR/shimls"
+  case "$1" in
+    partial) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && { for o in "$@"; do case "$o" in -*) ;; *) echo "$o"; exit 2 ;; esac; done; exit 2; }; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
+    eio) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && { for o in "$@"; do case "$o" in -*) ;; *) echo "ls: cannot access '"'"'$o'"'"': Input/output error" >&2 ;; esac; done; exit 2; }; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
+    empty) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && exit 0; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
+  esac
+  chmod +x "$BATS_TEST_TMPDIR/shimls/ls"
+}
+
+# fd_load: define _first_dir from the live script (and a log_warn stub printing W:<msg> on stderr) in this shell.
+fd_load() {
+  local src; src=$(sed -n '/^_first_dir() {/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh")
+  [ -n "$src" ] || { echo "_first_dir not found in the script" >&2; return 1; }
+  eval "$src"
+  log_warn() { echo "W:$1" >&2; }
+}
+
+@test "X-FD1: ls fails on an existing Context Map candidate under --init: exit non-zero, no PROJECT.md, named warning (#426)" {
+  mkdir -p src/routes; echo 'x=1' > src/routes/a.py
+  fd_shim_ls eio
+  run env PATH="$BATS_TEST_TMPDIR/shimls:$PATH" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -ne 0 ]
+  [ ! -e PROJECT.md ]
+  [[ "$output" == *"could not list src/routes"* ]]
+  [[ "$output" == *"PROJECT.md not changed"* ]]
+}
+
+@test "X-FD2: ls fails on an existing Context Map candidate under --update: exit non-zero, PROJECT.md byte-identical (#426)" {
+  mkdir -p src/routes; echo 'x=1' > src/routes/a.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  echo 'y=2' > src/b.py
+  fd_shim_ls eio
+  run env PATH="$BATS_TEST_TMPDIR/shimls:$PATH" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -ne 0 ]
+  cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  [[ "$output" == *"could not list src/routes"* ]]
+}
+
+@test "X-FD3: _first_dir with no existing candidate returns non-zero and prints nothing (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd3"; cd "$BATS_TEST_TMPDIR/fd3"
+  local rc=0 out
+  out=$(_first_dir nope1 nope2 2>/dev/null) || rc=$?
+  [ "$rc" -ne 0 ] || { echo "rc 0 with no candidate (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+}
+
+@test "X-FD4: _first_dir when ls exits 0 with empty output returns non-zero, prints nothing, warns (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd4/a"; cd "$BATS_TEST_TMPDIR/fd4"
+  fd_shim_ls empty
+  local rc=0 out err
+  out=$(PATH="$BATS_TEST_TMPDIR/shimls:$PATH" _first_dir a 2>"$BATS_TEST_TMPDIR/fd4.err") || rc=$?
+  err=$(cat "$BATS_TEST_TMPDIR/fd4.err")
+  [ "$rc" -ne 0 ] || { echo "rc 0 on empty ls output (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+  [ "$err" = "W:could not list a (exit 0 from ls -d)" ] || { echo "unexpected stderr: $err" >&2; return 1; }
+}
+
+@test "X-FD6: _first_dir when ls prints a path but exits 2 returns 2, prints nothing, warns (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd6/a" "$BATS_TEST_TMPDIR/fd6/b"; cd "$BATS_TEST_TMPDIR/fd6"
+  fd_shim_ls partial
+  local rc=0 out err
+  out=$(PATH="$BATS_TEST_TMPDIR/shimls:$PATH" _first_dir a b 2>"$BATS_TEST_TMPDIR/fd6.err") || rc=$?
+  err=$(cat "$BATS_TEST_TMPDIR/fd6.err")
+  [ "$rc" -eq 2 ] || { echo "rc $rc on partial ls output (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+  [ "$err" = "W:could not list a b (exit 2 from ls -d)" ] || { echo "unexpected stderr: $err" >&2; return 1; }
+}
+
+@test "X-FD5: a Context Map candidate that is a plain file or dangling symlink is skipped; the next directory is listed (#426)" {
+  echo x > routes
+  ln -s missing-target src/routes
+  mkdir -p src/api; echo 'x=1' > src/api/a.py
+  run GEN --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qF -- '| API/endpoints | `src/api/` |' PROJECT.md
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {

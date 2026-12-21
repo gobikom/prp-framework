@@ -402,12 +402,20 @@ detect_entry_points() {
 # Auto-detect: Context Map
 # ─────────────────────────────────────────────────
 # _first_dir DIR...: the first of the existing DIRs in `ls -d` order (what `ls -d ... | head -1`
-# printed, without a pipe: ls exits 1-2 when a candidate is missing, which is normal here).
+# printed). Only existing candidates reach ls, so any ls failure is real (EACCES/EIO/race): warn and
+# return non-zero — the caller's fd=$(…) then trips the ERR trap and PROJECT.md is not changed (#426).
 _first_dir() {
-    local out rc=0
-    out=$(ls -d -- "$@" 2>/dev/null) || rc=$?
-    [ "$rc" -le 2 ] || return "$rc"
-    printf '%s\n' "${out%%$'\n'*}"
+    local c out rc=0
+    local -a have=()
+    for c in "$@"; do if [ -d "$c" ]; then have+=("$c"); fi; done
+    [ "${#have[@]}" -gt 0 ] || return 1
+    out=$(ls -d -- "${have[@]}") || rc=$?
+    out=${out%%$'\n'*}
+    if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+        log_warn "could not list ${have[*]} (exit $rc from ls -d)"
+        return $(( rc ? rc : 1 ))
+    fi
+    printf '%s\n' "$out"
 }
 
 generate_context_map() {
