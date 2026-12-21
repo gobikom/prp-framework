@@ -2157,6 +2157,7 @@ SH
 # outcome (any other awk status, a missing marker, rc 42 without a hit line, a hit line with rc 0)
 # returns 2 with a message on stderr — never reported as clean.
 x_l6_lint() {
+  [ "$#" -eq 1 ] || { echo "x_l6_lint: expected 1 path, got $#" >&2; return 2; }
   [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] || { echo "x_l6_lint: cannot read ${1:-<empty>}" >&2; return 2; }
   local allow rc out last body marker h hs
   rc=0
@@ -2301,6 +2302,11 @@ EOF
   [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "directory input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
   rc=0; err=$(x_l6_lint "$d/nope" 2>&1 >/dev/null) || rc=$?
   [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "missing input not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  # exactly one path (I-ARGC, #426): extra paths are not silently ignored, and no path is rc 2
+  rc=0; err=$(x_l6_lint "$d/cont" "$d/bad1" 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "two paths not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
+  rc=0; err=$(x_l6_lint 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -eq 2 ] && [[ "$err" == x_l6_lint:* ]] || { echo "no path not rc 2 with stderr (rc=$rc, err=$err)" >&2; return 1; }
   # engine-failure and incomplete-verdict shims: every outcome without positive evidence is rc 2.
   # Contract: clean needs awk exit 0 + marker + no hit line; a hit needs exit 42 + marker + hit line.
   shim_rc2() { # NAME BODY-LINE [BODY-LINE...]: the shim prints these lines, then exits with $1
@@ -2362,6 +2368,86 @@ head -n 1 -- "$f"
 # cat "$f"
 ls -d -- "$@"
 EOF
+}
+
+# _first_dir fails closed (I-FD, #426). fd_shim_ls MODE: a PATH shim for ls in $BATS_TEST_TMPDIR/shimls;
+# only `ls` calls with -d among their args are faked (every other ls call execs the real one).
+# MODE eio: print an EIO message for each operand and exit 2; MODE empty: print nothing and exit 0.
+fd_shim_ls() {
+  local realls; realls=$(command -v ls); mkdir -p "$BATS_TEST_TMPDIR/shimls"
+  case "$1" in
+    eio) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && { for o in "$@"; do case "$o" in -*) ;; *) echo "ls: cannot access '"'"'$o'"'"': Input/output error" >&2 ;; esac; done; exit 2; }; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
+    empty) printf '%s\n' '#!/bin/sh' \
+      'for a in "$@"; do [ "$a" = -d ] && exit 0; done' \
+      "exec \"$realls\" \"\$@\"" > "$BATS_TEST_TMPDIR/shimls/ls" ;;
+  esac
+  chmod +x "$BATS_TEST_TMPDIR/shimls/ls"
+}
+
+# fd_load: define _first_dir from the live script (and a recording log_warn) in this shell.
+fd_load() {
+  local src; src=$(sed -n '/^_first_dir() {/,/^}/p' "$REPO_ROOT/scripts/gen-ai-context.sh")
+  [ -n "$src" ] || { echo "_first_dir not found in the script" >&2; return 1; }
+  eval "$src"
+  log_warn() { echo "W:$1" >&2; }
+}
+
+@test "X-FD1: ls fails on an existing Context Map candidate under --init: exit non-zero, no PROJECT.md, named warning (#426)" {
+  mkdir -p src/routes; echo 'x=1' > src/routes/a.py
+  fd_shim_ls eio
+  run env PATH="$BATS_TEST_TMPDIR/shimls:$PATH" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -ne 0 ]
+  [ ! -e PROJECT.md ]
+  [[ "$output" == *"could not list src/routes"* ]]
+  [[ "$output" == *"PROJECT.md not changed"* ]]
+}
+
+@test "X-FD2: ls fails on an existing Context Map candidate under --update: exit non-zero, PROJECT.md byte-identical (#426)" {
+  mkdir -p src/routes; echo 'x=1' > src/routes/a.py
+  run GEN --init
+  [ "$status" -eq 0 ]
+  cp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  echo 'y=2' > src/b.py
+  fd_shim_ls eio
+  run env PATH="$BATS_TEST_TMPDIR/shimls:$PATH" bash "$REPO_ROOT/scripts/gen-ai-context.sh" --update
+  echo "status=$status output=$output" >&2
+  [ "$status" -ne 0 ]
+  cmp PROJECT.md "$BATS_TEST_TMPDIR/before.md"
+  [[ "$output" == *"could not list src/routes"* ]]
+}
+
+@test "X-FD3: _first_dir with no existing candidate returns non-zero and prints nothing (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd3"; cd "$BATS_TEST_TMPDIR/fd3"
+  local rc=0 out
+  out=$(_first_dir nope1 nope2 2>/dev/null) || rc=$?
+  [ "$rc" -ne 0 ] || { echo "rc 0 with no candidate (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+}
+
+@test "X-FD4: _first_dir when ls exits 0 with empty output returns non-zero, prints nothing, warns (#426)" {
+  fd_load
+  mkdir -p "$BATS_TEST_TMPDIR/fd4/a"; cd "$BATS_TEST_TMPDIR/fd4"
+  fd_shim_ls empty
+  local rc=0 out err
+  out=$(PATH="$BATS_TEST_TMPDIR/shimls:$PATH" _first_dir a 2>"$BATS_TEST_TMPDIR/fd4.err") || rc=$?
+  err=$(cat "$BATS_TEST_TMPDIR/fd4.err")
+  [ "$rc" -ne 0 ] || { echo "rc 0 on empty ls output (out=$out)" >&2; return 1; }
+  [ -z "$out" ] || { echo "stdout not empty: $out" >&2; return 1; }
+  [ "$err" = "W:could not list a (exit 0 from ls -d)" ] || { echo "unexpected stderr: $err" >&2; return 1; }
+}
+
+@test "X-FD5: a Context Map candidate that is a plain file or dangling symlink is skipped; the next directory is listed (#426)" {
+  echo x > routes
+  ln -s missing-target src/routes
+  mkdir -p src/api; echo 'x=1' > src/api/a.py
+  run GEN --init
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  grep -qF -- '| API/endpoints | `src/api/` |' PROJECT.md
 }
 
 @test "X-L5: no other GEN_AI_CONTEXT_TEST variable is read by the script" {
