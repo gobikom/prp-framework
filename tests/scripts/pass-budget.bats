@@ -184,6 +184,15 @@ body() { printf 'Reviewed head: x\n\n### Could not verify\n%b\n\nGenerated-by: y
   [[ "$output" != *"re-run it once"* ]]
 }
 
+# pf#443: the prompt no longer invites a zero-count line, but the gate does not relax for one either.
+@test "check-body still voids a zero-count timebox line and a negated mention" {
+  for m in 'Pass timeboxed: 0 probe(s) not completed' 'Pass timeboxed does not apply' '0 probes timeboxed'; do
+    body "$m"
+    run bash "$P" check-body b.md
+    [ "$status" -eq 1 ] || { echo "posted: $m"; false; }
+  done
+}
+
 # The old escape hatch: a Follow-up issue link no longer makes a timeboxed body postable (SO#1508).
 @test "check-body refuses a timeboxed body even with a valid follow-up issue link" {
   for link in 'Follow-up: https://github.com/gobikom/prp-framework/issues/200' 'Follow-up: https://github.com/o/r/issues/5\r' \

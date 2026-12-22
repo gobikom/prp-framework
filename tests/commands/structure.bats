@@ -1045,3 +1045,17 @@ p3_pin() {
         refute_match -E -- "$pat" "$f"
     done < <(p3_all run-all)
 }
+
+# pf#443: every reviewer Pass-budget paragraph writes the timebox line only when a probe was cut,
+# and none still carries the old template sentence that invited `Pass timeboxed: 0`.
+@test "pf#443: every Pass budget paragraph carries the n>=1 guard and no bare timebox template" {
+    local f total guarded
+    while IFS= read -r f; do
+        total="$(grep -c '^Pass budget:' "$f" || true)"
+        guarded="$(grep '^Pass budget:' "$f" | grep -F 'Only if at least one probe printed PASS-TIMEBOXED' | grep -cF 'where n is 1 or more' || true)"
+        [ "$total" -ge 1 ] || { echo "no Pass budget paragraph in $f" >&2; return 1; }
+        [ "$guarded" -eq "$total" ] || { echo "$f: $guarded of $total Pass budget paragraphs guarded" >&2; return 1; }
+        refute_match -F -- 'When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing' "$f"
+        refute_match -F -- 'Do not write time-box, timebox or time box' "$f"
+    done < <(p3_all review-agents)
+}

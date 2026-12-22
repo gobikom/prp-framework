@@ -33,6 +33,9 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+### Fixed
+- `prp-review-agents` (#443): the 10 reviewer `Pass budget:` paragraphs no longer read like a template for a zero-count line. The `Pass timeboxed: <n> …` line is written only when at least one probe was cut (n is 1 or more); when none was, the report says nothing about the pass budget or the deadline. Before, passes wrote `Pass timeboxed: 0 probe(s) not completed` (or a sentence that it does not apply) and `check-body` voided them. `scripts/review/pass-budget.sh` is unchanged byte for byte: a zero-count or negated mention is still void. Adapters regenerated. Tests: pass-budget.bats "check-body still voids a zero-count timebox line and a negated mention", structure.bats "pf#443: every Pass budget paragraph …", l2-comments.bats pin now counts the new guard sentence.
+
 ## [3.0.5] — 2026-12-22
 
 ### Fixed

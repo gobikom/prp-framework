@@ -1435,7 +1435,7 @@ expect_full() { [ "$status" -eq 0 ]; [ "$(sed -n 1p .prp-output/reviews/pr-7-mod
   # runs per $ADAPTER through the matrix, and once here against the canonical prompt
   local f n
   for f in "$ADAPTER" "$ROOT/prompts/review-agents.md"; do
-    n="$(prompt_text "$f" | grep -c 'Do not write time-box, timebox or time box anywhere in your report')"
+    n="$(prompt_text "$f" | grep -c 'If no probe was cut, the report says nothing about the pass budget or the deadline')"
     [ "$n" -eq 10 ]
     if prompt_text "$f" | grep -q 'od -An -N4'; then
       echo "od -An -N4 still present in $f — Step A must call run-id.sh new, not draw inline" >&2
