@@ -103,6 +103,8 @@ else
       auth_dst=$(realpath -m -s -- "$AUTH_FILE") || { echo "error: cannot normalise $AUTH_FILE" >&2; exit 1; }
       if [[ -f "$AUTH_FILE" ]]; then
         _bind --ro-bind "$AUTH_FILE" "$auth_dst" || exit 1
+      elif [[ -e "$AUTH_FILE" ]]; then
+        echo "warning: auth file is not a regular file: $AUTH_FILE — pass runs without it" >&2
       else
         echo "warning: auth file not found: $AUTH_FILE — pass runs without it" >&2
       fi

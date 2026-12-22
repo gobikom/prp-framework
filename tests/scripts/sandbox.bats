@@ -677,6 +677,15 @@ _assert_binds_safe() {
   if _src_for "$HOME/.claude/none.json"; then false; fi
 }
 
+@test "#377 B9b: an --auth-file that is a directory warns 'not a regular file' and is not bound" {
+  _b0
+  mkdir -p "$HOME/.claude/adir"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --auth-file "$HOME/.claude/adir" -- claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"auth file is not a regular file: $HOME/.claude/adir"* ]]
+  if _src_for "$HOME/.claude/adir"; then false; fi
+}
+
 @test "#377 symlinked auth file: physical source, logical destination" {
   _b0; echo dummy > "$TEST_TMPDIR/real-creds"
   ln -s "$TEST_TMPDIR/real-creds" "$HOME/.claude/.credentials.json"

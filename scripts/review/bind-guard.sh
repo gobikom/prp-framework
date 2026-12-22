@@ -36,7 +36,11 @@ _src() {
     echo "error: bind source has a newline in its path; refusing" >&2; return 1
   fi
   # Sentinel keeps a trailing newline that $(...) would strip, so it is refused below.
-  s=$(realpath -e -- "$raw" 2>/dev/null && printf x) || { echo "error: bind source not found: $raw" >&2; return 1; }
+  # On failure, report realpath's own reason (ENOENT, EACCES, ELOOP, ...), not a blanket "not found".
+  s=$(realpath -e -- "$raw" 2>/dev/null && printf x) || {
+    local err; err=$(realpath -e -- "$raw" 2>&1 >/dev/null) || true
+    echo "error: cannot resolve bind source $raw: ${err##*: }" >&2; return 1
+  }
   s=${s%x}; s=${s%$'\n'}
   if [[ "$s" == *$'\n'* ]]; then
     echo "error: bind source $raw resolves to a path with a newline; refusing" >&2; return 1

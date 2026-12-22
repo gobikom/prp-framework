@@ -59,6 +59,16 @@ b"; do
   done
 }
 
+@test "BG-src: an unresolvable source reports realpath's reason, not a blanket 'not found'" {
+  run bash -c 'source "$1"; _src "$2"' _ "$GUARD" "$TEST_TMPDIR/missing"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot resolve bind source $TEST_TMPDIR/missing: No such file or directory"* ]]
+  ln -s loop "$TEST_TMPDIR/loop"
+  run bash -c 'source "$1"; _src "$2"' _ "$GUARD" "$TEST_TMPDIR/loop"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Too many levels of symbolic links"* ]]
+}
+
 @test "BG-src: a symlinked HOME is guarded by its physical path too" {
   mkdir -p "$TEST_TMPDIR/phys/h"
   run env HOME="$TEST_TMPDIR/link2" bash -c 'ln -s phys/h "$2"; source "$1"; _src "$3"' _ "$GUARD" "$TEST_TMPDIR/link2" "$TEST_TMPDIR/phys"
