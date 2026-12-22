@@ -136,10 +136,10 @@ Incremental Review Delta:
 
 **Skip this phase if** Phase 0 found an existing context file.
 
-First, before anything below writes into `.prp-output/reviews/`, refuse a reviewed tree that committed either directory as a symlink (D-NO-FOLLOW, prp-framework#373: every write would land wherever the link points). Phase 2.0 checks it again, since this phase can be skipped. If it prints FATAL, STOP: start no agent and post nothing. A symlinked parent of the repo itself is the user's own layout, which no PR can set, so it is out of scope. So is an untracked `.prp-output` symlink: that is the link `/prp:implement` and `/prp:run-all` make from their worktree to the main checkout's `.prp-output`, and it is followed as before.
+First, before anything below writes into `.prp-output/reviews/`, refuse a reviewed tree that committed either directory as a symlink (D-NO-FOLLOW, prp-framework#373: every write would land wherever the link points). Phase 2.0 checks it again, since this phase can be skipped. If it prints FATAL, STOP: start no agent and post nothing. A symlinked parent of the repo itself is the user's own layout, which no PR can set, so it is out of scope. So is an untracked `.prp-output` symlink: that is the link `/prp:implement` and `/prp:run-all` make from their worktree to the main checkout's `.prp-output`, and it is followed as before, even when the repository tracks files under `.prp-output/`. "Committed as a symlink" means the index entry at that exact path has mode 120000, compared without letter case (macOS folds case, so `.PRP-OUTPUT` is the same directory).
 
 ```bash
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 dlink && { echo "FATAL: .prp-output/reviews or .prp-output is a symlink in the reviewed tree — refusing to write review scratch through it, no agents started" >&2; exit 1; }
 echo "D-NO-FOLLOW: ok"
 ```
@@ -204,13 +204,14 @@ Also read:
 Run this before writing the file with the Write tool, which follows a symlink: it removes a symlink the PR committed at the context path or at any directory a slashed branch name puts under `.prp-output/reviews/` (`rm` removes the link, never its target).
 
 ```bash
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 dlink && { echo "FATAL: .prp-output/reviews or .prp-output is a symlink in the reviewed tree — refusing to write review scratch through it, no agents started" >&2; exit 1; }
 mkdir -p .prp-output/reviews
-BRANCH=$(git branch --show-current); P=".prp-output/reviews/pr-context-${BRANCH}.md"
-while [ "$P" != .prp-output/reviews ] && [ "$P" != . ]; do
+BRANCH=$(git branch --show-current); P=.prp-output/reviews; R="pr-context-${BRANCH}.md"
+while :; do   # top-down: a symlinked directory is removed before anything below it is tested, so no rm acts through it
+  C=${R%%/*}; P="$P/$C"
   [ -L "$P" ] && rm -f "$P"; [ -L "$P" ] && { echo "FATAL: cannot remove the symlink $P in the reviewed tree — no agents started" >&2; exit 1; }
-  P=$(dirname "$P")
+  [ "$C" = "$R" ] && break; R=${R#*/}
 done
 ```
 
@@ -505,7 +506,7 @@ If this block prints FATAL, STOP: start no agent and post nothing. To recover, s
 
 ```bash
 # D-NO-FOLLOW (prp-framework#373): no write into $D follows a symlink the reviewed tree committed. The directories are refused here, before mkdir or rm can follow them.
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 D=.prp-output/reviews; dlink && { echo "FATAL: $D or .prp-output is a symlink in the reviewed tree — refusing to write review scratch through it, no agents started" >&2; exit 1; }
 mkdir -p "$D" || { echo "FATAL: cannot create $D" >&2; exit 1; }
 rm -f "$D/pr-{NUMBER}-reviewed-head" "$D/pr-{NUMBER}-round" || { echo "FATAL: cannot clear an earlier round's head/round files" >&2; exit 1; }
@@ -658,7 +659,7 @@ The decision is saved to a file for Step A to pick up (same pattern as 2.0b's ti
 ```bash
 D=.prp-output/reviews
 # D-NO-FOLLOW (#373): each Bash call is a fresh shell, so the tree is checked again; a symlink is never written through
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 ERRF="$D/pr-{NUMBER}-tier.err"
 if dlink; then echo "WARNING: $D or .prp-output is a symlink in the reviewed tree — tool errors below are not saved" >&2; ERRF=/dev/null
 else [ -L "$ERRF" ] && rm -f "$ERRF"; [ -L "$ERRF" ] && { echo "WARNING: cannot remove the symlink $ERRF in the reviewed tree — tool errors below are not saved" >&2; ERRF=/dev/null; }; fi
@@ -729,7 +730,7 @@ REVIEWED_HEAD_SHA=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || REVIEWED_
 printf '%s' "$REVIEWED_HEAD_SHA" | grep -qxE '[0-9a-f]{40}' || { echo "FATAL: run Phase 2.0 first — no agents started" >&2; exit 1; }
 TIER=standard
 # D-NO-FOLLOW (#373): checked again in this fresh shell; a symlink is never written through
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 ERRF="$D/pr-{NUMBER}-tier.err"
 if dlink; then echo "WARNING: $D or .prp-output is a symlink in the reviewed tree — tool errors below are not saved" >&2; ERRF=/dev/null
 else [ -L "$ERRF" ] && rm -f "$ERRF"; [ -L "$ERRF" ] && { echo "WARNING: cannot remove the symlink $ERRF in the reviewed tree — tool errors below are not saved" >&2; ERRF=/dev/null; }; fi
@@ -1393,7 +1394,7 @@ Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with
 # run with bash: the comparison below uses process substitution
 D=.prp-output/reviews; ERRF="$D/pr-{NUMBER}-rounds.err"
 # D-NO-FOLLOW (#373): a symlink the reviewed tree committed is never written through (advisory, never FATAL)
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 if dlink; then echo "WARNING: $D or .prp-output is a symlink in the reviewed tree — pr-risk-tier errors are not saved" >&2; ERRF=/dev/null
 else
   mkdir -p "$D" 2>/dev/null || echo "WARNING: cannot create $D — the Round Check files below may be missing, so it will say check by hand" >&2
@@ -1550,7 +1551,7 @@ Save aggregated review to `.prp-output/reviews/pr-{NUMBER}-agents-review.md` bef
 Run this before the Write tool, which follows a symlink (D-NO-FOLLOW, #373). A regular `pr-{NUMBER}-agents-review.md` may be a tracked file and is kept; only a symlink is removed.
 
 ```bash
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 dlink && { echo "FATAL: .prp-output/reviews or .prp-output is a symlink in the reviewed tree — review not saved" >&2; exit 1; }
 mkdir -p .prp-output/reviews
 F=".prp-output/reviews/pr-{NUMBER}-agents-review.md"
@@ -1781,7 +1782,7 @@ The posting runs as **three separate steps**, because every shell starts fresh; 
 
 ```bash
 D=.prp-output/reviews
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 dlink && { echo "FATAL: $D or .prp-output is a symlink in the reviewed tree — no comments posted (D-NO-FOLLOW, #373)" >&2; exit 1; }
 rm -f "$D/pr-{NUMBER}-l2-run.env" "$D/pr-{NUMBER}-l2-run.env.used" "$D"/pr-{NUMBER}-l2-*-reviewer.md "$D/pr-{NUMBER}-l2-silent-failure-hunter.md"
 REVIEWED_HEAD_SHA=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || REVIEWED_HEAD_SHA=""
@@ -1965,7 +1966,7 @@ After publishing to GitHub, append one JSONL line to `.prp-output/reviews/review
 
 ```bash
 # Append (creates file if not exists); never through a symlink the reviewed tree committed (D-NO-FOLLOW, #373)
-dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -- "$p" 2>/dev/null) || return 0; [ -n "$T" ]; return; done; return 1; }   # a symlinked .prp-output or reviews that the reviewed tree tracks; an untracked one is the worktree link prp-implement/run-all make; git failing counts as tracked
+dlink() { local p T; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git ls-files -s -- ":(icase)$p" 2>&1) || { echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 && tolower($2) == tolower(p) { f = 1 } END { exit !f }'; return; done; return 1; }   # a symlinked .prp-output or reviews whose own index entry is a symlink (mode 120000, any letter case: macOS folds case); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git failing counts as tracked
 if dlink || [ -L .prp-output/reviews/review-metrics.jsonl ]; then
   echo "WARNING: .prp-output/reviews/review-metrics.jsonl or a directory above it is a symlink in the reviewed tree — review metrics not appended. Review results are saved." >&2
 else

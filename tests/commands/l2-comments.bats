@@ -1932,6 +1932,39 @@ nf_dir_link() { rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews; g
   [[ "$output" == *"(see .prp-output/reviews/pr-7-rounds.err)"* ]]
 }
 
+@test "D-NO-FOLLOW E6c: an untracked .prp-output symlink is followed even when files under .prp-output are tracked" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  mkdir -p .prp-output/plans; printf 'plan\n' > .prp-output/plans/a.md; git add -f .prp-output/plans/a.md; git commit -q -m plan
+  FAKE_HEAD=$(git rev-parse HEAD); export FAKE_HEAD
+  mkdir -p "$NF/d/reviews"; rm -rf .prp-output; ln -s "$NF/d" .prp-output   # the worktree link, not git-added
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  [ "$(cat "$NF/d/reviews/pr-7-reviewed-head")" = "$FAKE_HEAD" ]
+}
+
+@test "D-NO-FOLLOW E6d: a committed symlink whose name differs only in letter case is refused (macOS folds case)" {
+  phase20 > p20.sh; repo_here; nf_out
+  rm -rf .prp-output; ln -s "$NF/d" .prp-output
+  S=$(printf '%s' "$NF/d" | git hash-object -w --stdin); git update-index --add --cacheinfo "120000,$S,.PRP-OUTPUT"
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+@test "D-NO-FOLLOW E6e: git failing while dlink checks a symlink counts as tracked and names the cause" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews   # untracked: only the git failure makes it refused
+  mkdir -p gitfail; printf '#!/bin/sh\necho "git: boom" >&2\nexit 3\n' > gitfail/git; chmod +x gitfail/git
+  PATH="$PWD/gitfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"WARNING: cannot check whether .prp-output/reviews is tracked (git ls-files failed: git: boom)"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
 @test "D-NO-FOLLOW E7: a dangling tier.err symlink is removed and a regular file is written, never its target" {
   phase20 > p20.sh; repo_here; nf_out
   ln -s "$NF/ghost" .prp-output/reviews/pr-7-tier.err
@@ -2024,8 +2057,9 @@ nf_dir_link() { rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews; g
   nf_kept
   git checkout -q -b fix/x
   ln -s "$NF/d" .prp-output/reviews/pr-context-fix
+  ln -s "$NF/sentinel" "$NF/d/x.md"   # a bottom-up walk would rm this through the directory link
   run bash ctx.sh
   [ "$status" -eq 0 ]
   [ ! -L .prp-output/reviews/pr-context-fix ]
-  [ -z "$(ls -A "$NF/d")" ]
+  [ -L "$NF/d/x.md" ] && [ "$(ls -A "$NF/d")" = x.md ]
 }
