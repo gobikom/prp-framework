@@ -33,6 +33,8 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [3.0.5] — 2026-12-22
+
 ### Fixed
 - `scripts/review/sandbox.sh` (#377): every host path bound into the review sandbox now goes through `_bind` (new `scripts/review/bind-guard.sh`), which binds the physical `realpath -e` source and refuses `/`, `$HOME` and any ancestor of the physical or logical HOME; `_audit_binds` re-checks the whole bwrap argv before exec and fails closed on an unknown flag. The PATH entry and hop walk use the physical bin dir. An empty, relative or `/` HOME is refused; `--extra-ro-bind` dst must have no `.`, `..` or empty component and now works with a trailing-slash HOME. A relative or symlinked `--auth-file` binds its physical source at its logical path; a missing one prints a warning instead of being dropped silently. A symlinked bundle is bound at its physical path, and a symlinked PATH dir now works instead of failing closed. A bind source that cannot be resolved reports realpath's reason (for example permission denied), and an `--auth-file` that exists but is not a regular file says so. Tests `#377 B1`–`B14`, `tests/scripts/bind-guard.bats`.
 - `scripts/gen-ai-context.sh` (#417): `--check` no longer prints a false `ERROR: a command failed` when the AUTO-GEN block has no backticked `dir/` entry (grep exit 1 in the reverse scan is "no match"; exit 2 or more prints the ERROR line once; `--check`'s exit code is unchanged). A markerless `--init` template now ends with the "✅ Created PROJECT.md" line instead of the `--update` "Skipping update" line. Tests T-417a/b/c.
