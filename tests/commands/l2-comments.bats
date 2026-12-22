@@ -1965,7 +1965,7 @@ nf_dir_link() { rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews; g
   [ -z "$(ls -A "$NF/d")" ]
 }
 
-# E6f-E6j (D-NO-FOLLOW v2): dlink checks EVERY symlinked component. An untracked .prp-output worktree
+# E6f-E6l (D-NO-FOLLOW v2/v2.1): dlink checks EVERY symlinked component. An untracked .prp-output worktree
 # link must not hide a reviews symlink beneath it that the index records as a symlink.
 nf_nested() { mkdir -p "$NF/e"; rm -rf .prp-output; ln -s "$NF/d" .prp-output; ln -s "$NF/e" "$NF/d/reviews"; }   # .prp-output -> d (untracked), d/reviews -> e
 nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); git update-index --add --cacheinfo "120000,$S,$1"; }   # index-only symlink entry
@@ -2018,6 +2018,34 @@ nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); 
   one=$(grep -o 'dlink() {.*return 1; }' "$ADAPTER" | head -n1)
   [ -n "$one" ]
   [ "$(grep -cF -- "$one" "$ADAPTER")" -eq "$n" ]
+}
+
+# E6k-E6l (D-NO-FOLLOW v2.1): only an exact "untracked" verdict from awk lets dlink move on.
+# The awk stub misbehaves only for dlink's call (its program holds 120000); every other awk call is real.
+nf_awkstub() { local real; real=$(command -v awk); mkdir -p awkfail
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *120000*) %s;; esac; done\nexec %q "$@"\n' "$1" "$real" > awkfail/awk
+  chmod +x awkfail/awk; }
+
+@test "D-NO-FOLLOW E6k: awk failing with no output counts as tracked" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested   # no index entry: only the awk failure makes it refused
+  nf_awkstub 'cat >/dev/null; exit 2'
+  PATH="$PWD/awkfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"awk gave no verdict"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6l: an unexpected awk verdict counts as tracked" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested
+  nf_awkstub 'cat >/dev/null; echo untrack; exit 0'
+  PATH="$PWD/awkfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"awk gave no verdict"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
 }
 
 @test "D-NO-FOLLOW E7:a dangling tier.err symlink is removed and a regular file is written, never its target" {
