@@ -755,3 +755,24 @@ b" -- claude
   _assert_binds_safe
   [ "$(_src_for /etc/resolv.conf)" = "$(realpath -e /etc/resolv.conf)" ]
 }
+
+@test "I4-chain: covered hop whose .. passes through an unmounted directory is refused before bwrap (B21e, #380)" {
+  _b0; rm -f -- "$HOST/pathbin/claude"
+  mkdir -p "$HOST/outside/real"
+  ln -s "$HOST/outside/real/../../prefix/lib/node_modules/fake/bin/claude.sh" "$HOST/pathbin/claude"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "error: claude symlink hop $HOST/pathbin/claude "*"passes through $HOST/outside/real, which is not mounted in the sandbox" ]]
+  [ ! -e "$BWRAP_ARGV" ]
+}
+
+@test "I4-chain: covered hop whose .. passes through a recreated hop's parent still runs (B21h, #380)" {
+  _chain_host
+  ln -s "$HOST/stage/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude" "$HOST/stage/bin/claude"
+  ln -s "$HOST/stage/bin/../../prefix/lib/node_modules/fake/bin/claude.sh" "$PKG/claude"
+  _chain_run claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
