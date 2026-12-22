@@ -316,3 +316,128 @@ P
   local b14_symptom='`[ "$output" = "$PKG/claude.sh'
   [[ "$output" == *"not ok"*"HOPS-B14: a hop under a name-prefix sibling"*"$b14_symptom"* ]]
 }
+
+# --- #380: I-a (the directory before each .. of a kept target exists in the sandbox) ---
+# _walk_unmerged <override> <bin_path> <bin_dir> <pkg_root> [dest...]: _walk with a function
+# override evaluated after sourcing (B22 only); _walk itself is unchanged.
+_walk_unmerged() {
+  local ov="$1" bp="$2" bd="$3" pr="$4"; shift 4
+  run bash -c 'source "$1"; eval "$2"; shift 2; walk_harness_hops claude "$@"' _ "$HOPS" "$ov" "$bp" "$bd" "$pr" -- "$@"
+}
+
+@test "HOPS-B21: covered hop whose .. passes through an unmounted directory is refused (was a late 127)" {
+  mkdir -p "$HOST/outside/real"
+  ln -s "$HOST/outside/real/../../prefix/lib/node_modules/fake/bin/claude.sh" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [ "$output" = "error: claude symlink hop $HOST/pathbin/claude targets $HOST/outside/real/../../prefix/lib/node_modules/fake/bin/claude.sh, whose path passes through $HOST/outside/real, which is not mounted in the sandbox" ]
+}
+
+@test "HOPS-B21a: covered relative hop whose .. stays under bin_dir and pkg_root is accepted" {
+  mkdir -p "$PKGROOT/fake/sub"
+  ln -s ../prefix/lib/node_modules/fake/sub/../bin/claude.sh "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "HOPS-B21b: a .. prefix that is an ancestor of a dest is accepted; without the dest it is refused" {
+  mkdir -p "$HOST/anc/child"
+  ln -s "$HOST/anc/../prefix/lib/node_modules/fake/bin/claude.sh" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle "$HOST/anc/child"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"passes through $HOST/anc, which is not mounted in the sandbox"* ]]
+}
+
+@test "HOPS-B21c: a .. prefix under or equal to a dest is accepted; without the dest it is refused" {
+  mkdir -p "$HOST/dd/sub"
+  ln -s "$HOST/dd/sub/../../prefix/lib/node_modules/fake/bin/claude.sh" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle "$HOST/dd"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"passes through $HOST/dd/sub, which is not mounted in the sandbox"* ]]
+}
+
+@test "HOPS-B21d: several .. components with // and /. — the first unmounted prefix is named" {
+  mkdir -p "$HOST/outside/real"
+  ln -s "$PKGROOT/fake/./..//..//../../outside/real/./../../prefix/lib/node_modules/fake/bin/claude.sh" "$HOST/pathbin/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == *"whose path passes through $HOST/outside/real, which is not mounted in the sandbox" ]]
+}
+
+@test "HOPS-B21h: a .. prefix that is an ancestor of a recreated hop location is accepted" {
+  # pathbin/claude -> stage/X/bin/claude (uncovered, recreated) -> $PKG/claude (covered), whose
+  # target passes through stage/X/.. : bwrap creates stage/X as the recreated link's parent.
+  ln -s "$HOST/stage/X/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude" "$HOST/stage/X/bin/claude"
+  ln -s "$HOST/stage/X/../../prefix/lib/node_modules/fake/bin/claude.sh" "$PKG/claude"
+  _walk "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PKG/claude
+$HOST/stage/X/bin/claude" ]
+}
+
+@test "HOPS-B22: covered-hop mismatch on an unmerged /usr names the cause and both paths; merged keeps the old text" {
+  mkdir -p "$HOST/stage/v1/bin"
+  ln -s v1 "$HOST/stage/current"
+  ln -s "$HOST/stage/current/bin/claude" "$HOST/pathbin/claude"
+  ln -s "$PKG/claude.sh" "$HOST/stage/v1/bin/claude"
+  _walk_unmerged '_hop_usr_unmerged() { echo /bin; }' "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [ "$output" = "error: claude symlink hop $HOST/pathbin/claude targets $HOST/stage/current/bin/claude: the sandbox sees $HOST/stage/current/bin/claude but the host file is $HOST/stage/v1/bin/claude (host /bin is not merged into /usr); not mounted" ]
+  _walk_unmerged '_hop_usr_unmerged() { return 1; }' "$HOST/pathbin/claude" "$HOST/pathbin" "$PKGROOT" /bundle
+  [ "$status" -eq 1 ]
+  [ "$output" = "error: claude symlink hop $HOST/pathbin/claude targets $HOST/stage/current/bin/claude, which resolves differently inside the sandbox (symlinked directory or .. in path); not mounted" ]
+}
+
+@test "HOPS-B22u: _hop_usr_unmerged table against a fake root (dir, merged link, foreign link, unmapped)" {
+  local r="$HOST/root"; mkdir -p "$r/bin" "$r/usr/lib" "$r/other"
+  ln -s usr/lib "$r/lib"
+  run bash -c 'source "$1"; _hop_usr_unmerged /bin/x "$2"' _ "$HOPS" "$r"
+  [ "$status" -eq 0 ]
+  [ "$output" = /bin ]
+  run bash -c 'source "$1"; _hop_usr_unmerged /lib/x "$2"' _ "$HOPS" "$r"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  rm -- "$r/lib"; ln -s other "$r/lib"
+  run bash -c 'source "$1"; _hop_usr_unmerged /lib/x/y "$2"' _ "$HOPS" "$r"
+  [ "$status" -eq 0 ]
+  [ "$output" = /lib ]
+  # /lib64 is mapped (and so can be unmerged) only when the host has /usr/lib64.
+  run bash -c 'source "$1"; _hop_usr_unmerged /lib64/x "$2"' _ "$HOPS" "$r"
+  if [ -d /usr/lib64 ]; then [ "$status" -eq 0 ]; [ "$output" = /lib64 ]
+  else [ "$status" -eq 1 ]; [ -z "$output" ]; fi
+  local p
+  for p in /opt/x /binx/y /usr/bin/x; do
+    run bash -c 'source "$1"; _hop_usr_unmerged "$2" "$3"' _ "$HOPS" "$p" "$r"
+    [ "$status" -eq 1 ] || { echo "want 1 for $p"; return 1; }
+  done
+  # The real host: merged /bin (CI runners) is not reported.
+  if [ -L /bin ] && [ "$(readlink -f /bin)" = /usr/bin ]; then
+    run bash -c 'source "$1"; _hop_usr_unmerged /bin/x' _ "$HOPS"
+    [ "$status" -eq 1 ]
+  fi
+}
+
+@test "HOPS-B21m: a mutant without the I-a check accepts B21 (B21 is load-bearing)" {
+  local m="$TEST_TMPDIR/mut"; mkdir -p "$m"
+  cp "$REPO_ROOT/scripts/review/harness-hops.sh" "$m/harness-hops.sh"
+  python3 - "$m/harness-hops.sh" <<'P'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s2=re.sub(r'(?s)_hop_mounted\(\) \{.*?\n\}\n', '_hop_mounted() { return 0; }\n', s, count=1)
+assert s2!=s; open(p,'w').write(s2)
+P
+  run env PRP_TEST_HOPS="$m/harness-hops.sh" bats -f 'HOPS-B21: ' "$REPO_ROOT/tests/scripts/harness-hops.bats"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not ok 1 HOPS-B21: covered hop whose .. passes through an unmounted directory"* ]]
+  [[ "$output" == *'[ "$status" -eq 1 ]'* ]]
+}
