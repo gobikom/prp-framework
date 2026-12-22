@@ -200,12 +200,12 @@ teardown() {
 }
 
 @test "I4b: adapter fails closed on unknown --pass name" {
-  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude"
+  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude" "$TEST_TMPDIR/bundle"
   echo "dummy" > "$TEST_TMPDIR/.claude/.credentials.json"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_TMPDIR/stub-bin/claude"
   chmod +x "$TEST_TMPDIR/stub-bin/claude"
   run env PATH="$TEST_TMPDIR/stub-bin:$PATH" HOME="$TEST_TMPDIR" \
-    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviwer-typo --bundle "$TEST_TMPDIR" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
+    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviwer-typo --bundle "$TEST_TMPDIR/bundle" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
   [ "$status" -eq 1 ]
   [[ "$output" == *"no agent definition"* ]]
   [[ "$output" == *"code-reviewer"* ]]
@@ -284,12 +284,12 @@ assert not bad, f'single-slash absolute pattern: {bad}'
 
 # --- I2: stderr credential scan ---
 @test "I2: stderr with fake sk-ant → withheld" {
-  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude"
+  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude" "$TEST_TMPDIR/bundle"
   echo "dummy" > "$TEST_TMPDIR/.claude/.credentials.json"
   printf '#!/usr/bin/env bash\necho "sk-ant-FAKE-NOT-REAL" >&2; exit 1\n' > "$TEST_TMPDIR/stub-bin/claude"
   chmod +x "$TEST_TMPDIR/stub-bin/claude"
   run env PATH="$TEST_TMPDIR/stub-bin:$PATH" HOME="$TEST_TMPDIR" \
-    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
+    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR/bundle" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
   [ "$status" -ne 0 ]
   [[ "$output" == *"withheld"* ]] || [[ "$output" == *"credential"* ]]
   [[ "$output" != *"sk-ant-FAKE-NOT-REAL"* ]]
@@ -297,12 +297,12 @@ assert not bad, f'single-slash absolute pattern: {bad}'
 
 # --- I3: scan before copy, cleanup on leak ---
 @test "I3: credential in output → all files cleaned" {
-  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude"
+  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude" "$TEST_TMPDIR/bundle"
   echo "dummy" > "$TEST_TMPDIR/.claude/.credentials.json"
   printf '#!/usr/bin/env bash\necho "sk-ant-FAKE-LEAK"; exit 0\n' > "$TEST_TMPDIR/stub-bin/claude"
   chmod +x "$TEST_TMPDIR/stub-bin/claude"
   run env PATH="$TEST_TMPDIR/stub-bin:$PATH" HOME="$TEST_TMPDIR" \
-    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --events-out "$TEST_TMPDIR/ev.jsonl" --timeout 5
+    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR/bundle" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --events-out "$TEST_TMPDIR/ev.jsonl" --timeout 5
   [ "$status" -ne 0 ]
   [ ! -f "$TEST_TMPDIR/out/pass.json" ]
   [ ! -f "$TEST_TMPDIR/out/raw-output.json" ]
@@ -312,12 +312,12 @@ assert not bad, f'single-slash absolute pattern: {bad}'
 
 # --- Adapter happy path: extraction + events-out copy ---
 @test "I4b: adapter happy path extracts structured_output to pass.json" {
-  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude"
+  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude" "$TEST_TMPDIR/bundle"
   echo "dummy" > "$TEST_TMPDIR/.claude/.credentials.json"
   printf '#!/usr/bin/env bash\ncat <<"EOF"\n{"structured_output":{"findings":[{"id":"f1","severity":"Low","title":"t"}],"reviewed_head":"x","pass":"code-reviewer","complete":true}}\nEOF\nexit 0\n' > "$TEST_TMPDIR/stub-bin/claude"
   chmod +x "$TEST_TMPDIR/stub-bin/claude"
   run env PATH="$TEST_TMPDIR/stub-bin:$PATH" HOME="$TEST_TMPDIR" \
-    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --events-out "$TEST_TMPDIR/ev.jsonl" --timeout 5
+    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR/bundle" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --events-out "$TEST_TMPDIR/ev.jsonl" --timeout 5
   [ "$status" -eq 0 ]
   [ -f "$TEST_TMPDIR/out/pass.json" ]
   grep -q '"findings"' "$TEST_TMPDIR/out/pass.json"
@@ -328,14 +328,14 @@ assert not bad, f'single-slash absolute pattern: {bad}'
 
 # --- Adapter final backstop: escaped credential decoded only in pass.json ---
 @test "I4b: adapter final pass.json scan catches escaped credential" {
-  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude"
+  mkdir -p "$TEST_TMPDIR/stub-bin" "$TEST_TMPDIR/out" "$TEST_TMPDIR/.claude" "$TEST_TMPDIR/bundle"
   echo "dummy" > "$TEST_TMPDIR/.claude/.credentials.json"
   # ghp_... : the raw-output scan sees no literal 'ghp_', but json.loads
   # decodes _ to '_' in pass.json — the final scan must fail closed there.
   printf '#!/usr/bin/env bash\ncat <<"EOF"\n{"structured_output":{"findings":[],"note":"ghp\\u005fFAKE0123456789abcdef"}}\nEOF\nexit 0\n' > "$TEST_TMPDIR/stub-bin/claude"
   chmod +x "$TEST_TMPDIR/stub-bin/claude"
   run env PATH="$TEST_TMPDIR/stub-bin:$PATH" HOME="$TEST_TMPDIR" \
-    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
+    bash "$REPO_ROOT/scripts/review/adapters/claude-code.sh" --pass code-reviewer --bundle "$TEST_TMPDIR/bundle" --schema "$REPO_ROOT/schemas/review-findings.schema.json" --out "$TEST_TMPDIR/out" --timeout 5
   [ "$status" -ne 0 ]
   [ ! -f "$TEST_TMPDIR/out/pass.json" ]
   [ ! -f "$TEST_TMPDIR/out/raw-output.json" ]
@@ -450,16 +450,20 @@ _chain_refused() {
   _chain_refused
   [[ "$output" == *"resolves differently inside the sandbox"* ]]
 }
-@test "I4-chain: bin_dir via symlinked directory with relative first hop fails closed (B11)" {
+# Flipped by #377 (less strict): bin_dir is now the physical dir, so the relative first hop
+# resolves inside the sandbox to the same file the host's readlink -f gives.
+@test "I4-chain: bin_dir via symlinked directory with relative first hop runs the physical target (B11, #377)" {
   _chain_host
   mkdir -p "$HOST/a/b/bin" "$HOST/a/b/lib/node_modules/fake/bin" "$HOST/lib/node_modules/fake/bin"
-  cp "$PKG/claude.sh" "$HOST/a/b/lib/node_modules/fake/bin/claude.sh"
-  cp "$PKG/claude.sh" "$HOST/lib/node_modules/fake/bin/claude.sh"
+  printf '#!/usr/bin/env bash\necho PHYSICAL-OK\n' > "$HOST/a/b/lib/node_modules/fake/bin/claude.sh"
+  printf '#!/usr/bin/env bash\necho LOGICAL-WRONG\n' > "$HOST/lib/node_modules/fake/bin/claude.sh"
+  chmod +x "$HOST/a/b/lib/node_modules/fake/bin/claude.sh" "$HOST/lib/node_modules/fake/bin/claude.sh"
   ln -s ../lib/node_modules/fake/bin/claude.sh "$HOST/a/b/bin/claude"
   ln -s a/b/bin "$HOST/linkbin"
+  [ "$(readlink -f "$HOST/linkbin/claude")" = "$HOST/a/b/lib/node_modules/fake/bin/claude.sh" ]
   run env PATH="$HOST/linkbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
-  _chain_refused
-  [[ "$output" == *"resolves differently inside the sandbox"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *PHYSICAL-OK* ]]
 }
 @test "I4-chain: hop colliding with an --extra-ro-bind destination is refused (B8)" {
   _chain_host
@@ -524,4 +528,230 @@ _chain_refused() {
       [[ -L "$BUNDLE/.mcp-config.json" ]] || { echo "symlink: shipped link removed"; false; }
     fi
   done
+}
+
+# --- #377 BIND-SRC-SAFE: every bwrap bind source is physical, not /, not HOME or an ancestor ---
+# Fixture: fake harness on $HOST/pathbin, HOME=$TEST_TMPDIR/home, and a stub bwrap first on PATH
+# that writes its argv NUL-separated to $BWRAP_ARGV (one element per path, newlines kept).
+_b0() {
+  _chain_host
+  ln -s ../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/pathbin/claude"
+  P="$(cd "$TEST_TMPDIR" && pwd -P)"
+  export HOME="$TEST_TMPDIR/home" BWRAP_ARGV="$TEST_TMPDIR/argv"
+  mkdir -p "$HOME/.claude" "$TEST_TMPDIR/stub0"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\0" "$@" > "$BWRAP_ARGV"\n' > "$TEST_TMPDIR/stub0/bwrap"
+  chmod +x "$TEST_TMPDIR/stub0/bwrap"
+}
+# _run0 [PATH-prefix] -- <sandbox args>: run sandbox.sh under the stub; removes stale argv first.
+_run0() {
+  local pre="$HOST/pathbin"; [[ "$1" != -- ]] && { pre="$1"; shift; }; shift
+  rm -f -- "$BWRAP_ARGV"
+  run env PATH="$TEST_TMPDIR/stub0:$pre:$PATH" "$SANDBOX" "$@"
+}
+_argv0() { ARGV=(); mapfile -d '' -t ARGV < "$BWRAP_ARGV"; }
+# _src_for <dst>: the source bound at <dst> in the stub's argv.
+_src_for() {
+  local i; _argv0
+  for ((i=0; i+2<${#ARGV[@]}; i++)); do
+    [[ "${ARGV[i]}" == --ro-bind || "${ARGV[i]}" == --bind ]] && [[ "${ARGV[i+2]}" == "$1" ]] && { printf '%s' "${ARGV[i+1]}"; return 0; }
+  done
+  return 1
+}
+# Parses every --ro-bind/--bind/--ro-bind-try triple and checks clauses (a)-(c) for its source.
+_assert_binds_safe() {
+  local i s r h n=0; _argv0
+  h="$HOME"; while [[ "$h" == */ ]]; do h=${h%/}; done
+  local hp; hp="$(realpath -m -- "$h")"
+  for ((i=0; i<${#ARGV[@]}; i++)); do
+    case "${ARGV[i]}" in --ro-bind|--bind|--ro-bind-try)
+      s="${ARGV[i+1]}"; n=$((n+1))
+      r="$(realpath -e -- "$s")" || { echo "(a) missing source: $s"; return 1; }
+      [ "$r" = "$s" ] || { echo "(a) not physical: $s -> $r"; return 1; }
+      [ "$s" != / ] || { echo "(b) binds /"; return 1; }
+      [[ "$h/" != "$s/"* && "$hp/" != "$s/"* ]] || { echo "(c) HOME or ancestor: $s"; return 1; }
+      i=$((i+2)) ;;
+    esac
+  done
+  [ "$n" -gt 0 ]
+}
+
+@test "#377 B1 (c): a PATH dir that resolves to \$HOME is refused before bwrap" {
+  _b0; mkdir -p "$HOME/sub"; cp "$PKG/claude.sh" "$HOME/claude"
+  _run0 "$HOME/sub/.." -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refusing to bind \$HOME or an ancestor"* ]]
+  [ ! -e "$BWRAP_ARGV" ]
+}
+
+@test "#377 B2 (d): a symlinked PATH dir binds the physical dir; PATH and the hop walk use it" {
+  _b0; mkdir -p "$HOST/R/bin"
+  ln -s ../../prefix/lib/node_modules/fake/bin/claude.sh "$HOST/R/bin/claude"
+  ln -s R/bin "$HOST/L"
+  _run0 "$HOST/L" -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for "$HOST/R/bin")" = "$HOST/R/bin" ]
+  local i path=""; _argv0
+  for ((i=0; i+2<${#ARGV[@]}; i++)); do
+    [[ "${ARGV[i]}" == --setenv && "${ARGV[i+1]}" == PATH ]] && path="${ARGV[i+2]}"
+  done
+  [[ "$path" == "$HOST/R/bin:"* ]]
+  # The hop walk got R/bin/claude: its relative target resolves lexically == physically there
+  # (from L it does not, and the walk refuses "resolves differently"); no L path in the argv.
+  [[ "$output" != *"resolves differently"* ]]
+  for ((i=0; i<${#ARGV[@]}; i++)); do [[ "${ARGV[i]}" != "$HOST/L"* ]] || { echo "logical: ${ARGV[i]}"; return 1; }; done
+}
+
+@test "#377 B3 (a): a bundle given through a symlinked dir binds its physical path (pass and probe)" {
+  _b0; ln -s bundle "$TEST_TMPDIR/blink"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/blink" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for /bundle)" = "$P/bundle" ]
+  _run0 -- --probe --bundle "$TEST_TMPDIR/blink" -- true
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for /work)" = "$P/bundle" ]
+}
+
+@test "#377 B4 (b)(c): a bundle that is or resolves to \$HOME, an ancestor, or / is refused" {
+  _b0; ln -s "$HOME" "$TEST_TMPDIR/hl"
+  local b; for b in "$HOME" "$TEST_TMPDIR/hl" "$TEST_TMPDIR" /; do
+    _run0 -- --harness claude-code --bundle "$b" -- claude
+    [ "$status" -eq 1 ] || { echo "accepted bundle $b"; false; }
+    [[ "$output" == *"refusing to bind"* ]]
+    [ ! -e "$BWRAP_ARGV" ]
+    _run0 -- --probe --bundle "$b" -- true
+    [ "$status" -eq 1 ] || { echo "probe accepted bundle $b"; false; }
+  done
+}
+
+@test "#377 B5: an empty HOME is refused" {
+  _b0; export HOME=""
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"HOME must be a non-empty absolute path"* ]]
+  [ ! -e "$BWRAP_ARGV" ]
+}
+
+@test "#377 HOME=/ is refused" {
+  _b0; export HOME=/
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"HOME must not be /"* ]]
+  [ ! -e "$BWRAP_ARGV" ]
+}
+
+@test "#377 B6: a trailing-slash HOME accepts an --extra-ro-bind dst under .claude" {
+  _b0; mkdir -p "$TEST_TMPDIR/x"
+  HOME="$HOME/" _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" \
+    --extra-ro-bind "$TEST_TMPDIR/x:$TEST_TMPDIR/home/.claude/agents" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for "$TEST_TMPDIR/home/.claude/agents")" = "$P/x" ]
+}
+
+@test "#377 B7: an --extra-ro-bind dst with a ., .. or empty component is refused" {
+  _b0; mkdir -p "$TEST_TMPDIR/x"
+  local d; for d in "$HOME/.claude/../.ssh" "$HOME/.claude/./x" "$HOME/.claude//x" "$HOME/.claude/"; do
+    _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$TEST_TMPDIR/x:$d" -- claude
+    [ "$status" -eq 1 ] || { echo "accepted dst $d"; false; }
+    [[ "$output" == *"--extra-ro-bind dst"* ]]
+  done
+}
+
+@test "#377 B8: a relative --auth-file binds its physical absolute path" {
+  _b0; echo dummy > "$TEST_TMPDIR/creds.json"
+  cd "$TEST_TMPDIR"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --auth-file creds.json -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for "$P/creds.json")" = "$P/creds.json" ]
+}
+
+@test "#377 B9: a missing --auth-file warns on stderr and the pass continues without it" {
+  _b0
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --auth-file "$HOME/.claude/none.json" -- claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"auth file not found: $HOME/.claude/none.json"* ]]
+  if _src_for "$HOME/.claude/none.json"; then false; fi
+}
+
+@test "#377 B9b: an --auth-file that is a directory warns 'not a regular file' and is not bound" {
+  _b0
+  mkdir -p "$HOME/.claude/adir"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --auth-file "$HOME/.claude/adir" -- claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"auth file is not a regular file: $HOME/.claude/adir"* ]]
+  if _src_for "$HOME/.claude/adir"; then false; fi
+}
+
+@test "#377 symlinked auth file: physical source, logical destination" {
+  _b0; echo dummy > "$TEST_TMPDIR/real-creds"
+  ln -s "$TEST_TMPDIR/real-creds" "$HOME/.claude/.credentials.json"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --auth-file "$HOME/.claude/.credentials.json" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for "$HOME/.claude/.credentials.json")" = "$P/real-creds" ]
+}
+
+@test "#377 B10: an --extra-ro-bind src that is \$HOME or a symlink to it is refused" {
+  _b0; ln -s "$HOME" "$TEST_TMPDIR/hl"
+  local s; for s in "$HOME" "$TEST_TMPDIR/hl"; do
+    _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" --extra-ro-bind "$s:$HOME/.claude/agents" -- claude
+    [ "$status" -eq 1 ] || { echo "accepted src $s"; false; }
+    [[ "$output" == *"refusing to bind \$HOME or an ancestor"* ]]
+  done
+}
+
+@test "#377 B11: a symlinked --extra-ro-bind file binds its physical path" {
+  _b0; echo x > "$TEST_TMPDIR/agent.md"; ln -s agent.md "$TEST_TMPDIR/agent-link.md"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" \
+    --extra-ro-bind "$TEST_TMPDIR/agent-link.md:$HOME/.claude/agents/a.md" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for "$HOME/.claude/agents/a.md")" = "$P/agent.md" ]
+}
+
+@test "#377 B12: a package root that resolves to \$HOME is refused" {
+  _b0; cp "$PKG/claude.sh" "$HOME/claude"; mkdir -p "$HOME/bin"; ln -s ../claude "$HOME/bin/claude"
+  _run0 "$HOME/bin" -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"refusing to bind \$HOME or an ancestor"* ]]
+  [ ! -e "$BWRAP_ARGV" ]
+}
+
+@test "#377 B13: the goko layout (npm-global bin -> staged package under HOME) still runs" {
+  _b0
+  local g="$HOME/.local/share/claude-update/stage/9.9.9/lib/node_modules/@anthropic-ai/claude-code/bin"
+  mkdir -p "$g" "$HOME/.npm-global/bin"; cp "$PKG/claude.sh" "$g/claude.exe"
+  ln -s "$g/claude.exe" "$HOME/.npm-global/bin/claude"
+  _run0 "$HOME/.npm-global/bin" -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  run env PATH="$HOME/.npm-global/bin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FAKE-HARNESS-OK* ]]
+}
+
+@test "#377 B14: a newline in a source path is refused; a leading - is bound literally" {
+  _b0; mkdir -p "$TEST_TMPDIR/a
+b" "$TEST_TMPDIR/-b"
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/a
+b" -- claude
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"newline"* ]]
+  cd "$TEST_TMPDIR"
+  _run0 -- --harness claude-code --bundle -b -- claude
+  [ "$status" -eq 0 ]
+  [ "$(_src_for /bundle)" = "$P/-b" ]
+}
+
+@test "#377 /etc/resolv.conf: physical source, logical destination" {
+  [ -L /etc/resolv.conf ] || skip "/etc/resolv.conf is not a symlink on this host"
+  _b0
+  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+  [ "$status" -eq 0 ]
+  _assert_binds_safe
+  [ "$(_src_for /etc/resolv.conf)" = "$(realpath -e /etc/resolv.conf)" ]
 }
