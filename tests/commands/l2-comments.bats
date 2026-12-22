@@ -86,6 +86,7 @@ EOF
   cat > bin/pr-risk-tier <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$WORK/tier.calls"
+[ -n "${TIER_STDERR:-}" ] && echo "$TIER_STDERR" >&2   # D-NO-FOLLOW rows (#373): proves the .err redirect ran
 [ -n "${PR_RISK_TIER_GH:-}" ] && { echo standard; exit 0; }
 [ -n "${TIER_FAIL:-}" ] && { echo trivial; exit 1; }
 echo "${FAKE_TIER:-standard}"
@@ -1815,4 +1816,333 @@ invariants() { { printf 'head %s\n' "$HEAD_SHA"; printf '%s\n' "$@"; } > .prp-ou
   run bash rc.sh
   [ "$status" -eq 0 ]
   [[ "$output" == *"WARNING: cannot create .prp-output/reviews — the Round Check files below may be missing, so it will say check by hand"* ]]
+}
+
+# ---- D-NO-FOLLOW (prp-framework#373): no review write into $D follows a symlink the reviewed tree committed ----
+# Each row plants the symlink a PR could commit, pointing outside the repo, runs the real block, and
+# checks the outside target is untouched. Rows that fail a tool also check that the scratch file
+# holds the stub's stderr, which proves the redirect really ran (so the row is red when it follows).
+
+nf_out() { NF="$BATS_TEST_TMPDIR/outside"; mkdir -p "$NF/d"; printf 'keep\n' > "$NF/sentinel"; }
+nf_kept() { [ "$(cat "$NF/sentinel")" = keep ]; }
+nf_reg() { [ -f "$1" ] && [ ! -L "$1" ]; }   # a regular file, not a link
+nf_dir_link() { rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews; git add -f .prp-output/reviews; }   # reviews -> outside dir, committed by the PR
+
+@test "D-NO-FOLLOW E1: Phase 2.0 never writes tier.err through a committed symlink" {
+  phase20 > p20.sh; repo_here; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/pr-7-tier.err
+  USER_API_FAIL=1 run env -u REVIEWED_HEAD_SHA bash p20.sh
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-tier.err
+  grep -qF 'gh: auth boom' .prp-output/reviews/pr-7-tier.err
+}
+
+@test "D-NO-FOLLOW E2: 2.0a never writes tier.err through a committed symlink" {
+  repo_here; printf '%s\n' "$FAKE_HEAD" > .prp-output/reviews/pr-7-reviewed-head; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/pr-7-tier.err
+  USER_API_FAIL=1 run_20a
+  [ "$status" -eq 0 ]
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-tier.err
+  grep -qF 'gh: auth boom' .prp-output/reviews/pr-7-tier.err
+}
+
+@test "D-NO-FOLLOW E3: 2.0b never writes tier.err through a committed symlink" {
+  phase20b > p20b.sh; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/pr-7-tier.err
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash p20b.sh
+  [ "$status" -eq 0 ]
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-tier.err
+  grep -qxF 'tier boom' .prp-output/reviews/pr-7-tier.err
+}
+
+@test "D-NO-FOLLOW E4: the Round Check never writes rounds.err through a committed symlink, and still names the file" {
+  roundcheck 0 0; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/pr-7-rounds.err
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash rc.sh
+  [ "$status" -eq 0 ]
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-rounds.err
+  grep -qxF 'tier boom' .prp-output/reviews/pr-7-rounds.err
+  [[ "$output" == *"pr-risk-tier --rounds failed: tier boom (see .prp-output/reviews/pr-7-rounds.err), so 2"* ]]
+}
+
+@test "D-NO-FOLLOW E5: Phase 2.0 refuses a symlinked .prp-output/reviews and writes nothing through it" {
+  phase20 > p20.sh; repo_here; nf_out; nf_dir_link
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FATAL: .prp-output/reviews or .prp-output is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+@test "D-NO-FOLLOW E6: Phase 2.0 refuses a symlinked .prp-output and writes nothing through it" {
+  phase20 > p20.sh; repo_here; nf_out
+  rm -rf .prp-output; ln -s "$NF/d" .prp-output; git add -f .prp-output
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+@test "D-NO-FOLLOW E6a: Phase 1 refuses a symlinked .prp-output or .prp-output/reviews before anything is written" {
+  fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh; nf_out
+  run bash p1.sh
+  [ "$status" -eq 0 ]
+  nf_dir_link
+  run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  git rm -q --cached .prp-output/reviews; rm -f .prp-output/reviews; rm -rf .prp-output; ln -s "$NF/d" .prp-output; git add -f .prp-output
+  run bash p1.sh
+  [ "$status" -ne 0 ]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+@test "D-NO-FOLLOW E5a: 2.0a, 2.0b, the Round Check and Step A write nothing through a symlinked reviews dir" {
+  repo_here; nf_out; nf_dir_link
+  printf '%s\n' "$FAKE_HEAD" > "$NF/d/pr-7-reviewed-head"   # so each block gets past its head read
+  printf 'standard\n' > "$NF/d/pr-7-tier"; printf 'full\n\n' > "$NF/d/pr-7-mode"
+  phase20a > p20a.sh; phase20b > p20b.sh; roundcheck 0 0
+  USER_API_FAIL=1 run env -u REVIEWED_HEAD_SHA bash p20a.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash p20b.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash rc.sh
+  [ "$status" -eq 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [[ "$output" == *"pr-risk-tier --rounds failed, so 2"* ]]   # the error is not saved through the link
+  start
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ "$(ls "$NF/d" | sort | tr '\n' ' ')" = "pr-7-mode pr-7-reviewed-head pr-7-tier " ]
+  [ "$(cat "$NF/d/pr-7-tier")" = standard ]; [ "$(sed -n 1p "$NF/d/pr-7-mode")" = full ]
+}
+
+@test "D-NO-FOLLOW E6b: an untracked .prp-output symlink (the implement/run-all worktree link) is followed as before" {
+  repo_here; nf_out; phase20 > p20.sh; phase20b > p20b.sh; roundcheck 0 0; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  mkdir -p "$NF/d/reviews"; rm -rf .prp-output; ln -s "$NF/d" .prp-output   # not git-added
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  [ "$(cat "$NF/d/reviews/pr-7-reviewed-head")" = "$FAKE_HEAD" ]
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash p20b.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  grep -qxF 'tier boom' "$NF/d/reviews/pr-7-tier.err"
+  TIER_FAIL=1 TIER_STDERR="tier boom" run bash rc.sh
+  [[ "$output" == *"(see .prp-output/reviews/pr-7-rounds.err)"* ]]
+}
+
+@test "D-NO-FOLLOW E6c: an untracked .prp-output symlink is followed even when files under .prp-output are tracked" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  mkdir -p .prp-output/plans; printf 'plan\n' > .prp-output/plans/a.md; git add -f .prp-output/plans/a.md; git commit -q -m plan
+  FAKE_HEAD=$(git rev-parse HEAD); export FAKE_HEAD
+  mkdir -p "$NF/d/reviews"; rm -rf .prp-output; ln -s "$NF/d" .prp-output   # the worktree link, not git-added
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  [ "$(cat "$NF/d/reviews/pr-7-reviewed-head")" = "$FAKE_HEAD" ]
+}
+
+@test "D-NO-FOLLOW E6d: a committed symlink whose name differs only in letter case is refused (macOS folds case)" {
+  phase20 > p20.sh; repo_here; nf_out
+  rm -rf .prp-output; ln -s "$NF/d" .prp-output
+  S=$(printf '%s' "$NF/d" | git hash-object -w --stdin); git update-index --add --cacheinfo "120000,$S,.PRP-OUTPUT"
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+@test "D-NO-FOLLOW E6e: git failing while dlink checks a symlink counts as tracked and names the cause" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  rm -rf .prp-output/reviews; ln -s "$NF/d" .prp-output/reviews   # untracked: only the git failure makes it refused
+  mkdir -p gitfail; printf '#!/bin/sh\necho "git: boom" >&2\nexit 3\n' > gitfail/git; chmod +x gitfail/git
+  PATH="$PWD/gitfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"WARNING: cannot check whether .prp-output/reviews is tracked (git ls-files failed: git: boom)"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/d")" ]
+}
+
+# E6f-E6l (D-NO-FOLLOW v2/v2.1): dlink checks EVERY symlinked component. An untracked .prp-output worktree
+# link must not hide a reviews symlink beneath it that the index records as a symlink.
+nf_nested() { mkdir -p "$NF/e"; rm -rf .prp-output; ln -s "$NF/d" .prp-output; ln -s "$NF/e" "$NF/d/reviews"; }   # .prp-output -> d (untracked), d/reviews -> e
+nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); git update-index --add --cacheinfo "120000,$S,$1"; }   # index-only symlink entry
+
+@test "D-NO-FOLLOW E6f: an untracked .prp-output link does not hide a tracked reviews symlink beneath it" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link .prp-output/reviews
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6g: an untracked .prp-output link over an untracked reviews symlink is followed as before" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  [ "$(cat "$NF/e/pr-7-reviewed-head")" = "$FAKE_HEAD" ]
+}
+
+@test "D-NO-FOLLOW E6h: git failing only for the second component counts as tracked and names it" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested   # no index entry: only the git failure on .prp-output/reviews makes it refused
+  local real; real=$(command -v git)
+  mkdir -p gitfail
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *.prp-output/reviews*) echo "git: boom" >&2; exit 3;; esac; done\nexec %q "$@"\n' "$real" > gitfail/git
+  chmod +x gitfail/git
+  PATH="$PWD/gitfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"WARNING: cannot check whether .prp-output/reviews is tracked (git ls-files failed: git: boom)"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6i: a tracked reviews symlink under an untracked .prp-output link is refused in any letter case" {
+  repo_here; nf_out; phase20 > p20.sh
+  nf_nested; nf_idx_link .prp-output/REVIEWS
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6j: every dlink definition (9 call sites) is byte-identical" {
+  n=$(grep -c 'dlink() {' "$ADAPTER")
+  [ "$n" -eq 9 ]
+  one=$(grep -o 'dlink() {.*return 1; }' "$ADAPTER" | head -n1)
+  [ -n "$one" ]
+  [ "$(grep -cF -- "$one" "$ADAPTER")" -eq "$n" ]
+}
+
+# E6k-E6l (D-NO-FOLLOW v2.1): only an exact "untracked" verdict from awk lets dlink move on.
+# The awk stub misbehaves only for dlink's call (its program holds 120000); every other awk call is real.
+nf_awkstub() { local real; real=$(command -v awk); mkdir -p awkfail
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *120000*) %s;; esac; done\nexec %q "$@"\n' "$1" "$real" > awkfail/awk
+  chmod +x awkfail/awk; }
+
+@test "D-NO-FOLLOW E6k: awk failing with no output counts as tracked" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested   # no index entry: only the awk failure makes it refused
+  nf_awkstub 'cat >/dev/null; exit 2'
+  PATH="$PWD/awkfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"awk gave no verdict"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6l: an unexpected awk verdict counts as tracked" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested
+  nf_awkstub 'cat >/dev/null; echo untrack; exit 0'
+  PATH="$PWD/awkfail:$PATH" run bash p1.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"awk gave no verdict"* ]]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E7:a dangling tier.err symlink is removed and a regular file is written, never its target" {
+  phase20 > p20.sh; repo_here; nf_out
+  ln -s "$NF/ghost" .prp-output/reviews/pr-7-tier.err
+  USER_API_FAIL=1 run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ ! -e "$NF/ghost" ]
+  nf_reg .prp-output/reviews/pr-7-tier.err
+  grep -qF 'gh: auth boom' .prp-output/reviews/pr-7-tier.err
+}
+
+@test "D-NO-FOLLOW E8: a directory at tier.err gets no write and the outcome is unchanged (fails closed at the cap)" {
+  phase20 > p20.sh; repo_here
+  mkdir .prp-output/reviews/pr-7-tier.err
+  USER_API_FAIL=1 run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"round cap not checkable"* ]]
+  [ -z "$(ls -A .prp-output/reviews/pr-7-tier.err)" ]
+  [ ! -e .prp-output/reviews/pr-7-reviewed-head ]
+}
+
+@test "D-NO-FOLLOW E10: 2.0a never writes the mode file through a committed symlink" {
+  repo_here; printf '%s\n' "$FAKE_HEAD" > .prp-output/reviews/pr-7-reviewed-head; nf_out
+  rm -f .prp-output/reviews/pr-7-mode; ln -s "$NF/sentinel" .prp-output/reviews/pr-7-mode
+  run_20a
+  [ "$status" -eq 0 ]
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-mode
+  [ "$(sed -n 1p .prp-output/reviews/pr-7-mode)" = full ]
+}
+
+@test "D-NO-FOLLOW E11: 2.0b never writes the tier file through a committed symlink" {
+  phase20b > p20b.sh; nf_out
+  rm -f .prp-output/reviews/pr-7-tier; ln -s "$NF/sentinel" .prp-output/reviews/pr-7-tier
+  run bash p20b.sh
+  [ "$status" -eq 0 ]
+  nf_kept
+  nf_reg .prp-output/reviews/pr-7-tier
+  [ "$(cat .prp-output/reviews/pr-7-tier)" = standard ]
+}
+
+@test "D-NO-FOLLOW E12: Phase 2.0 removes a committed symlink at every per-PR scratch path, never its target" {
+  phase20 > p20.sh; repo_here; nf_out
+  local f files="l2-run.env l2-run.env.used round-invariants rounds.err mode tier l2-code-reviewer.md l2-security-reviewer.md l2-silent-failure-hunter.md agents-review.md"
+  for f in $files; do rm -f ".prp-output/reviews/pr-7-$f"; ln -s "$NF/sentinel" ".prp-output/reviews/pr-7-$f"; done
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]
+  nf_kept
+  for f in $files; do [ ! -L ".prp-output/reviews/pr-7-$f" ] || { echo "still a link: $f"; false; }; done
+}
+
+@test "D-NO-FOLLOW E13: a regular (tracked) agents-review.md is kept by Phase 2.0 and by Save Local Review" {
+  phase20 > p20.sh; repo_here
+  printf 'old review\n' > .prp-output/reviews/pr-7-agents-review.md
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]
+  fence "$ADAPTER" "### Save Local Review" > save.sh
+  run bash save.sh
+  [ "$status" -eq 0 ]
+  [ "$(cat .prp-output/reviews/pr-7-agents-review.md)" = 'old review' ]
+}
+
+@test "D-NO-FOLLOW E14: Save Local Review removes a symlinked agents-review.md before the Write tool runs" {
+  fence "$ADAPTER" "### Save Local Review" > save.sh; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/pr-7-agents-review.md
+  run bash save.sh
+  [ "$status" -eq 0 ]
+  [ ! -L .prp-output/reviews/pr-7-agents-review.md ]
+  nf_kept
+}
+
+@test "D-NO-FOLLOW E15: review metrics are never appended through a symlinked review-metrics.jsonl" {
+  fence "$ADAPTER" "### Append Metrics After Every Review" > m.sh; nf_out
+  ln -s "$NF/sentinel" .prp-output/reviews/review-metrics.jsonl
+  run bash m.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  nf_kept
+  rm -f .prp-output/reviews/review-metrics.jsonl
+  run bash m.sh
+  [ "$status" -eq 0 ]
+  nf_reg .prp-output/reviews/review-metrics.jsonl
+}
+
+@test "D-NO-FOLLOW E16: 1.4 removes a symlinked pr-context file, and a symlinked directory of a slashed branch name" {
+  fence "$ADAPTER" "### 1.4 Create Context File" > ctx.sh; repo_here; nf_out
+  B=$(git branch --show-current)
+  ln -s "$NF/sentinel" ".prp-output/reviews/pr-context-$B.md"
+  run bash ctx.sh
+  [ "$status" -eq 0 ]
+  [ ! -L ".prp-output/reviews/pr-context-$B.md" ]
+  nf_kept
+  git checkout -q -b fix/x
+  ln -s "$NF/d" .prp-output/reviews/pr-context-fix
+  ln -s "$NF/sentinel" "$NF/d/x.md"   # a bottom-up walk would rm this through the directory link
+  run bash ctx.sh
+  [ "$status" -eq 0 ]
+  [ ! -L .prp-output/reviews/pr-context-fix ]
+  [ -L "$NF/d/x.md" ] && [ "$(ls -A "$NF/d")" = x.md ]
 }
