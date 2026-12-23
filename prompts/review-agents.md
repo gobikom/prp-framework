@@ -843,6 +843,7 @@ Agent(
 Read the PR context file at: {CONTEXT_PATH}
 Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. Only if at least one probe printed PASS-TIMEBOXED or was not started because the deadline had passed: stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>, where n is 1 or more. An unfinished probe is never a clean result. If no probe was cut, the report says nothing about the pass budget or the deadline: no such line, no zero count, no sentence that it does not apply. The posting check voids any report that mentions it (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
+Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message; a one-line summary is not a report.
 
 IMPORTANT: Also read the actual source files for deep exploration beyond the diff.
 Check imports, callers, and related code to understand full impact.
@@ -890,6 +891,7 @@ Agent(
 Read the PR context file at: {CONTEXT_PATH}
 Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. Only if at least one probe printed PASS-TIMEBOXED or was not started because the deadline had passed: stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>, where n is 1 or more. An unfinished probe is never a clean result. If no probe was cut, the report says nothing about the pass budget or the deadline: no such line, no zero count, no sentence that it does not apply. The posting check voids any report that mentions it (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
+Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message; a one-line summary is not a report.
 
 IMPORTANT: Go beyond the diff. Read actual source files:
 - Check .env files for exposed secrets
@@ -929,6 +931,7 @@ Agent(
 Read the PR context file at: {CONTEXT_PATH}
 Pass budget: PASS_DEADLINE={PASS_DEADLINE}. Run every command that executes PR code or can run long (tests, scripts, builds, probes) as: bash {PRP_DIR}/scripts/review/pass-budget.sh run {PASS_DEADLINE} -- <command>. Only if at least one probe printed PASS-TIMEBOXED or was not started because the deadline had passed: stop probing, finish from what you have read, and begin the Could not verify section with a line Pass timeboxed: <n> probe(s) not completed: <names>, where n is 1 or more. An unfinished probe is never a clean result. If no probe was cut, the report says nothing about the pass budget or the deadline: no such line, no zero count, no sentence that it does not apply. The posting check voids any report that mentions it (the `void` row of **Pass outcome**).
 This file contains the PR diff, changed files list, and project guidelines.
+Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message; a one-line summary is not a report.
 
 IMPORTANT: Go beyond the diff. Read the actual source files:
 - Trace every error path from throw to catch

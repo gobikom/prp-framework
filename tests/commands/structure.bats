@@ -10,6 +10,7 @@
 PROMPTS_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/prompts"
 
 load ../helpers/refute-match
+load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
 
 # ─────────────────────────────────────────────
 # 1. plan.md structure
@@ -1057,5 +1058,42 @@ p3_pin() {
         [ "$guarded" -eq "$total" ] || { echo "$f: $guarded of $total Pass budget paragraphs guarded" >&2; return 1; }
         refute_match -F -- 'When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing' "$f"
         refute_match -F -- 'Do not write time-box, timebox or time box' "$f"
+    done < <(p3_all review-agents)
+}
+
+# pf#433: a core review pass is never granted a tool that ends its task without a final report.
+# chela grants a subagent parent ∩ tools: (crates/chela-tools/src/agent_defs.rs allowed_for), so the
+# exact allowlist keeps set_task_goal / task_phase / update_task_ac / done away from the three core
+# reviewers. Every name listed must be one chela maps (Read, Grep, Glob, Bash); Bash runs the probes.
+@test "pf#433: core reviewer agents carry the exact tools allowlist and no task tool" {
+    local root a f fm n
+    root="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+    for a in code-reviewer security-reviewer silent-failure-hunter; do
+        f="$root/adapters/claude-code-agents/$a.md"
+        [ -f "$f" ] || { echo "missing agent definition $f" >&2; return 1; }
+        [ "$(head -1 "$f")" = "---" ] || { echo "$a: no frontmatter" >&2; return 1; }
+        fm="$(awk 'NR==1{next} /^---$/{exit} {print}' "$f")" || { echo "$a: cannot read frontmatter" >&2; return 1; }
+        n="$(printf '%s\n' "$fm" | grep -c '^tools:' || true)"
+        [ "$n" -eq 1 ] || { echo "$a: $n tools: lines in frontmatter (want 1)" >&2; return 1; }
+        n="$(printf '%s\n' "$fm" | grep -cx 'tools: Read, Grep, Glob, Bash' || true)"
+        [ "$n" -eq 1 ] || { echo "$a: tools: line is not exactly 'tools: Read, Grep, Glob, Bash'" >&2; return 1; }
+        n="$(printf '%s\n' "$fm" | grep -cE 'set_task_goal|task_phase|update_task_ac|(^|[^a-z_])done([^a-z_]|$)' || true)"
+        [ "$n" -eq 0 ] || { echo "$a: frontmatter names a task tool" >&2; return 1; }
+    done
+}
+
+# pf#433: harnesses that ignore tools: still get the instruction proven on clienta#2432 — once in
+# each of the three core dispatch prompts (and in no other block), in the prompt and all 6 adapters.
+@test "pf#433: every core dispatch prompt forbids the task tools and requires the report as final message" {
+    local f got
+    while IFS= read -r f; do
+        [ -f "$f" ] || { echo "missing $f" >&2; return 1; }
+        got="$(prompt_text "$f" | awk '
+            /subagent_type="[a-z-]+"/ { match($0, /subagent_type="[a-z-]+"/); cur = substr($0, RSTART + 15, RLENGTH - 16) }
+            index($0, "Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message") { c[cur]++ }
+            END { for (k in c) printf "%s=%d\n", (k == "" ? "<none>" : k), c[k] }' | sort | tr '\n' ' ')" \
+            || { echo "cannot read $f" >&2; return 1; }
+        [ "$got" = "code-reviewer=1 security-reviewer=1 silent-failure-hunter=1 " ] \
+            || { echo "$f: sentence placement is '$got'" >&2; return 1; }
     done < <(p3_all review-agents)
 }
