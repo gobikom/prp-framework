@@ -5,6 +5,8 @@ All notable changes to PRP Framework will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+New entries go in `changelog.d/` (one file per PR, see `changelog.d/README.md`); the release PR folds them in with `scripts/changelog-assemble.py`.
+
 ## Breaking Change Policy
 
 ### What constitutes a breaking change (requires major version bump)

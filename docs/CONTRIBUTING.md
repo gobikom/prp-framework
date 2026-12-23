@@ -331,7 +331,7 @@ chore: update dependencies
 2. **Create** a feature branch
 3. **Make** your changes
 4. **Test** thoroughly across all tools
-5. **Update** documentation
+5. **Update** documentation; for a changelog entry, add `changelog.d/<issue>[-slug].md` rather than editing `## [Unreleased]` in `CHANGELOG.md`, so parallel PRs do not conflict (format: `changelog.d/README.md`)
 6. **Commit** with conventional format
 7. **Push** to your fork
 8. **Open** a pull request
@@ -386,7 +386,7 @@ Every **major** version MUST ship with `docs/migration/vX.0-to-vY.0.md` covering
 
 ## Release Process
 
-1. Update `CHANGELOG.md`
+1. Update `CHANGELOG.md`: run `scripts/changelog-assemble.py X.Y.Z` (preview with `--dry-run`). It moves the `[Unreleased]` entries and every `changelog.d/` fragment into a new `## [X.Y.Z] — <date>` section and removes the folded fragments
 2. Update version in `README.md`
 3. Create git tag: `git tag -a v1.1.0 -m "Release v1.1.0"`
 4. Push tag: `git push origin v1.1.0`
