@@ -1072,27 +1072,35 @@ p3_pin() {
         f="$root/adapters/claude-code-agents/$a.md"
         [ -f "$f" ] || { echo "missing agent definition $f" >&2; return 1; }
         [ "$(head -1 "$f")" = "---" ] || { echo "$a: no frontmatter" >&2; return 1; }
-        fm="$(awk 'NR==1{next} /^---$/{exit} {print}' "$f")" || { echo "$a: cannot read frontmatter" >&2; return 1; }
+        # print the frontmatter body; exit 3 when the closing --- is missing (never scan to EOF)
+        fm="$(awk 'NR==1{next} /^---$/{closed=1; exit} {print} END{if (!closed) exit 3}' "$f")" \
+            || { echo "$a: frontmatter unreadable or not closed by ---" >&2; return 1; }
         n="$(printf '%s\n' "$fm" | grep -c '^tools:' || true)"
         [ "$n" -eq 1 ] || { echo "$a: $n tools: lines in frontmatter (want 1)" >&2; return 1; }
         n="$(printf '%s\n' "$fm" | grep -cx 'tools: Read, Grep, Glob, Bash' || true)"
         [ "$n" -eq 1 ] || { echo "$a: tools: line is not exactly 'tools: Read, Grep, Glob, Bash'" >&2; return 1; }
-        n="$(printf '%s\n' "$fm" | grep -cE 'set_task_goal|task_phase|update_task_ac|(^|[^a-z_])done([^a-z_]|$)' || true)"
-        [ "$n" -eq 0 ] || { echo "$a: frontmatter names a task tool" >&2; return 1; }
+        # scoped to the tools: line, so description prose using the word "done" is never a false red
+        n="$(printf '%s\n' "$fm" | grep '^tools:' | grep -cE 'set_task_goal|task_phase|update_task_ac|(^|[^a-z_])done([^a-z_]|$)' || true)"
+        [ "$n" -eq 0 ] || { echo "$a: tools: line names a task tool" >&2; return 1; }
     done
 }
 
 # pf#433: harnesses that ignore tools: still get the instruction proven on clienta#2432 — once in
 # each of the three core dispatch prompts (and in no other block), in the prompt and all 6 adapters.
 @test "pf#433: every core dispatch prompt forbids the task tools and requires the report as final message" {
-    local f got
+    local f text got
+    local s='Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message; a one-line summary is not a report.'
     while IFS= read -r f; do
         [ -f "$f" ] || { echo "missing $f" >&2; return 1; }
-        got="$(prompt_text "$f" | awk '
+        # decode first: a prompt_text failure must not hide behind the awk pipeline below
+        text="$(prompt_text "$f")" || { echo "cannot decode $f" >&2; return 1; }
+        [ -n "$text" ] || { echo "$f decoded to empty text" >&2; return 1; }
+        # full sentence; attributed to the last subagent_type= seen above it
+        got="$(printf '%s\n' "$text" | S="$s" awk '
             /subagent_type="[a-z-]+"/ { match($0, /subagent_type="[a-z-]+"/); cur = substr($0, RSTART + 15, RLENGTH - 16) }
-            index($0, "Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message") { c[cur]++ }
+            index($0, ENVIRON["S"]) { c[cur]++ }
             END { for (k in c) printf "%s=%d\n", (k == "" ? "<none>" : k), c[k] }' | sort | tr '\n' ' ')" \
-            || { echo "cannot read $f" >&2; return 1; }
+            || { echo "cannot scan $f" >&2; return 1; }
         [ "$got" = "code-reviewer=1 security-reviewer=1 silent-failure-hunter=1 " ] \
             || { echo "$f: sentence placement is '$got'" >&2; return 1; }
     done < <(p3_all review-agents)
