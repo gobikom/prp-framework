@@ -26,7 +26,8 @@ jobs:
   tests:
     name: bats tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # checkout 3 + install 3 + bats suites 25 + 1 minute of slack (#447).
+    timeout-minutes: 32
     # Some suites (tests/commands/l2-comments.bats) commit in throwaway repos; a hosted
     # runner has no git identity, so give the job one (environment only, no global config).
     env:
@@ -81,8 +82,11 @@ jobs:
       # each *.bats file declares, by name (extra reported tests are fine); an @test in a
       # file bats does not run is red too. Each test counts once, keyed by suite + name. The counts come from
       # the report bats writes, never from parsing its console text.
+      # The suite runs serially. Hosted runners come in two speed classes (#447: 52 green runs
+      # 9.1-15.0 min; the slow class spends ~0.52 s a test, ~16 min for 1722 tests), so 15 minutes
+      # cut slow runs off mid-suite. 25 minutes fits the slow class up to ~2800 tests.
       - name: Run the bats suites
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           command -v bats >/dev/null || { echo "::error::bats not found on the runner PATH"; exit 1; }
           out="$RUNNER_TEMP/bats-report"
