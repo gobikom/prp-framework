@@ -13,6 +13,9 @@ setup() {
     printf '# Changelog\n\nIntro.\n\n## Breaking Change Policy\n\nPolicy.\n\n## [Unreleased]\n\n## [1.0.0] — 2026-01-01\n\n### Fixed\n- old entry\n' > "$root/CHANGELOG.md"
 }
 
+# A10 makes changelog.d/ read-only; give the temp tree back its write bit even when a test fails.
+teardown() { [ ! -d "$root/changelog.d" ] || chmod u+w "$root/changelog.d"; }
+
 assemble() { run python3 "$A" "$@" --date 2026-12-24 --root "$root"; }
 
 # The run must refuse with exit 1, name <1> on stderr and leave the fixture unchanged.
@@ -141,5 +144,51 @@ expect_refused() {
     [ "$output" = 'ok 9.9.0' ]
     [ "$(grep -oP '## \[\K[0-9]+\.[0-9]+\.[0-9]+' "$root/CHANGELOG.md" | head -1)" = 9.9.0 ]
     [ "$(grep -c '^## \[Unreleased\]$' "$root/CHANGELOG.md")" = 1 ]
+}
+
+@test "A10: an unwritable changelog.d/ is refused before CHANGELOG.md is written" {
+    [ "$(id -u)" -ne 0 ] || skip 'root ignores directory permissions'
+    printf '### Fixed\n- frag\n' > "$root/changelog.d/1.md"
+    chmod a-w "$root/changelog.d"
+    expect_refused 'changelog.d/ is not writable'
+    chmod u+w "$root/changelog.d"
+}
+
+# Runs the script with os.remove failing on call number <1> (1-based), so the removal fails after
+# CHANGELOG.md was written and after any earlier fragment was already removed.
+assemble_failing_remove() {
+    run --separate-stderr python3 - "$A" "$1" "$root" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('assembler', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+fail_on, calls, real_remove = int(sys.argv[2]), [0], os.remove
+def remove(path):
+    calls[0] += 1
+    if calls[0] == fail_on:
+        raise PermissionError(13, 'injected', str(path))
+    real_remove(path)
+mod.os.remove = remove
+sys.exit(mod.main(['9.9.0', '--date', '2026-12-24', '--root', sys.argv[3]]))
+PY
+}
+
+@test "A11: a removal that fails after the write rolls everything back, so a re-run cannot fold twice" {
+    printf '### Fixed\n- from 1\n' > "$root/changelog.d/1.md"
+    printf '### Added\n- from 2\n' > "$root/changelog.d/2.md"
+    chmod 0640 "$root/changelog.d/1.md"
+    for fail_on in 1 2; do
+        before=$(cd "$root" && find . -type f -o -type l | sort | xargs -d '\n' sha256sum)
+        assemble_failing_remove "$fail_on"
+        [ "$status" -eq 1 ]
+        [[ $stderr == *'could not be removed'* ]]
+        [[ $stderr == *'rolled back, CHANGELOG.md and changelog.d/ are as they were'* ]]
+        [[ $output != *'assembled'* ]]
+        [ "$(cd "$root" && find . -type f -o -type l | sort | xargs -d '\n' sha256sum)" = "$before" ]
+        [ "$(stat -c %a "$root/changelog.d/1.md")" = 640 ]
+    done
+    assemble 9.9.0
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^- from 1$' "$root/CHANGELOG.md")" = 1 ]
 }
 

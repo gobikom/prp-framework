@@ -34,5 +34,7 @@ scripts/changelog-assemble.py X.Y.Z             # write CHANGELOG.md, remove fol
 It moves every `[Unreleased]` entry and every fragment into a new `## [X.Y.Z] — <date>`
 section under an empty `## [Unreleased]`, in the order Added, Changed, Deprecated, Removed,
 Fixed, Security (older `[Unreleased]` entries first, then fragments by file name), and then
-removes the fragments it folded. A malformed fragment stops the run with `error: ...` and
-exit 1, and nothing is written.
+removes the fragments it folded. A malformed fragment, or a `changelog.d/` it cannot write to,
+stops the run with `error: ...` and exit 1, and nothing is written. If a fragment still cannot be
+removed after `CHANGELOG.md` was written, the run is rolled back and exits 1, so the same entry
+is never folded twice.

@@ -13,7 +13,10 @@ fragments it folded. --dry-run prints the new CHANGELOG.md and changes nothing.
 Fragment format: one or more `### <Section>` headings (Added, Changed, Deprecated, Removed,
 Fixed, Security), each followed by at least one non-blank line. Any other line starting with
 `#` is refused, so a fragment can never add a release heading. Every refusal prints
-`error: ...` on stderr, exits 1 and writes nothing. Nothing in CI requires a fragment.
+`error: ...` on stderr, exits 1 and writes nothing. If a fragment cannot be removed after
+CHANGELOG.md was written, the run is rolled back (CHANGELOG.md and the fragments already removed
+are restored) and exits 1, so a later run cannot fold the same entry twice. Nothing in CI requires
+a fragment.
 """
 
 import argparse
@@ -106,14 +109,17 @@ def assemble(root, version, date):
     legacy = parse_sections(lines[start + 1:end], 'CHANGELOG.md [Unreleased]')
     merged = {name: [trimmed(body)] for name, body in legacy.items()}
     legacy_count = sum(len(trimmed(body)) for body in legacy.values())
-    paths = fragment_paths(root / 'changelog.d')
-    for path in paths:
+    fragments = []
+    for path in fragment_paths(root / 'changelog.d'):
         text = path.read_text(encoding='utf-8')
         if not text.strip():
             raise Refused(f'changelog.d/{path.name}: empty fragment')
         for name, body in parse_sections(text.split('\n'), f'changelog.d/{path.name}').items():
             merged.setdefault(name, []).append(trimmed(body))
-    if not legacy_count and not paths:
+        fragments.append((path, text))
+    if fragments and not os.access(root / 'changelog.d', os.W_OK | os.X_OK):
+        raise Refused('changelog.d/ is not writable, so the folded fragments could not be removed')
+    if not legacy_count and not fragments:
         raise Refused('nothing to release: no fragment in changelog.d/ and no entry under [Unreleased]')
 
     release = [UNRELEASED, '', f'## [{version}] — {date}', '']
@@ -121,7 +127,37 @@ def assemble(root, version, date):
         if name in merged:
             release += [f'### {name}'] + [line for block in merged[name] for line in block] + ['']
     new_lines = lines[:start] + release + lines[end:]
-    return '\n'.join(new_lines), paths, legacy_count
+    return '\n'.join(new_lines), fragments, legacy_count
+
+
+def write_atomic(path, text, mode):
+    """Replace path with text via a synced temp file in the same directory; the temp file never outlives a failure."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError as err:
+            print(f'warning: could not remove the temp file {tmp}: {err}', file=sys.stderr)
+        raise
+
+
+def roll_back(changelog, original, mode, removed):
+    """Put CHANGELOG.md and the fragments already removed back as they were. Returns True when all of it worked."""
+    ok = True
+    for target, text, target_mode in [(changelog, original, mode)] + removed:
+        try:
+            write_atomic(target, text, target_mode)
+        except OSError as err:
+            print(f'error: could not restore {target}: {err}', file=sys.stderr)
+            ok = False
+    return ok
 
 
 def main(argv=None):
@@ -139,41 +175,44 @@ def main(argv=None):
                 raise ValueError
         except ValueError:
             raise Refused(f'--date must be YYYY-MM-DD: {args.date!r}') from None
-        text, paths, legacy_count = assemble(args.root, args.version, args.date)
+        text, fragments, legacy_count = assemble(args.root, args.version, args.date)
+        changelog = args.root / 'CHANGELOG.md'
+        original = changelog.read_text(encoding='utf-8')
+        mode = changelog.stat().st_mode & 0o777
+        modes = [path.stat().st_mode & 0o777 for path, _ in fragments]
     except (Refused, OSError, UnicodeDecodeError) as err:
         print(f'error: {err}', file=sys.stderr)
         return 1
 
     if args.dry_run:
         sys.stdout.write(text)
-        for path in paths:
+        for path, _ in fragments:
             print(f'would remove {path}', file=sys.stderr)
         return 0
 
-    changelog = args.root / 'CHANGELOG.md'
     try:
-        fd, tmp = tempfile.mkstemp(dir=args.root, prefix='.CHANGELOG.', suffix='.tmp')
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as out:
-                out.write(text)
-            os.chmod(tmp, changelog.stat().st_mode & 0o777)
-            os.replace(tmp, changelog)
-        except BaseException:
-            os.unlink(tmp)
-            raise
+        write_atomic(changelog, text, mode)
     except OSError as err:
         print(f'error: CHANGELOG.md not changed: {err}', file=sys.stderr)
         return 1
-    status = 0
-    for path in paths:
+    # A fragment that stays after its entry was folded would be folded again by the next release,
+    # so a failed removal undoes the whole run instead of leaving it half done.
+    removed = []
+    for (path, fragment), fragment_mode in zip(fragments, modes):
         try:
             os.remove(path)
-            print(f'removed {path}')
         except OSError as err:
-            print(f'error: CHANGELOG.md was written but {path} could not be removed: {err}', file=sys.stderr)
-            status = 1
-    print(f'assembled {args.version}: {len(paths)} fragment(s), {legacy_count} legacy line(s)')
-    return status
+            print(f'error: {path} could not be removed: {err}', file=sys.stderr)
+            if roll_back(changelog, original, mode, removed):
+                print('error: rolled back, CHANGELOG.md and changelog.d/ are as they were', file=sys.stderr)
+            else:
+                print('error: ROLLBACK INCOMPLETE: restore CHANGELOG.md and changelog.d/ with'
+                      ' `git checkout -- CHANGELOG.md changelog.d/` before running again', file=sys.stderr)
+            return 1
+        removed.append((path, fragment, fragment_mode))
+        print(f'removed {path}')
+    print(f'assembled {args.version}: {len(fragments)} fragment(s), {legacy_count} legacy line(s)')
+    return 0
 
 
 if __name__ == '__main__':
