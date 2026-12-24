@@ -1,6 +1,6 @@
 {
   "name": "prp-core",
-  "version": "3.0.5",
+  "version": "3.0.6",
   "description": "PRP (Prompt-Run-Perfect) workflow automation — plan, implement, review, commit, PR with orchestration.",
   "author": {
     "name": "Wirasm",
