@@ -747,13 +747,38 @@ b" -- claude
   [ "$(_src_for /bundle)" = "$P/-b" ]
 }
 
-@test "#377 /etc/resolv.conf: physical source, logical destination" {
-  [ -L /etc/resolv.conf ] || skip "/etc/resolv.conf is not a symlink on this host"
-  _b0
-  _run0 -- --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+# #451: hosted runners differ in whether /etc/resolv.conf is a symlink, so the host shape is
+# built, not read. _resolv_host <symlink|regular> runs sandbox.sh (under the stub bwrap, as _run0)
+# inside a real outer bwrap whose /etc holds only ld.so.cache and a resolv.conf of that shape.
+# Inside, it first checks the shape it built, then writes `realpath -e /etc/resolv.conf` to
+# $TEST_TMPDIR/inner-realpath, so a fixture that built the wrong shape fails instead of passing.
+_resolv_host() {
+  _b0; mkdir -p "$P/run"; echo stub > "$P/run/stub-resolv.conf"; echo regular > "$P/regular.conf"
+  local shape=(--symlink "..$P/run/stub-resolv.conf" /etc/resolv.conf) check='[ -L /etc/resolv.conf ]'
+  if [[ "$1" == regular ]]; then
+    shape=(--ro-bind "$P/regular.conf" /etc/resolv.conf); check='[ -f /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]'
+  fi
+  rm -f -- "$BWRAP_ARGV" "$TEST_TMPDIR/inner-realpath"
+  run bwrap --dev-bind / / --tmpfs /etc --ro-bind /etc/ld.so.cache /etc/ld.so.cache "${shape[@]}" -- \
+    bash -c "$check"' || { echo "fixture: /etc/resolv.conf is not the '"$1"' shape"; exit 3; }
+      realpath -e /etc/resolv.conf > "$1" || exit 4; shift
+      exec "$@"' _ "$TEST_TMPDIR/inner-realpath" \
+    env PATH="$TEST_TMPDIR/stub0:$HOST/pathbin:$PATH" "$SANDBOX" --harness claude-code --bundle "$TEST_TMPDIR/bundle" -- claude
+}
+
+@test "#377 /etc/resolv.conf on a symlink host: physical source, logical destination (#451)" {
+  _resolv_host symlink
   [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/inner-realpath")" = "$P/run/stub-resolv.conf" ]
   _assert_binds_safe
-  [ "$(_src_for /etc/resolv.conf)" = "$(realpath -e /etc/resolv.conf)" ]
+  [ "$(_src_for /etc/resolv.conf)" = "$P/run/stub-resolv.conf" ]
+}
+
+@test "#377 /etc/resolv.conf on a regular-file host: bound as itself (#451)" {
+  _resolv_host regular
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/inner-realpath")" = /etc/resolv.conf ]
+  [ "$(_src_for /etc/resolv.conf)" = /etc/resolv.conf ]
 }
 
 @test "I4-chain: covered hop whose .. passes through an unmounted directory is refused before bwrap (B21e, #380)" {
