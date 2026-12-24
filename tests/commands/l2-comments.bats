@@ -1995,7 +1995,9 @@ nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); 
   nf_nested   # no index entry: only the git failure on .prp-output/reviews makes it refused
   local real; real=$(command -v git)
   mkdir -p gitfail
-  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *.prp-output/reviews*) echo "git: boom" >&2; exit 3;; esac; done\nexec %q "$@"\n' "$real" > gitfail/git
+  # dlink lists the whole index (#441), so the argv no longer names the component: the first call
+  # (.prp-output's check) runs the real git, every later call (.prp-output/reviews's) fails.
+  printf '#!/usr/bin/env bash\nn=$(cat %q 2>/dev/null || echo 0); echo $((n + 1)) > %q\n[ "$n" -ge 1 ] && { echo "git: boom" >&2; exit 3; }\nexec %q "$@"\n' "$BATS_TEST_TMPDIR/gitcalls" "$BATS_TEST_TMPDIR/gitcalls" "$real" > gitfail/git
   chmod +x gitfail/git
   PATH="$PWD/gitfail:$PATH" run bash p1.sh
   [ "$status" -ne 0 ]
@@ -2045,6 +2047,65 @@ nf_awkstub() { local real; real=$(command -v awk); mkdir -p awkfail
   [ "$status" -ne 0 ]
   [[ "$output" == *"awk gave no verdict"* ]]
   [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+# E6m-E6q (#441): APFS folds non-ASCII case and HFS+ also ignores code points such as U+200C, so a
+# committed symlink spelled with a non-ASCII byte can be the same directory entry as .prp-output or
+# .prp-output/reviews. dlink fails closed on such a name; the names are index-only entries, so the
+# classifier is exercised on a case-sensitive Linux filesystem too. Byte literals, not \u, so the
+# test does not depend on the locale.
+NF_LONG_S=$'\xc5\xbf'   # U+017F LATIN SMALL LETTER LONG S: folds to "s"
+NF_ZWNJ=$'\xe2\x80\x8c' # U+200C ZERO WIDTH NON-JOINER: ignored by HFS+ name comparison
+
+@test "D-NO-FOLLOW E6m: a tracked reviews symlink spelled with a non-ASCII case variant (reviewſ) is refused" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link ".prp-output/review$NF_LONG_S"
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [[ "$output" == *"may be a case variant of .prp-output/reviews — treated as tracked"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6n: a tracked .prp-output symlink whose name carries an ignorable code point is refused" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link ".prp-out${NF_ZWNJ}put"
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [[ "$output" == *"may be a case variant of .prp-output — treated as tracked"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6o: core.quotepath=false in the reviewer's config does not let a non-ASCII variant pass" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  git config core.quotepath false
+  nf_nested; nf_idx_link ".prp-output/review$NF_LONG_S"
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6p: tracked symlinks that cannot name a component leave the untracked worktree links followed as before" {
+  repo_here; nf_out; phase20 > p20.sh; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested
+  nf_idx_link .prp-output/plans; nf_idx_link .prp-output/reviews2                   # ASCII, other name
+  nf_idx_link ".prp-output/other/review$NF_LONG_S"                                  # non-ASCII, other depth
+  nf_idx_link $'.prp-output/r\xc3\xa9sum\xc3\xa9'                                    # non-ASCII, letters not in "reviews"
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]; [[ "$output" != *"WARNING"* ]]
+  run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]
+  [ "$(cat "$NF/e/pr-7-reviewed-head")" = "$FAKE_HEAD" ]
+}
+
+@test "D-NO-FOLLOW E6q: a tracked reviews symlink with both components in another ASCII case is still refused" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link .Prp-Output/Reviews
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [[ "$output" != *"may be a case variant"* ]]
   [ -z "$(ls -A "$NF/e")" ]
 }
 
