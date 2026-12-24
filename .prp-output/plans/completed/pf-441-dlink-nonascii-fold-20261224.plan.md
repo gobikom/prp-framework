@@ -41,8 +41,8 @@ Invariant: a path that the filesystem would resolve to a tracked reviews symlink
 untracked, including non-ASCII case variants on case-insensitive filesystems; behaviour for genuinely
 untracked worktree links is unchanged.
 
-Verified by: new bats E6m-E6q in `tests/commands/l2-comments.bats` (red at be2107c's dlink for E6m, E6n,
-E6o; green before and after for E6p), existing E6-E6l unchanged (E6h stub re-keyed, see Task 3), E6j
+Verified by: new bats E6m-E6t in `tests/commands/l2-comments.bats` (red at be2107c's dlink for E6m, E6n,
+E6o, E6r, E6s; green before and after for E6p and E6t; E6r-E6t added after review round 1), existing E6-E6l unchanged (E6h stub re-keyed, see Task 3), E6j
 byte-identity, and the 6-adapter matrix (`tests/commands/l2-adapters-matrix.bats`).
 
 ### Invariant coverage table
@@ -51,7 +51,7 @@ byte-identity, and the 6-adapter matrix (`tests/commands/l2-adapters-matrix.bats
 |-----|----------|------|----------------------------|
 | ASCII case variant tracked | refused (tracked) | E6d, E6i | drop `tolower` |
 | non-ASCII variant of component 2 (`reviewſ`) | refused (folded) + WARNING | E6m | drop the escape arm |
-| non-ASCII ignorable in component 1 (`.prp-out‌put`) | refused (folded) | E6n | compare only last component |
+| non-ASCII ignorable in component 1 (`.prp-out‌put`) | refused (folded) | E6n (depth 1), E6r (depth 2: `.prp-out‌put/reviews`; E6r alone catches the mutation) | compare only last component |
 | user `core.quotepath=false` | still refused | E6o | drop `-c core.quotepath=on` |
 | unrelated ASCII / other-depth / non-subsequence non-ASCII symlinks | followed as before | E6p | match any escaped name regardless of depth/subsequence |
 | `folded` verdict wording | WARNING names `$p` | E6m | change case arm |

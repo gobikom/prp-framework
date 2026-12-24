@@ -2109,6 +2109,30 @@ NF_ZWNJ=$'\xe2\x80\x8c' # U+200C ZERO WIDTH NON-JOINER: ignored by HFS+ name com
   [ -z "$(ls -A "$NF/e")" ]
 }
 
+@test "D-NO-FOLLOW E6r: a tracked reviews symlink under a folded .prp-output component (depth 2) is refused" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link ".prp-out${NF_ZWNJ}put/reviews"
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"is a symlink in the reviewed tree"* ]]
+  [[ "$output" == *"may be a case variant of .prp-output/reviews — treated as tracked"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6s: a quoted name with no ASCII characters left fails closed" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link ".prp-output/$NF_ZWNJ"
+  run bash p1.sh
+  [ "$status" -ne 0 ]; [[ "$output" == *"may be a case variant of .prp-output/reviews"* ]]
+  [ -z "$(ls -A "$NF/e")" ]
+}
+
+@test "D-NO-FOLLOW E6t: a quoted name whose ASCII letters are out of order is followed" {
+  repo_here; nf_out; fence "$ADAPTER" "## Phase 1: Context Extraction" > p1.sh
+  nf_nested; nf_idx_link ".prp-output/sweiver$NF_ZWNJ"
+  run bash p1.sh
+  [ "$status" -eq 0 ]; [[ "$output" != *"symlink"* ]]; [[ "$output" != *"WARNING"* ]]
+}
+
 @test "D-NO-FOLLOW E7:a dangling tier.err symlink is removed and a regular file is written, never its target" {
   phase20 > p20.sh; repo_here; nf_out
   ln -s "$NF/ghost" .prp-output/reviews/pr-7-tier.err
