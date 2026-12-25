@@ -178,7 +178,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M)
 **Check for existing files**:
 ```bash
 # Look for existing files with same base name
-ls .prp-output/prds/drafts/{kebab-case-name}-prd-agents*.md 2>/dev/null
+ls .prp-output/prds/drafts/{kebab-case-name}-prd-*.md 2>/dev/null
 ```
 
 **Output path**: `.prp-output/prds/drafts/{kebab-case-name}-prd-codex-{TIMESTAMP}.md`
@@ -187,7 +187,7 @@ Example: `auth-feature-prd-codex-20260210-1430.md`
 
 Create directory if needed: `mkdir -p .prp-output/prds/drafts`
 
-> **Note**: Uses `-agents` suffix to identify which tool produced the PRD draft (consistent with multi-agent review naming). Multiple tools can create draft PRDs in `drafts/` subdirectory for comparison. User manually merges best sections to final version at `.prp-output/prds/{name}-prd.md` (no suffix, root level) which Plan command will reference.
+> **Note**: Uses `-codex` suffix to identify which tool produced the PRD draft (consistent with multi-agent review naming). Multiple tools can create draft PRDs in `drafts/` subdirectory for comparison. User manually merges best sections to final version at `.prp-output/prds/{name}-prd.md` (no suffix, root level) which Plan command will reference.
 
 ### PRD Template
 

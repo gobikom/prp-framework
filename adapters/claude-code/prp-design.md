@@ -202,7 +202,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M)
 **Check for existing files**:
 ```bash
 # Look for existing files with same base name
-ls .prp-output/designs/{feature}-design-agents*.md 2>/dev/null
+ls .prp-output/designs/{feature}-design-*.md 2>/dev/null
 ```
 
 **Output path**: `.prp-output/designs/{feature}-design-claude-code-{TIMESTAMP}.md`
@@ -211,7 +211,7 @@ Example: `auth-feature-design-claude-code-20260210-1430.md`
 
 Create directory: `mkdir -p .prp-output/designs`
 
-> **Note**: Uses `-agents` suffix to identify which tool produced the design doc (consistent with multi-agent review naming). Multiple tools can create design docs with different tool suffixes for comparison.
+> **Note**: Uses `-claude-code` suffix to identify which tool produced the design doc (consistent with multi-agent review naming). Multiple tools can create design docs with different tool suffixes for comparison.
 
 ### Design Doc Template
 
