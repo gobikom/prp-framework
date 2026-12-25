@@ -5,6 +5,8 @@ metadata:
   short-description: Fix PR review issues (loop until 0)
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -32,7 +34,7 @@ Format: `<pr-number|review-artifact-path> [--severity critical,high,medium,sugge
 
 | Flag combination | Mode | Description |
 |------------------|------|-------------|
-| No `--severity`, no `--single-pass` | **LOOP (default)** | Fix all severities, then auto-invoke `$prp-review`, loop until 0 issues or MAX_ROUNDS. Matches `prp-run-all` Step 6 semantics. |
+| No `--severity`, no `--single-pass` | **LOOP (default)** | Fix all severities, then auto-invoke `prp-review`, loop until 0 issues or MAX_ROUNDS. Matches `prp-run-all` Step 6 semantics. |
 | `--severity <levels>` explicit | SINGLE-PASS | Fix only the named severities, exit after Phase 6. User knows what they want — no loop. |
 | `--single-pass` explicit | SINGLE-PASS | Explicit opt-out of loop even when no severity given. Equivalent to running the pre-2026-04-17 behavior. |
 | `--max-rounds N` | LOOP with N cap | Default 2; allowed values 1 and 2. The initial review counts toward the limit. |
@@ -183,7 +185,7 @@ Default: most recently modified. To skip prompt: pass artifact path directly.
 ```
 No review artifact found for PR #{NUMBER}.
 
-Run `$prp-review {NUMBER}` first to generate the review.
+Run `prp-review {NUMBER}` first to generate the review.
 ```
 
 ### 1.4 Parse Severity Filter + Loop Mode
@@ -212,7 +214,7 @@ Reject a value outside 1–2 or an unknown consumed count. In LOOP mode, stop be
 
 **Display to user**:
 - If LOOP_MODE: `"Loop mode: after fix, will auto re-review and loop until 0 issues (MAX_ROUNDS={MAX_ROUNDS}). Pass --single-pass to disable."`
-- If SINGLE_PASS: `"Single-pass mode: will exit after Phase 6. Re-verify manually with $prp-review {NUMBER} or enable loop by omitting --severity."`
+- If SINGLE_PASS: `"Single-pass mode: will exit after Phase 6. Re-verify manually with prp-review {NUMBER} or enable loop by omitting --severity."`
 
 ### 1.5 Parse Issues from Artifact
 
@@ -643,7 +645,7 @@ Append a "Fix Outcome" section to the review artifact:
 
 ## Phase 9: OUTPUT — Report to User
 
-**Skip this phase** if invoked as part of `$prp-run-all` (detected by: `.prp-output/state/run-all.state.md` exists, or `[WORKSPACE CONTEXT]` present). The orchestrator produces its own summary in Step 7.
+**Skip this phase** if invoked as part of `prp-run-all` (detected by: `.prp-output/state/run-all.state.md` exists, or `[WORKSPACE CONTEXT]` present). The orchestrator produces its own summary in Step 7.
 
 ```markdown
 ## Review Fixes Applied
@@ -684,7 +686,7 @@ Append a "Fix Outcome" section to the review artifact:
 ### Next Steps
 
 {If LOOP_MODE and all critical/high fixed:} "Entering Phase 10 re-review loop (round {ROUND}/{MAX_ROUNDS})..."
-{If SINGLE_PASS and all critical/high fixed:} "Ready for re-review. Run `$prp-review {NUMBER}` to verify."
+{If SINGLE_PASS and all critical/high fixed:} "Ready for re-review. Run `prp-review {NUMBER}` to verify."
 {If critical still open:} "{N} critical issues require manual attention before merge."
 ```
 
@@ -704,8 +706,8 @@ Track which issues review-fix just skipped vs actually fixed, and choose the re-
 
 | Fix outcome | `PENDING_SKIPPED` | Re-review mode |
 |-------------|-------------------|----------------|
-| All issues actually fixed | `false` | `$prp-review {NUMBER} --since-last-review` (incremental, cheap) |
-| Some issues skipped | `true`, `SKIPPED_COUNT = N` | `$prp-review {NUMBER} --context` (FULL review — skipped items need to re-surface, incremental would miss them) |
+| All issues actually fixed | `false` | `prp-review {NUMBER} --since-last-review` (incremental, cheap) |
+| Some issues skipped | `true`, `SKIPPED_COUNT = N` | `prp-review {NUMBER} --context` (FULL review — skipped items need to re-surface, incremental would miss them) |
 | All issues skipped (no code change) | `true`, `ALL_SKIPPED = true` | Stop without another review; report skipped findings |
 
 ### 10.2 Invoke Re-review
@@ -713,7 +715,7 @@ Track which issues review-fix just skipped vs actually fixed, and choose the re-
 Before dispatch, require a changed head and verify `ROUND < MAX_ROUNDS`; increment and persist ROUND first. Run the chosen command once. On an ambiguous, missing, or failed result, stop without retrying.
 
 **DO NOT**: Read the code and review it yourself, skip the skill.
-**CHECKPOINT**: Did you invoke `$prp-review`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-review`? If not → STOP → invoke it.
 
 ### 10.3 Evaluate Result
 
@@ -766,7 +768,7 @@ These instructions set the standalone review-fix limit.
 
 ### No review artifact exists
 
-Stop and tell user to run `$prp-review {NUMBER}` first.
+Stop and tell user to run `prp-review {NUMBER}` first.
 
 ### PR branch has conflicts
 
@@ -805,7 +807,7 @@ If `LOOP_MODE = false` (single-pass): Display "Manual review required. See skip 
 
 By default, suggestions are included AND the loop continues until they are resolved. To fix only critical/high and skip suggestion-severity entirely:
 ```
-$prp-review-fix {NUMBER} --severity critical,high,medium
+prp-review-fix {NUMBER} --severity critical,high,medium
 ```
 
 Note: passing `--severity` implicitly disables LOOP_MODE (see Input → Flag semantics). To fix Critical/High first with a loop but without Suggestions, run `--severity critical,high,medium` once, then run review-fix again without flags to enter loop mode for whatever remains.
@@ -815,12 +817,12 @@ Note: passing `--severity` implicitly disables LOOP_MODE (see Input → Flag sem
 ## Usage Examples
 
 ```
-$prp-review-fix 163                                    # LOOP mode — fix all + re-review until 0 issues
-$prp-review-fix 163 --severity critical,high           # SINGLE-PASS — only critical and high
-$prp-review-fix 163 --single-pass                      # SINGLE-PASS explicit — fix all once, exit
-$prp-review-fix 163 --max-rounds 1                     # keep only the input round
-$prp-review-fix                                        # Current branch's PR, LOOP mode
-$prp-review-fix .prp-output/reviews/pr-42-review-codex.md  # By artifact path, LOOP mode
+prp-review-fix 163                                    # LOOP mode — fix all + re-review until 0 issues
+prp-review-fix 163 --severity critical,high           # SINGLE-PASS — only critical and high
+prp-review-fix 163 --single-pass                      # SINGLE-PASS explicit — fix all once, exit
+prp-review-fix 163 --max-rounds 1                     # keep only the input round
+prp-review-fix                                        # Current branch's PR, LOOP mode
+prp-review-fix .prp-output/reviews/pr-42-review-codex.md  # By artifact path, LOOP mode
 ```
 
 ---

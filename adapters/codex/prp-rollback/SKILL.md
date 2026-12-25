@@ -5,6 +5,8 @@ metadata:
   short-description: Safely undo implementation changes
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 # PRP Rollback — Safely Undo Implementation Changes
 
 ## Input
@@ -120,7 +122,7 @@ Display:
 **Reset to**: `{commit-hash}` (origin/main)
 **Stash backup**: `{stash-name}`
 
-To restore your work: `$prp-rollback --restore`
+To restore your work: `prp-rollback --restore`
 ```
 
 ## Step 5: CLEANUP (optional)
@@ -145,10 +147,10 @@ Do NOT delete automatically. Only suggest.
 ## Usage Examples
 
 ```
-$prp-rollback                # Interactive — shows options
-$prp-rollback --soft         # Unstage only, keep files
-$prp-rollback --hard         # Full revert with stash backup
-$prp-rollback --restore      # Recover from previous rollback
+prp-rollback                # Interactive — shows options
+prp-rollback --soft         # Unstage only, keep files
+prp-rollback --hard         # Full revert with stash backup
+prp-rollback --restore      # Recover from previous rollback
 ```
 
 ## Success Criteria

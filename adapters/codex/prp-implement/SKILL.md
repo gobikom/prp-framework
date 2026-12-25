@@ -5,6 +5,8 @@ metadata:
   short-description: Execute implementation plan
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -113,7 +115,7 @@ Locate and understand:
 ```
 Error: Plan not found at $ARGUMENTS
 
-Create a plan first: $prp-plan "feature description"
+Create a plan first: prp-plan "feature description"
 ```
 
 **PHASE_1_CHECKPOINT:**
@@ -782,7 +784,7 @@ Based on implementation:
 
 ## Phase 6: OUTPUT - Report to User
 
-**Skip this phase** if invoked as part of `$prp-run-all` (detected by: `.prp-output/state/run-all.state.md` exists, or `[WORKSPACE CONTEXT]` present). The orchestrator produces its own summary in Step 7.
+**Skip this phase** if invoked as part of `prp-run-all` (detected by: `.prp-output/state/run-all.state.md` exists, or `[WORKSPACE CONTEXT]` present). The orchestrator produces its own summary in Step 7.
 
 ```markdown
 ## Implementation Complete
@@ -835,15 +837,15 @@ Based on implementation:
 **Next Phase**: {next pending phase, or "All phases complete!"}
 {If next phase can parallel: "Note: Phase {X} can also start now (parallel)"}
 
-To continue: `$prp-plan {prd-path}`
+To continue: `prp-plan {prd-path}`
 
 ### Next Steps
 
 1. Review the report (especially if deviations noted)
 2. Do not push here; prp-pr pushes once at the final head.
-3. Create PR: `gh pr create` or `$prp-pr`
+3. Create PR: `gh pr create` or `prp-pr`
 4. Merge: `safe-merge {PR_NUMBER} --squash` (fallback: `gh pr merge --squash`)
-{If more phases: "5. Continue with next phase: `$prp-plan {prd-path}`"}
+{If more phases: "5. Continue with next phase: `prp-plan {prd-path}`"}
 ```
 
 > **Note for orchestrators**: The "Next Steps" above are for standalone usage only. If this command was invoked as part of run-all, the orchestrator should ignore these suggestions and proceed to its next step (Step 3.1: verify artifacts, then Step 4: commit).

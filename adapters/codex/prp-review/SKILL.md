@@ -5,6 +5,8 @@ metadata:
   short-description: Review pull request
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -837,19 +839,19 @@ If implementation report references a Source PRD:
 ## Workflow Integration
 
 **Before creating PR**:
-1. Run `$prp-review` on current branch
+1. Run `prp-review` on current branch
 2. Fix critical and important issues
 3. Re-run to verify
 4. Create PR
 
 **During PR review**:
-1. Run `$prp-review <pr-number>`
+1. Run `prp-review <pr-number>`
 2. Review posts summary to GitHub with formal approve/request-changes
 3. Address feedback
 4. Re-run targeted aspects
 
 **After making changes**:
-1. Run specific aspects: `$prp-review <pr-number> tests code`
+1. Run specific aspects: `prp-review <pr-number> tests code`
 2. Verify issues resolved
 3. Push updates
 
@@ -858,15 +860,15 @@ If implementation report references a Source PRD:
 ## Usage Examples
 
 ```
-$prp-review 163                        # Full review
-$prp-review 163 tests errors           # Specific aspects
-$prp-review 163 security deps          # Security + dependency only
-$prp-review                            # Current branch's PR
-$prp-review 42 code docs              # Only code and docs
-$prp-review 42 simplify               # Just simplify
-$prp-review 42 perf a11y              # Performance + accessibility focus
-$prp-review 163 --since-last-review   # Incremental re-review
-$prp-review --metrics                  # View review metrics
+prp-review 163                        # Full review
+prp-review 163 tests errors           # Specific aspects
+prp-review 163 security deps          # Security + dependency only
+prp-review                            # Current branch's PR
+prp-review 42 code docs              # Only code and docs
+prp-review 42 simplify               # Just simplify
+prp-review 42 perf a11y              # Performance + accessibility focus
+prp-review 163 --since-last-review   # Incremental re-review
+prp-review --metrics                  # View review metrics
 ```
 
 ---

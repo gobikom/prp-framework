@@ -4,6 +4,9 @@ description: "Interactive PRD generator - problem-first, hypothesis-driven produ
 metadata:
   short-description: prd
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ---
 
 ## Your Role
@@ -464,7 +467,7 @@ After generating, report:
 
 1. Manually compare draft PRDs from different tools (in `drafts/` subdirectory)
 2. Merge best sections to final PRD: `.prp-output/prds/{name}-prd.md` (no suffix)
-3. Run: `$prp-plan .prp-output/prds/{name}-prd.md`
+3. Run: `prp-plan .prp-output/prds/{name}-prd.md`
 
 Plan command references final merged PRD only (not drafts).
 ```

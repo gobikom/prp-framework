@@ -5,6 +5,7 @@ metadata:
   short-description: Fix from investigation
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
 
 # Implement Issue
 
@@ -14,7 +15,7 @@ metadata:
 
 ## Your Mission
 
-Execute the implementation plan from `$prp-issue-investigate`:
+Execute the implementation plan from `prp-issue-investigate`:
 
 1. Load and validate the artifact
 2. Ensure git state is correct
@@ -68,7 +69,7 @@ cat {artifact-path}
 ```
 ❌ No artifact found for issue #{number} at .prp-output/issues/issue-{number}*.md
 
-Run `$prp-issue-investigate {number}` first to create the implementation plan.
+Run `prp-issue-investigate {number}` first to create the implementation plan.
 ```
 
 **PHASE_1_CHECKPOINT:**
@@ -99,7 +100,7 @@ File: src/x.ts:45
 - Actual code: {different snippet}
 
 Options:
-1. Re-run $prp-issue-investigate to get fresh analysis
+1. Re-run prp-issue-investigate to get fresh analysis
 2. Proceed carefully with manual adjustments
 ```
 
@@ -563,7 +564,7 @@ git push
 ### Artifact is outdated
 
 - Warn user about drift
-- Suggest re-running `$prp-issue-investigate`
+- Suggest re-running `prp-issue-investigate`
 - Can proceed with caution if changes are minor
 
 ### Tests fail after implementation

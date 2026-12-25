@@ -4,6 +4,9 @@ description: "Acceptance criteria verification — Playwright browser testing, A
 metadata:
   short-description: QA acceptance testing
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 # PRP QA — Acceptance Criteria Verification
 
 ## Input
@@ -72,7 +75,7 @@ curl -s -o /dev/null -w '%{http_code}' http://localhost:5173 && echo "localhost:
 curl -s -o /dev/null -w '%{http_code}' http://localhost:8080 && echo "localhost:8080"
 ```
 
-If no URL found: STOP — "No target URL provided and no local dev server detected. Provide a URL: `$prp-qa <url> --criteria '...'`"
+If no URL found: STOP — "No target URL provided and no local dev server detected. Provide a URL: `prp-qa <url> --criteria '...'`"
 
 ### 0.2 Gather Acceptance Criteria
 
@@ -475,7 +478,7 @@ cat > /tmp/qa-comment-${RUN_ID}.md << 'EOF'
 
 {bug details}
 
-Tested by: $prp-qa
+Tested by: prp-qa
 EOF
 gh issue comment {ISSUE_NUMBER} --body-file /tmp/qa-comment-${RUN_ID}.md \
   || echo "WARNING: gh failed to post QA comment — body saved at /tmp/qa-comment-${RUN_ID}.md"
@@ -554,11 +557,11 @@ Screenshots: {RUN_DIR}/screenshots/
 ## Usage Examples
 
 ```
-$prp-qa http://localhost:3000/workflows --criteria "Filters work, mobile layout has no horizontal scroll, status badges show correct colors"
-$prp-qa http://localhost:3000/tasks --issue 422
-$prp-qa https://dashboard.goko.digital --plan .prp-output/plans/dashboard-plan.md
-$prp-qa http://localhost:8080/api/tasks --api-only --criteria "Returns JSON array, status 200, items have id+title+status fields"
-$prp-qa http://localhost:3000 --viewports desktop,mobile,tablet --criteria "Responsive layout, no overflow on mobile"
+prp-qa http://localhost:3000/workflows --criteria "Filters work, mobile layout has no horizontal scroll, status badges show correct colors"
+prp-qa http://localhost:3000/tasks --issue 422
+prp-qa https://dashboard.goko.digital --plan .prp-output/plans/dashboard-plan.md
+prp-qa http://localhost:8080/api/tasks --api-only --criteria "Returns JSON array, status 200, items have id+title+status fields"
+prp-qa http://localhost:3000 --viewports desktop,mobile,tablet --criteria "Responsive layout, no overflow on mobile"
 ```
 
 ---

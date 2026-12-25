@@ -5,6 +5,8 @@ metadata:
   short-description: Create implementation plan
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -677,7 +679,7 @@ The `[ -n "$BR" ]` guard is essential — on a detached HEAD `git branch --show-
 
 **Confidence Score**: {X}/10 (P:{p} G:{g} I:{i} V:{v} T:{t})
 
-**Next Step**: `$prp-implement .prp-output/plans/{feature-name}-{TIMESTAMP}.plan.md`
+**Next Step**: `prp-implement .prp-output/plans/{feature-name}-{TIMESTAMP}.plan.md`
 ```
 
 ---

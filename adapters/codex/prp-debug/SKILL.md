@@ -5,6 +5,8 @@ metadata:
   short-description: Root cause analysis
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 # PRP Debug — Root Cause Analysis
 
 ## Input
@@ -293,9 +295,9 @@ WHY: {First level cause}
 ## Usage Examples
 
 ```
-$prp-debug "TypeError: Cannot read property 'id' of undefined at UserService.ts:45"
-$prp-debug "Login fails intermittently on production" --quick
-$prp-debug "Build started failing after upgrading to v3.0"
+prp-debug "TypeError: Cannot read property 'id' of undefined at UserService.ts:45"
+prp-debug "Login fails intermittently on production" --quick
+prp-debug "Build started failing after upgrading to v3.0"
 ```
 
 ## Success Criteria

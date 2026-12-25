@@ -5,13 +5,15 @@ metadata:
   short-description: issue investigate
 ---
 
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ---
 
 ## Your Mission
 
 Investigate the issue/problem and produce a comprehensive implementation plan that:
 
-1. Can be executed by `$prp-issue-fix`
+1. Can be executed by `prp-issue-fix`
 2. Is posted as a GitHub comment (if GH issue provided)
 3. Captures all context needed for one-pass implementation
 
@@ -509,7 +511,7 @@ gh issue comment {number} --body "$(cat <<'EOF'
 
 ### Next Step
 
-To implement: `$prp-issue-fix {number}`
+To implement: `prp-issue-fix {number}`
 
 ---
 
@@ -564,7 +566,7 @@ EOF
 
 ### Next Step
 
-Run `$prp-issue-fix {number}` to execute the plan.
+Run `prp-issue-fix {number}` to execute the plan.
 ```
 
 ---

@@ -4,6 +4,9 @@ description: "Execute the complete PRP lifecycle end-to-end — issue context, s
 metadata:
   short-description: Full PRP workflow
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 Run-all is typically the top-level orchestrator and NOT a sub-agent. However, if your input context contains `[WORKSPACE CONTEXT]`, the parent framework has already set up the environment — skip CLAUDE.md reading and use provided toolchain context.
@@ -37,7 +40,7 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--fast` | Fast-track plan mode (lighter codebase analysis). Ignored if PLAN_PATH already set. |
 | `--ralph`, `--ralph-max-iter N` | Removed (prp-framework#209). Print one warning line `--ralph was removed (prp-framework#209); running implement` and continue as a normal implement run. Never an error; skip the value after `--ralph-max-iter`. |
 | `--skip-review` | Set SKIP_REVIEW = true. Skip Step 6. |
-| `--review-single-agent` | Use `$prp-review` (single agent) instead of default `$prp-review-agents` (multi-agent). Saves tokens. |
+| `--review-single-agent` | Use `prp-review` (single agent) instead of default `prp-review-agents` (multi-agent). Saves tokens. |
 | `--no-pr` | Set NO_PR = true. Skip Steps 5 and 6. |
 | `--fix-severity <levels>` | Override review-fix severity (default: `critical,high,medium,suggestion`) |
 | `--resume` | Resume from last failed step using saved state |
@@ -46,9 +49,9 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--issue <N>` | Fetch GitHub issue #N context. Set ISSUE_NUMBER = N. Extracts title + body as FEATURE. |
 | `--merge` | Auto squash-merge PR after review passes (0 issues). Set AUTO_MERGE = true. |
 | `--max-review-rounds <N>` | Override max review-fix cycles (default: 6). |
-| `--verify` | Run $prp-verify before merge to check requirements traceability (Step 7.5). Set VERIFY = true. (automatic when the PR head has .prp-verify/feature-map.yaml — forced in Step 1/resume/Step 8; no flag can turn it off) |
-| `--qa-delegate=<agent>` | Delegate QA to agent after merge via $prp-qa --delegate (Step 8.5). Set QA_DELEGATE = agent. |
-| `--done` | Run $prp-done after QA delegation to close issue when all gates pass (Step 9). Set DONE = true. Requires --issue. |
+| `--verify` | Run prp-verify before merge to check requirements traceability (Step 7.5). Set VERIFY = true. (automatic when the PR head has .prp-verify/feature-map.yaml — forced in Step 1/resume/Step 8; no flag can turn it off) |
+| `--qa-delegate=<agent>` | Delegate QA to agent after merge via prp-qa --delegate (Step 8.5). Set QA_DELEGATE = agent. |
+| `--done` | Run prp-done after QA delegation to close issue when all gates pass (Step 9). Set DONE = true. Requires --issue. |
 | `--dry-run` | Preview all steps without executing. Show estimated token cost. Exit after preview. |
 | Remaining text | Set FEATURE = text |
 
@@ -107,15 +110,15 @@ Steps that would run:
   Step 0.8: Fetch issue        -> {skipped (no --issue) | gh issue view N}
   Step 1: Create branch        -> feature/{slug}
   Step 2: Create plan          -> {skipped (small issue or --skip-plan) | --fast (medium) | full (large)}
-  Step 3: Implement            -> $prp-implement (single pass)
+  Step 3: Implement            -> prp-implement (single pass)
   Step 4: Commit               -> conventional commit on feature branch
   Step 5: Create PR            -> {skipped (--no-pr) | PR to main, Fixes #N if --issue}
   Step 6: Review & Fix         -> {skipped (--skip-review) | review-fix loop (max {MAX_CYCLES} rounds, target: 0 issues)}
   Step 7: Summary              -> final report
-  Step 7.5: Verify             -> {skipped (no --verify) | $prp-verify --pr {PR_NUMBER} --issue {ISSUE_NUMBER}}
+  Step 7.5: Verify             -> {skipped (no --verify) | prp-verify --pr {PR_NUMBER} --issue {ISSUE_NUMBER}}
   Step 8: Merge & Cleanup      -> {skipped (no --merge) | squash merge + cleanup}
-  Step 8.5: QA Delegate        -> {skipped (no --qa-delegate) | $prp-qa --delegate={QA_DELEGATE} --issue {ISSUE_NUMBER}}
-  Step 9: Done                 -> {skipped (no --done or no --issue) | $prp-done {ISSUE_NUMBER}}
+  Step 8.5: QA Delegate        -> {skipped (no --qa-delegate) | prp-qa --delegate={QA_DELEGATE} --issue {ISSUE_NUMBER}}
+  Step 9: Done                 -> {skipped (no --done or no --issue) | prp-done {ISSUE_NUMBER}}
 
 Estimated token cost:
   Plan:      {~0K (skipped) | ~5-10K (fast) | ~10-20K (full)}
@@ -350,7 +353,7 @@ Run project's standard validation (type-check, lint, test, build).
 Save to `.prp-output/plans/issue-{ISSUE_NUMBER}-stub-{RUN_TIMESTAMP}.plan.md` (or `stub-{RUN_TIMESTAMP}.plan.md` if no issue).
 Set PLAN_PATH to the saved file path.
 
-If NOT skipping: Use `$prp-plan` with FEATURE (append `--fast` if FAST_PLAN, `--no-interact` if NO_INTERACT, `--package {MONOREPO_PACKAGE}` if set).
+If NOT skipping: Use `prp-plan` with FEATURE (append `--fast` if FAST_PLAN, `--no-interact` if NO_INTERACT, `--package {MONOREPO_PACKAGE}` if set).
 
 This will: analyze codebase (lighter if --fast), generate plan with validation commands, integration points, confidence score. Save to `.prp-output/plans/`.
 
@@ -358,7 +361,7 @@ This will: analyze codebase (lighter if --fast), generate plan with validation c
 **Failure** → STOP.
 
 **DO NOT**: Read plan skill and execute logic yourself, analyze codebase directly.
-**CHECKPOINT**: If not skipping, did you invoke `$prp-plan`? If not → STOP → invoke it.
+**CHECKPOINT**: If not skipping, did you invoke `prp-plan`? If not → STOP → invoke it.
 
 ---
 
@@ -374,7 +377,7 @@ Runs on every path that sets PLAN_PATH and has not yet reached Step 4: `--prp-pa
 
 ### Step 3: IMPLEMENT (skip if RESUME_FROM > 3)
 
-Use `$prp-implement` with PLAN_PATH.
+Use `prp-implement` with PLAN_PATH.
 
 This will: detect toolchain, execute plan, validate (typecheck, lint, test, build), write report (timestamp), generate review context (`pr-context-{branch}.md` — even on early failure), archive plan (GATE).
 
@@ -383,7 +386,7 @@ This will: detect toolchain, execute plan, validate (typecheck, lint, test, buil
 **Failure** → STOP, report which task/validation failed.
 
 **DO NOT**: Read implement skill and execute logic yourself, write code directly.
-**CHECKPOINT**: Did you invoke `$prp-implement`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-implement`? If not → STOP → invoke it.
 **Hard STOP — `STOPPED:` output**: if implement reports `STOPPED:` (e.g. `STOPPED: blocked-design`), that is a terminal outcome for the whole run: do NOT proceed to Step 3.1, do NOT run the Step 3.2 "Create Missing Artifacts" fallback, do NOT fabricate a report or review context. Write `status: stopped` and the `STOPPED:` reason to the state file (keep the worktree and lock so `--resume` can pick up), report the `STOPPED:` line verbatim, and stop.
 **TRANSITION**: Implement succeeded (no `STOPPED:` line) → **immediately proceed to Step 3.1**.
 
@@ -417,19 +420,19 @@ Save to: `.prp-output/reviews/pr-context-{BRANCH}.md`
 
 ### Step 4: COMMIT (skip if RESUME_FROM > 4)
 
-Use `$prp-commit`.
+Use `prp-commit`.
 
 **Failure**: pre-commit hook → fix and retry.
 
 **DO NOT**: Run git add/commit directly, manually stage files.
-**CHECKPOINT**: Did you invoke `$prp-commit`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-commit`? If not → STOP → invoke it.
 **TRANSITION**: Commit succeeded → **immediately proceed to Step 5** (or Step 7 if NO_PR).
 
 ---
 
 ### Step 5: CREATE PR (skip if NO_PR or RESUME_FROM > 5)
 
-Use `$prp-pr` (pass `--no-interact` if NO_INTERACT).
+Use `prp-pr` (pass `--no-interact` if NO_INTERACT).
 
 If ISSUE_NUMBER is set: ensure the PR body includes `Fixes #{ISSUE_NUMBER}` so the issue auto-closes on merge.
 
@@ -437,7 +440,7 @@ If ISSUE_NUMBER is set: ensure the PR body includes `Fixes #{ISSUE_NUMBER}` so t
 **Failure** → STOP.
 
 **DO NOT**: Run gh pr create directly, manually craft PR body.
-**CHECKPOINT**: Did you invoke `$prp-pr`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-pr`? If not → STOP → invoke it.
 **TRANSITION**: PR created → **immediately proceed to Step 6** (or Step 7 if SKIP_REVIEW).
 
 ---
@@ -458,8 +461,8 @@ REVIEW_STARTED_AT=$(date +%s)
 
 | REVIEW_SINGLE_AGENT | Command | Description |
 |---------------------|---------|-------------|
-| false (default) | `$prp-review-agents` | Multi-agent review (specialized agents in parallel) |
-| true | `$prp-review` | Single-agent review (faster, saves tokens) |
+| false (default) | `prp-review-agents` | Multi-agent review (specialized agents in parallel) |
+| true | `prp-review` | Single-agent review (faster, saves tokens) |
 
 Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH}.md` exists, pass `--context` flag for token optimization.
 
@@ -467,8 +470,8 @@ Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH
 
 | Command | REVIEW_ARTIFACT path |
 |---------|---------------------|
-| `$prp-review-agents` | `.prp-output/reviews/pr-{PR_NUMBER}-agents-review.md` |
-| `$prp-review` | `.prp-output/reviews/pr-{PR_NUMBER}-review-codex.md` |
+| `prp-review-agents` | `.prp-output/reviews/pr-{PR_NUMBER}-agents-review.md` |
+| `prp-review` | `.prp-output/reviews/pr-{PR_NUMBER}-review-codex.md` |
 
 **DO NOT**: Read code and review it yourself, skip the skill.
 **CHECKPOINT**: Did you invoke the review command? If not → STOP → invoke it.
@@ -501,7 +504,7 @@ fi
 | 0 | artifact exists, fresh, tier-correct, verdict 0-issues | `review_miss_count = 0`. Set REVIEW_VERDICT = "0_issues" **from the gate output**, → continue 6.2 |
 | 1 | artifact missing | `review_miss_count += 1` (state file). The review did NOT run. Check pwd (cross-repo cwd resets write artifacts to the wrong repo — see known PRP issue). If `review_miss_count >= 2` → workflow status = "Needs Manual Fixes", NEVER "Complete". Else re-run 6.1 |
 | 2 | artifact stale (predates this run) | Same as exit 1 — counts as a miss, re-run 6.1 |
-| 3 | wrong tier (single-agent on logic change) | Re-run 6.1 with `$prp-review-agents` |
+| 3 | wrong tier (single-agent on logic change) | Re-run 6.1 with `prp-review-agents` |
 | 4 | verdict in FILE is not 0-issues | → Step 6.3 (fix loop) using the artifact's actual findings |
 
 **DO NOT**: set REVIEW_VERDICT from what the review sub-skill *said* in conversation — only from the gate script's output. A claim without an on-disk artifact is not a review.
@@ -518,12 +521,12 @@ Evaluate from the ARTIFACT FILE (gated in 6.2.0). Check for issues matching `FIX
 
 #### 6.3 Fix Issues
 
-Use `$prp-review-fix` with `{REVIEW_ARTIFACT} --severity {FIX_SEVERITY}`.
+Use `prp-review-fix` with `{REVIEW_ARTIFACT} --severity {FIX_SEVERITY}`.
 
 This will: detect toolchain, load artifact directly, fix issues by severity, validate with GATE, commit and push, post summary to PR.
 
 **DO NOT**: Manually read and fix issues yourself, run validation separately.
-**CHECKPOINT**: Did you invoke `$prp-review-fix`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-review-fix`? If not → STOP → invoke it.
 
 **Capture review-fix outcome** for Step 6.4:
 
@@ -541,14 +544,14 @@ Increment: `REVIEW_CYCLE += 1`
 
 Re-run review to confirm fixes resolved issues and no regressions introduced.
 
-**Re-verify always uses single-agent review** (`$prp-review`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
+**Re-verify always uses single-agent review** (`prp-review`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
 
 **Re-verify mode depends on `PENDING_SKIPPED`:**
 
 | PENDING_SKIPPED | Re-verify command | Why |
 |-----------------|-------------------|-----|
-| `false` (all fixed) | `$prp-review {PR_NUMBER} --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
-| `true` (some/all skipped) | `$prp-review {PR_NUMBER} --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
+| `false` (all fixed) | `prp-review {PR_NUMBER} --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
+| `true` (some/all skipped) | `prp-review {PR_NUMBER} --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
 
 If `--since-last-review` not supported or fails, fall back to full review with `--context` flag. Display: `"WARN: --since-last-review not supported — falling back to full review (higher token cost)."`
 
@@ -604,18 +607,18 @@ Generate final report (state cleanup deferred to after Step 8).
 | Step | Command | Result |
 |------|---------|--------|
 | Issue | gh issue view | {#{N} title or "N/A"} |
-| Plan | $prp-plan | {path or "skipped (small issue)" or "skipped"} |
-| Implement | $prp-implement | {tasks completed} |
-| Commit | $prp-commit | {commit hash} |
-| PR | $prp-pr | {PR URL or "skipped"} |
-| Review | $prp-review | {verdict} |
-| Review Fix | $prp-review-fix | {N fixed, N skipped or "not needed"} |
-| Re-verify | $prp-review | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
-| Verify | $prp-verify | {PASS/FAIL/PARTIAL or "skipped (no --verify)"} |
+| Plan | prp-plan | {path or "skipped (small issue)" or "skipped"} |
+| Implement | prp-implement | {tasks completed} |
+| Commit | prp-commit | {commit hash} |
+| PR | prp-pr | {PR URL or "skipped"} |
+| Review | prp-review | {verdict} |
+| Review Fix | prp-review-fix | {N fixed, N skipped or "not needed"} |
+| Re-verify | prp-review | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
+| Verify | prp-verify | {PASS/FAIL/PARTIAL or "skipped (no --verify)"} |
 | Merge | gh pr merge --squash | {pending (Step 8) or "skipped (no --merge)"} |
-| Cleanup | $prp-cleanup | {pending (Step 8) or "skipped"} |
-| QA Delegate | $prp-qa --delegate | {dispatched to {QA_DELEGATE} or "skipped (no --qa-delegate)"} |
-| Done | $prp-done | {closed #{ISSUE_NUMBER} or "skipped" or "pending QA"} |
+| Cleanup | prp-cleanup | {pending (Step 8) or "skipped"} |
+| QA Delegate | prp-qa --delegate | {dispatched to {QA_DELEGATE} or "skipped (no --qa-delegate)"} |
+| Done | prp-done | {closed #{ISSUE_NUMBER} or "skipped" or "pending QA"} |
 
 ### Artifacts
 
@@ -650,7 +653,7 @@ Generate final report (state cleanup deferred to after Step 8).
 - VERIFY = true
 - REVIEW_VERDICT = "0_issues"
 
-Use `$prp-verify` with `--pr {PR_NUMBER}` (append `--issue {ISSUE_NUMBER}` if set, else `--plan {PLAN_PATH}`).
+Use `prp-verify` with `--pr {PR_NUMBER}` (append `--issue {ISSUE_NUMBER}` if set, else `--plan {PLAN_PATH}`).
 
 This will: fetch the PR diff, gather acceptance criteria from the linked issue or plan, check each criterion for implementation evidence, and produce a verify artifact at `.prp-output/reviews/pr-{PR_NUMBER}-verify.md`.
 
@@ -665,7 +668,7 @@ This will: fetch the PR diff, gather acceptance criteria from the linked issue o
 | VERIFY FAILED | STOP — "Requirements verification failed. Fix issues then re-run with --verify." Do NOT merge. |
 
 **DO NOT**: Manually inspect the diff yourself, skip the skill.
-**CHECKPOINT**: Did you invoke `$prp-verify`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-verify`? If not → STOP → invoke it.
 **TRANSITION**: Verify passed → **immediately proceed to Step 8**.
 
 ---
@@ -730,7 +733,7 @@ safe-merge {PR_NUMBER} --squash
 
 #### 8.2 Cleanup
 
-Use `$prp-cleanup`.
+Use `prp-cleanup`.
 
 This will: verify PR merged, delete local branch, switch to main, pull latest.
 
@@ -763,14 +766,14 @@ State and lock files are only deleted here — after merge and cleanup succeed. 
 - QA_DELEGATE is set (non-empty)
 - Step 8 merged successfully (or AUTO_MERGE was skipped but --qa-delegate still requested)
 
-Use `$prp-qa --delegate={QA_DELEGATE}` with `--issue {ISSUE_NUMBER}` (required — QA needs criteria source).
+Use `prp-qa --delegate={QA_DELEGATE}` with `--issue {ISSUE_NUMBER}` (required — QA needs criteria source).
 
 If ISSUE_NUMBER is empty: SKIP with WARN: "--qa-delegate requires --issue to source acceptance criteria."
 
 This will: delegate QA execution to the target agent asynchronously. The agent will test acceptance criteria and post QA results as a comment on the issue. Current session does NOT wait for QA completion.
 
 **DO NOT**: Run QA yourself, wait for the agent to finish.
-**CHECKPOINT**: Did you invoke `$prp-qa --delegate={QA_DELEGATE}`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-qa --delegate={QA_DELEGATE}`? If not → STOP → invoke it.
 **TRANSITION**: Delegation dispatched → **immediately proceed to Step 9** (if DONE) or finish.
 
 ---
@@ -782,20 +785,20 @@ This will: delegate QA execution to the target agent asynchronously. The agent w
 - ISSUE_NUMBER is set
 - Step 8 merged successfully
 
-**Note**: If Step 8.5 delegated QA, Step 9 will likely block on Gate 4 (QA PENDING). That is expected — run `$prp-done {ISSUE_NUMBER}` again after Vera QA posts results.
+**Note**: If Step 8.5 delegated QA, Step 9 will likely block on Gate 4 (QA PENDING). That is expected — run `prp-done {ISSUE_NUMBER}` again after Vera QA posts results.
 
-Use `$prp-done {ISSUE_NUMBER}`.
+Use `prp-done {ISSUE_NUMBER}`.
 
 This will: check all completion gates (PR merged, review artifact, verify artifact, Vera QA), then close the issue if all pass.
 
 | Result | Action |
 |--------|--------|
 | All gates pass | Issue closed ✅ |
-| Gate 4 pending (QA delegated but not done) | WARN: "QA not yet complete — issue NOT closed. Re-run `$prp-done {ISSUE_NUMBER}` after Vera posts QA results." |
+| Gate 4 pending (QA delegated but not done) | WARN: "QA not yet complete — issue NOT closed. Re-run `prp-done {ISSUE_NUMBER}` after Vera posts QA results." |
 | Any other gate fails | STOP — report failed gates. Issue NOT closed. |
 
 **DO NOT**: Close the issue directly with gh, skip the skill.
-**CHECKPOINT**: Did you invoke `$prp-done`? If not → STOP → invoke it.
+**CHECKPOINT**: Did you invoke `prp-done`? If not → STOP → invoke it.
 
 ---
 
@@ -806,9 +809,9 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 3. **Stop on failure** — never continue with broken state.
 4. **Pass context forward** — information flows from earlier to later steps. Pass `--context` to review.
 5. **No extra validation** — each skill validates its own output. Adding more wastes tokens.
-6. **One commit per implementation** — review fixes committed separately by `$prp-review-fix`.
+6. **One commit per implementation** — review fixes committed separately by `prp-review-fix`.
 7. **Max review cycles** — configurable via `--max-review-rounds` (default 6). Target is 0 issues all severities. STOP and report if exceeded.
-8. **Re-verify after fix** — always re-run `$prp-review` after fix. Use `--since-last-review` for token optimization.
+8. **Re-verify after fix** — always re-run `prp-review` after fix. Use `--since-last-review` for token optimization.
 9. **No-interact means ZERO questions** — when `NO_INTERACT = true`: NEVER ask user questions. Make autonomous decisions, pick defaults. Pass `--no-interact` to sub-commands.
 10. **State management** — update state file after every step. Delete on completion. Support `--resume`.
 
@@ -835,22 +838,22 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 ## Usage Examples
 
 ```
-$prp-run-all Add JWT auth                             # Full workflow
-$prp-run-all --issue 87 --merge                       # Issue-driven: fetch issue → implement → review → merge
-$prp-run-all --issue 42 --merge --no-interact         # Fully autonomous issue lifecycle
-$prp-run-all --issue 100                              # Issue-driven without auto-merge
-$prp-run-all Add JWT auth --fast                      # Fast-track plan
-$prp-run-all --prp-path plans/jwt.plan.md             # Skip plan creation
-$prp-run-all --skip-plan                              # Select from available plans
-$prp-run-all Add JWT auth --skip-review               # Skip review step
-$prp-run-all --prp-path plans/jwt.plan.md --no-pr     # Implement + commit only
-$prp-run-all Add JWT auth --no-interact               # Fully autonomous
-$prp-run-all Add JWT auth --dry-run                   # Preview without executing
-$prp-run-all --resume                                 # Resume from last failure
-$prp-run-all Add JWT auth --fix-severity critical,high # Fix only blocking issues
-$prp-run-all --issue 55 --max-review-rounds 3 --merge # Custom review rounds
-$prp-run-all --issue 87 --merge --verify              # Full workflow + requirements verification before merge
-$prp-run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full autonomous lifecycle with QA + issue closure
+prp-run-all Add JWT auth                             # Full workflow
+prp-run-all --issue 87 --merge                       # Issue-driven: fetch issue → implement → review → merge
+prp-run-all --issue 42 --merge --no-interact         # Fully autonomous issue lifecycle
+prp-run-all --issue 100                              # Issue-driven without auto-merge
+prp-run-all Add JWT auth --fast                      # Fast-track plan
+prp-run-all --prp-path plans/jwt.plan.md             # Skip plan creation
+prp-run-all --skip-plan                              # Select from available plans
+prp-run-all Add JWT auth --skip-review               # Skip review step
+prp-run-all --prp-path plans/jwt.plan.md --no-pr     # Implement + commit only
+prp-run-all Add JWT auth --no-interact               # Fully autonomous
+prp-run-all Add JWT auth --dry-run                   # Preview without executing
+prp-run-all --resume                                 # Resume from last failure
+prp-run-all Add JWT auth --fix-severity critical,high # Fix only blocking issues
+prp-run-all --issue 55 --max-review-rounds 3 --merge # Custom review rounds
+prp-run-all --issue 87 --merge --verify              # Full workflow + requirements verification before merge
+prp-run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full autonomous lifecycle with QA + issue closure
 ```
 
 ---
@@ -879,7 +882,7 @@ $prp-run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full auton
 | `--done` without `--issue` | SKIP Step 9 with WARN: "`--done` requires `--issue` to identify which issue to close." |
 | `--qa-delegate` without `--issue` | SKIP Step 8.5 with WARN: "`--qa-delegate` requires `--issue` to source acceptance criteria." |
 | `--verify` returns FAIL | STOP — do not merge. Report which criteria failed. User must fix and re-run with `--verify`. |
-| `--done` but Gate 4 PENDING (QA delegated, not yet posted) | Issue NOT closed. Re-run `$prp-done {ISSUE_NUMBER}` after Vera posts QA results. |
+| `--done` but Gate 4 PENDING (QA delegated, not yet posted) | Issue NOT closed. Re-run `prp-done {ISSUE_NUMBER}` after Vera posts QA results. |
 
 ---
 
@@ -899,7 +902,7 @@ $prp-run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full auton
 - MERGED: PR squash-merged if --merge and 0 issues (unless --no-pr or --skip-review)
 - VERIFIED: Verify artifact exists and PASS/PARTIAL verdict recorded if --verify (FAIL blocks merge)
 - QA_DELEGATED: QA task dispatched to target agent if --qa-delegate (async, does not block merge)
-- ISSUE_CLOSED: Issue closed via $prp-done if --done and all gates pass; PENDING blocks without error
+- ISSUE_CLOSED: Issue closed via prp-done if --done and all gates pass; PENDING blocks without error
 - CLEANED_UP: Branch deleted, main updated, issue closed if --issue
 - STATE_CLEANED: State and lock files deleted after completion
 - SUMMARY_REPORTED: User has clear next steps

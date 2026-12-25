@@ -4,6 +4,9 @@ description: "Generate PROJECT.md from code analysis, PRDs, and business context
 metadata:
   short-description: Generate PROJECT.md
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -266,7 +269,7 @@ These sections update automatically via `gen-ai-context.sh --update`:
 
 - `gen-ai-context.sh --check` — validate freshness
 - `gen-ai-context.sh --update` — refresh auto-gen sections
-- Runs automatically after `$prp-cleanup` (post-merge)
+- Runs automatically after `prp-cleanup` (post-merge)
 ```
 
 ---
