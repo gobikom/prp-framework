@@ -21,7 +21,7 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Iterative Perfection** - review-fix cycles, and multi-agent validation until all quality gates pass
 ✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and Phase 2.0c only prints a fixed disabled line (agent-devops#1467)
 ✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
-✅ **100% Workflow Parity** - 21 commands across all 6 adapters (20 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift
+✅ **100% Workflow Parity** - 20 commands across all 6 adapters (19 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift
 ✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 6 adapters with `scripts/generate-adapters.py`
 ✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
 ✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
@@ -237,14 +237,14 @@ prp-framework/
 │   ├── done.md
 │   └── qa.md
 ├── adapters/                   # Tool-specific adapters
-│   ├── claude-code/            # Claude Code core commands (21 commands, auto-generated)
+│   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
 │   ├── claude-code-agents/     # Claude Code agents (30 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
-│   ├── codex/                  # Skills for Codex and Antigravity (21 skills)
-│   ├── opencode/               # OpenCode commands (21 commands)
-│   ├── gemini/                 # Gemini commands (21 commands)
-│   ├── thclaws/                # thClaws skills (21 skills)
+│   ├── codex/                  # Skills for Codex and Antigravity (20 skills)
+│   ├── opencode/               # OpenCode commands (20 commands)
+│   ├── gemini/                 # Gemini commands (20 commands)
+│   ├── thclaws/                # thClaws skills (20 skills)
 │   └── generic/                # AGENTS.md for Kimi and other AI tools (natural language)
 ├── docs/                       # Documentation
 │   └── SCRIPTS-REFERENCE.md   # Detailed script docs

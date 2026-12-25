@@ -1183,9 +1183,46 @@ one_block() {
     for n in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
         ! grep -qE "^  $n:" "$repo/adapters.yml" || { echo "adapters.yml still declares $n" >&2; failed=1; }
         for p in "prompts/$n.md" "adapters/claude-code/prp-$n.md" \
-            "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md"; do
-            [ ! -e "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
+            "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md" \
+            "adapters/claude-code-plugin/plugins/prp-core/skills/prp-$n"; do
+            # -L as well: the plugin entry is a link, dangling once its codex skill is gone.
+            [ ! -e "$repo/$p" ] && [ ! -L "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
         done
     done
     [ "$failed" -eq 0 ]
+}
+
+@test "v4: the merged feature-review command name is absent" {
+    local repo="$PROMPTS_DIR/.." hits rc=0 p failed=0
+    local re='feature-review-agents'
+    if [ -e "$repo/.git" ]; then
+        hits="$(git -C "$repo" grep -n -I -F "$re" -- . ':!CHANGELOG.md' ':!changelog.d' \
+            ':!.prp-output' ':!scripts/install.sh' ':!tests' ':!docs/migration')" || rc=$?
+    else
+        hits="$(cd "$repo" && grep -rnIF --exclude=CHANGELOG.md --exclude=install.sh \
+            --exclude-dir=changelog.d --exclude-dir=.prp-output --exclude-dir=tests \
+            --exclude-dir=migration "$re" .)" || rc=$?
+    fi
+    # Only "no match" passes: 0 means hits, above 1 means the search itself failed.
+    [ "$rc" -eq 1 ] && [ -z "$hits" ] || { printf 'search rc=%s\n%s\n' "$rc" "$hits" >&2; failed=1; }
+    [ -f "$repo/adapters.yml" ] || { echo "adapters.yml missing" >&2; failed=1; }
+    ! grep -qE "^  $re:" "$repo/adapters.yml" || { echo "adapters.yml still declares $re" >&2; failed=1; }
+    for p in "prompts/$re.md" "adapters/claude-code/prp-$re.md" "adapters/codex/prp-$re" \
+        "adapters/thclaws/prp-$re" "adapters/gemini/$re.toml" "adapters/opencode/$re.md" \
+        "adapters/claude-code-plugin/plugins/prp-core/skills/prp-$re"; do
+        # -L as well: the plugin entry is a link, dangling once its codex skill is gone.
+        [ ! -e "$repo/$p" ] && [ ! -L "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
+    done
+    [ "$failed" -eq 0 ]
+}
+
+@test "v4: feature-review documents both modes and names no second command" {
+    local f="$PROMPTS_DIR/feature-review.md" flag
+    for flag in --focus --quick --single; do
+        grep -qF -- "| \`$flag" "$f" || { echo "argument table lacks $flag" >&2; return 1; }
+    done
+    grep -qE '^### 3\.4 Sequential mode' "$f"
+    # "{TOOL}:feature-review" was how each of the two old prompts pointed at the other.
+    ! grep -qF '{TOOL}:feature-review' "$f"
+    grep -qF -- '[--single]' "$PROMPTS_DIR/../adapters.yml"
 }

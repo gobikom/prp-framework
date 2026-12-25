@@ -798,6 +798,8 @@ $prp-feature-review packages/web --focus code
 "Review the packages/web folder focusing on security"
 ```
 
+Agents รันแบบ parallel เป็น default; ใช้ `--single` เพื่อรันทีละ pass ใน session เดียว (ใช้อัตโนมัติเมื่อไม่มี Agent tool) และ `--quick` เพื่อรันเฉพาะ code + security
+
 ---
 
 ---

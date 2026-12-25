@@ -122,16 +122,16 @@ ls -la .agents/skills/      # Should have prp-*/ (skipped when the Codex prp-cor
 
 ### Test Commands
 
-PRP Framework มี 19 core commands ใน 4 หมวดหมู่:
+PRP Framework มี 18 core commands ใน 4 หมวดหมู่:
 
 ```
 Development:  prd, design, plan, implement, commit, pr
-Review:       review, review-fix, review-agents*, feature-review, feature-review-agents*
+Review:       review, review-fix, review-agents*, feature-review*
 Debug/Issue:  debug, issue-investigate, issue-fix
 Automation:   rollback, cleanup, run-all
 ```
 
-> \* `review-agents` และ `feature-review-agents` spawn parallel Agent subprocesses สำหรับ deep review — available across all 5 adapters (v2.3.0+). ใช้ `review` หรือ `feature-review` สำหรับ single-session sequential แทนได้
+> \* `review-agents` และ `feature-review` spawn parallel Agent subprocesses สำหรับ deep review — available across all 5 adapters (v2.3.0+). ใช้ `review` หรือ `feature-review --single` สำหรับ single-session sequential แทนได้
 
 **Claude Code:**
 ```bash
@@ -158,9 +158,9 @@ Create `CLAUDE.md` (or equivalent) with project-specific conventions:
 
 PRP framework installed via: `.prp/` (submodule v2.0.0)
 
-Available commands (19 core commands):
+Available commands (18 core commands):
 - Development: prd, design, plan, implement, commit, pr
-- Review: review, review-fix, review-agents, feature-review, feature-review-agents
+- Review: review, review-fix, review-agents, feature-review
 - Debug/Issue: debug, issue-investigate, issue-fix
 - Automation: rollback, cleanup, run-all
 - Claude Code prefix: /prp-core:  |  Codex prefix: $prp-

@@ -3,8 +3,7 @@ commit.md	3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3 3
 debug.md	3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3 3
 design.md	3 3 3 3 3 3 3 3 3:bash 3 3:bash 3 4:markdown 3:typescript 3 3:typescript 3 3:sql 3 3:sql 3 3:sql 3 3:mermaid 3 3:mermaid 3 4 3:markdown 3
 done.md	3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3 3 3 3 3 3
-feature-review-agents.md	3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3:markdown 3 3:markdown 3
-feature-review.md	3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 4:markdown 3 3 3:json 3 4 3:bash 3 3:markdown 3 3:markdown 3
+feature-review.md	3:bash 3 3:bash 3 3:bash 3 4:markdown 3 3 3:json 3 4 3:bash 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3:markdown 3 3:markdown 3
 implement.md	3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3
 issue-fix.md	3:bash 3 3:bash 3 3 3 3 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 4:bash 3:bash 3 4 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3
 issue-investigate.md	3:bash 3 3 3 3 3 3:bash 3 3:bash 3 4:markdown 3:typescript 3 3:typescript 3 3:typescript 3 3:typescript 3 3:bash 3 4 3:bash 3 3:bash 3 4:bash 3:bash 3 4 3:markdown 3

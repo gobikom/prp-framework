@@ -42,36 +42,36 @@ yml_adapter_count() { yml_eval "len(c['adapters'])"; }
     [ "$(ls "$FRAMEWORK_DIR/adapters/gemini"/*.toml | wc -l)" -eq "$N" ]
 }
 
-# review-agents and feature-review-agents are full parallel-agents commands, not aliases
-# (since 0651358): each adapter must carry its own prompt's title as a whole "# <title>"
-# heading line. Content beyond the title is covered by "generated adapters are idempotent".
+# review-agents and feature-review run parallel agents from their own prompts, not aliases:
+# each adapter must carry its own prompt's title as a whole "# <title>" heading line.
+# Content beyond the title is covered by "generated adapters are idempotent".
 REVIEW_AGENTS_TITLE="PRP Review Agents — Parallel Multi-Agent PR Code Review"
-FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feature & Code Review"
+FEATURE_REVIEW_TITLE="Feature & Code Review"
 
-@test "review-agents and feature-review-agents titles come from their prompts" {
+@test "review-agents and feature-review titles come from their prompts" {
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/prompts/review-agents.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/prompts/feature-review-agents.md"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/prompts/feature-review.md"
 }
 
-@test "codex has review-agents and feature-review-agents commands" {
+@test "codex has review-agents and feature-review commands" {
     [ -d "$FRAMEWORK_DIR/adapters/codex/prp-review-agents" ]
-    [ -d "$FRAMEWORK_DIR/adapters/codex/prp-feature-review-agents" ]
+    [ -d "$FRAMEWORK_DIR/adapters/codex/prp-feature-review" ]
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/codex/prp-review-agents/SKILL.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/codex/prp-feature-review-agents/SKILL.md"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/adapters/codex/prp-feature-review/SKILL.md"
 }
 
-@test "all non-CC adapters have review-agents and feature-review-agents commands" {
+@test "all non-CC adapters have review-agents and feature-review commands" {
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/opencode/review-agents.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/opencode/feature-review-agents.md"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/adapters/opencode/feature-review.md"
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/gemini/feature-review-agents.toml"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/adapters/gemini/feature-review.toml"
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/thclaws/prp-review-agents/SKILL.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/thclaws/prp-feature-review-agents/SKILL.md"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/adapters/thclaws/prp-feature-review/SKILL.md"
 }
 
-@test "claude-code has review-agents and feature-review-agents commands" {
+@test "claude-code has review-agents and feature-review commands" {
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/claude-code/prp-review-agents.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/claude-code/prp-feature-review-agents.md"
+    grep -qxF "# $FEATURE_REVIEW_TITLE" "$FRAMEWORK_DIR/adapters/claude-code/prp-feature-review.md"
 }
 
 @test "opencode has all 9 core commands" {

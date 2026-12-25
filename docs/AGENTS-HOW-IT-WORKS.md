@@ -355,14 +355,14 @@ Commands จะ **เลือก + จัดการ agents ให้อัต
 # PR Review — 7 agents ตรวจ PR diff
 /prp-core:prp-review-agents 163
 
-# Feature Review — 10 agents ตรวจทั้ง package
-/prp-core:prp-feature-review-agents packages/web
+# Feature Review — สูงสุด 8 agents ตรวจทั้ง package
+/prp-core:prp-feature-review packages/web
 
-# Feature Review แบบ quick (3 agents)
-/prp-core:prp-feature-review-agents src/api --quick
+# Feature Review แบบ quick (2 agents)
+/prp-core:prp-feature-review src/api --quick
 
 # Feature Review เฉพาะด้าน
-/prp-core:prp-feature-review-agents packages/web --focus security
+/prp-core:prp-feature-review packages/web --focus security
 ```
 
 **เหมาะกับ**: ต้องการ review ครบทุกด้าน, ให้ระบบเลือก agents ให้
@@ -423,7 +423,7 @@ Flow:
 
 **Agents 7 ตัว** เน้น code change quality
 
-### แบบ 2: `prp-feature-review-agents` — รีวิว Package
+### แบบ 2: `prp-feature-review` — รีวิว Package
 
 **เป้าหมาย**: ตรวจสุขภาพโดยรวมของ feature/package
 
@@ -440,25 +440,24 @@ Flow:
        │
        ▼
   ┌─── Phase 2: เลือก Agents ─────────────────┐
-  │  มี .tsx/.jsx?     → เพิ่ม accessibility    │
-  │  มี package.json?  → เพิ่ม dependency       │
-  │  เป็น TypeScript?  → เพิ่ม type-design      │
+  │  เลือกตาม --focus / --quick                 │
+  │  + conditional agents ตามเนื้อหา package    │
   └────────────────────────────────────────────┘
        │
        ▼
-  ┌─── Phase 3: รัน Agents (สูงสุด 10 ตัว) ───┐
-  │  Core:                                      │
+  ┌─── Phase 3: รัน Agents (สูงสุด 8 ตัว) ────┐
+  │  Main:                                      │
   │    code-reviewer                            │
-  │    codebase-analyst                         │
-  │    silent-failure-hunter                    │
-  │  Domain:                                    │
+  │    security-reviewer                        │
   │    product-ideas-agent                      │
   │    performance-analyzer                     │
-  │    security-reviewer                        │
+  │  Conditional:                               │
   │    accessibility-reviewer (ถ้ามี UI)        │
-  │    dependency-analyzer (ถ้ามี package.json) │
+  │    dependency-analyzer                      │
+  │    silent-failure-hunter                    │
   │    observability-reviewer                   │
-  │    type-design-analyzer (ถ้า TypeScript)    │
+  │  (--single หรือไม่มี Agent tool:            │
+  │   ทำทีละ pass ใน session เดียว)             │
   └────────────────────────────────────────────┘
        │
        ▼
@@ -478,19 +477,19 @@ Flow:
   └────────────────────────────────────────────┘
 ```
 
-**Agents 10 ตัว** เน้น holistic review
+**Agents สูงสุด 8 ตัว** เน้น holistic review
 
 ### เปรียบเทียบ
 
-| | `prp-review-agents` | `prp-feature-review-agents` |
+| | `prp-review-agents` | `prp-feature-review` |
 |---|---|---|
 | **Scope** | PR diff เท่านั้น | ทั้ง package/folder |
 | **เมื่อไหร่ใช้** | ก่อน/ระหว่าง merge PR | ประเมินสุขภาพ feature |
-| **Agents** | 7 ตัว (code change focus) | 10 ตัว (holistic) |
+| **Agents** | 7 ตัว (code change focus) | สูงสุด 8 ตัว (holistic) |
 | **Output** | Verdict + PR comment | Health Score + Report |
 | **โพสต์ GitHub** | ใช่ (PR comment) | ไม่ (local report) |
 | **Token cost** | ~60-100K | ~60-200K |
-| **Quick mode** | ไม่มี | `--quick` (3 agents) |
+| **Quick mode** | ไม่มี | `--quick` (2 agents) |
 | **Focus mode** | เลือก aspects ได้ | `--focus` เลือกด้านได้ |
 
 **ใช้ร่วมกัน**: Feature review ตอนพัฒนา → PR review ตอนจะ merge
@@ -501,7 +500,7 @@ Flow:
 
 ### ปัญหา: Agents อ่าน codebase ซ้ำ
 
-ถ้ามี 10 agents แต่ละตัวอ่าน codebase เอง = **อ่านซ้ำ 10 ครั้ง**
+ถ้ามี 8 agents แต่ละตัวอ่าน codebase เอง = **อ่านซ้ำ 8 ครั้ง**
 
 ### วิธีแก้: Orchestrator Pattern
 
@@ -538,8 +537,8 @@ Flow:
 
 | | ไม่มี Context Sharing | มี Context Sharing |
 |---|---|---|
-| **10 agents** | ~500K tokens | ~150-200K tokens |
-| **3 agents (quick)** | ~150K tokens | ~60-80K tokens |
+| **8 agents** | ~400K tokens | ~120-160K tokens |
+| **2 agents (quick)** | ~100K tokens | ~40-55K tokens |
 | **ประหยัด** | — | **60-70%** |
 
 ### Context File เก็บที่ไหน?
@@ -549,7 +548,7 @@ Flow:
 ├── feature-context-{package-name}.md    ← Feature review context
 ├── pr-context-{branch-name}.md          ← PR review context
 ├── pr-{number}-agents-review.md         ← Review results
-└── feature-review-{pkg}-agents-{date}.md ← Feature review results
+└── feature-review-{pkg}-{date}.md    ← Feature review results
 ```
 
 ---
@@ -561,7 +560,7 @@ Flow:
 | ถ้าต้องการ... | ใช้ Agent | ระดับ |
 |--------------|-----------|-------|
 | Review PR ก่อน merge | `/prp-review-agents <pr>` | Command |
-| ประเมินสุขภาพ feature | `/prp-feature-review-agents <path>` | Command |
+| ประเมินสุขภาพ feature | `/prp-feature-review <path>` | Command |
 | ตรวจ security เฉพาะ | `security-reviewer` | Manual |
 | หาลูกค้า | `customer-discovery-agent` | Manual |
 | สร้าง proposal | `proposal-agent` | Manual |
@@ -592,24 +591,24 @@ content-marketing → seo-sem → personal-brand
 ### 4. ใช้ Quick Mode เมื่อเวลาจำกัด
 
 ```bash
-# Full review: 10 agents, ~200K tokens
-/prp-feature-review-agents packages/web
+# Full review: สูงสุด 8 agents
+/prp-feature-review packages/web
 
-# Quick review: 3 agents, ~80K tokens
-/prp-feature-review-agents packages/web --quick
+# Quick review: 2 agents
+/prp-feature-review packages/web --quick
 ```
 
 ### 5. ใช้ Focus Mode เมื่อรู้ว่าต้องการอะไร
 
 ```bash
 # ตรวจ security อย่างเดียว
-/prp-feature-review-agents packages/api --focus security
+/prp-feature-review packages/api --focus security
 
 # ตรวจ accessibility อย่างเดียว
-/prp-feature-review-agents packages/ui --focus a11y
+/prp-feature-review packages/ui --focus a11y
 
-# ตรวจหลายด้าน
-/prp-feature-review-agents packages/core --focus "code security perf"
+# ตรวจ performance อย่างเดียว
+/prp-feature-review packages/core --focus perf
 ```
 
 ---

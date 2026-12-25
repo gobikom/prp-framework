@@ -359,7 +359,7 @@ USED_COPY=false
 
 # Preset command definitions
 MINIMAL_CMDS="prp-plan prp-implement prp-review prp-review-agents prp-review-fix prp-commit prp-pr prp-run-all prp-cleanup"
-STANDARD_EXTRA="prp-debug prp-rollback prp-verify prp-done prp-prd prp-design prp-issue-investigate prp-issue-fix prp-qa prp-feature-review prp-feature-review-agents prp-project-context"
+STANDARD_EXTRA="prp-debug prp-rollback prp-verify prp-done prp-prd prp-design prp-issue-investigate prp-issue-fix prp-qa prp-feature-review prp-project-context"
 
 # Build install list based on preset
 CORE_CMDS="$MINIMAL_CMDS"
@@ -788,6 +788,20 @@ _remove_v4_layout() {
     fi
 }
 _remove_v4_layout
+
+# v4.0.0 merged feature-review-agents into feature-review: remove the targets an earlier install
+# left for the old name, by exact name only. A symlink install leaves dangling links here, and a
+# copy install leaves the skill directories behind (no later step visits a name that is gone).
+_remove_v4_merged_commands() {
+    local merged="merged into feature-review in v4.0.0" rel
+    _remove_old_target ".claude/commands/prp-core/prp-feature-review-agents.md" "$merged"
+    for rel in ".agents/skills" ".codex/skills" ".thclaws/skills"; do
+        _remove_old_target "$rel/prp-feature-review-agents" "$merged" dir
+    done
+    _remove_old_target ".opencode/commands/prp/feature-review-agents.md" "$merged"
+    _remove_old_target ".gemini/commands/prp/feature-review-agents.toml" "$merged"
+}
+_remove_v4_merged_commands
 
 # Install Generic (single file)
 # Exception: soul-orchestra-generated agent homes own root AGENTS.md
@@ -1289,7 +1303,7 @@ echo "Available workflows:"
 echo ""
 echo "  Claude Code (/prp-core:*):"
 printf "    %-14s %s\n" "Development:" "prd, design, plan, implement, commit, pr"
-printf "    %-14s %s\n" "Review:" "review, review-fix, review-agents, feature-review, feature-review-agents"
+printf "    %-14s %s\n" "Review:" "review, review-fix, review-agents, feature-review"
 printf "    %-14s %s\n" "Debug/Issue:" "debug, issue-investigate, issue-fix"
 printf "    %-14s %s\n" "Automation:" "rollback, cleanup, run-all"
 echo ""

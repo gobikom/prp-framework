@@ -154,23 +154,11 @@ commands:
 
   feature-review:
     description:
-      claude-code: "Comprehensive feature & code review - analyzes package/folder for quality, product ideas, performance, and security"
-      default: "Comprehensive feature & code review — analyzes package/folder for quality, product ideas, performance, and security."
-    argument-hint: "<package-path> [--focus code|product|performance|security|all]"
+      claude-code: "Comprehensive feature & code review - quality, product ideas, performance, and security using parallel agents (--single for one session)"
+      default: "Feature & code review — parallel specialized agents for quality, product ideas, performance, and security; --single runs in one session."
+    argument-hint: "\"<package-path> [--focus code|product|performance|security|a11y|deps|obs|all] [--quick] [--single]\""
     codex-short-description: "Feature code review"
     opencode-agent: "plan"
-
-  feature-review-agents:
-    description:
-      claude-code: "Comprehensive feature review using specialized agents - code quality, product ideas, performance, security, accessibility, dependencies, and observability"
-      default: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
-    argument-hint: "\"<package-path> [--focus code|product|perf|security|a11y|deps|obs|all] [--quick]\""
-    codex-short-description: "Multi-agent feature review"
-    opencode-agent: "plan"
-    description-overrides:
-      codex: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
-      opencode: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
-      gemini: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
 
   debug:
     description:

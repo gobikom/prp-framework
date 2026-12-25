@@ -196,8 +196,7 @@ Then run `install.sh` to create symlinks.
 | `tests/e2e/install-sandbox.bats` | E2E install tests in real sandbox (11 test cases) |
 | `tests/e2e/state-lifecycle.bats` | E2E state machine lifecycle tests (8 test cases) |
 | `tests/e2e/scripts-sandbox.bats` | E2E cleanup-artifacts.sh tests (5 test cases) |
-| `adapters/claude-code/prp-feature-review.md` | Feature review with token optimization |
-| `adapters/claude-code/prp-feature-review-agents.md` | Multi-agent feature review |
+| `adapters/claude-code/prp-feature-review.md` | Feature & code review (parallel agents or `--single`) |
 | `scripts/bench/review-cost.py` | Dev-only: sums Claude Code session token usage for cost reporting (not installed into consumer projects) |
 | `tests/bench/review-cost.bats` | bats tests for `review-cost.py` (33 test cases) |
 | `scripts/bench/review-rounds.py` | Dev-only: classifies review transcripts as incremental / fell-back / unknown through one typed boundary; the invocation is not read yet (`invoked` always null, fallback rate unavailable) — the invocation reader ships in #177b (not installed into consumer projects) |

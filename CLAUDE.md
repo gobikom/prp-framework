@@ -81,7 +81,7 @@ Include in handoff context:
 
 | Namespace | หมวดหมู่ | จำนวน |
 |-----------|----------|-------|
-| `/prp-core:` | Development, Debug, Review, Automation | 21 |
+| `/prp-core:` | Development, Debug, Review, Automation | 20 |
 
 ### Core Commands (`/prp-core:`)
 - `prd` - สร้าง Product Requirements Document
@@ -93,8 +93,7 @@ Include in handoff context:
 - `review` - PR review
 - `review-fix` - Fix all issues from PR review (critical, high, medium, suggestion)
 - `review-agents` - Multi-agent PR review
-- `feature-review` - Single agent feature review
-- `feature-review-agents` - Multi-agent feature review
+- `feature-review` - Feature & code review (parallel agents by default, `--single` for one session)
 - `debug` - Root cause analysis
 - `issue-investigate` - GitHub issue investigation
 - `issue-fix` - Fix from investigation
