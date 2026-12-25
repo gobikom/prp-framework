@@ -29,7 +29,7 @@ prp-{command} args     # พร้อม arguments
 
 ที่ด้านบนของแต่ละ skill มี note อธิบาย `$ARGUMENTS`: หมายถึงข้อความที่ให้ตอนเรียก skill ถ้าไม่ได้ให้ agent จะใช้ request ใน conversation หรือถามกลับ
 
-## Available Skills (21)
+## Available Skills (20)
 
 ### Development
 
@@ -50,8 +50,7 @@ prp-{command} args     # พร้อม arguments
 | `prp-review` | PR code review |
 | `prp-review-agents` | Multi-agent PR review |
 | `prp-review-fix` | Auto-fix all review issues |
-| `prp-feature-review` | Feature review (single pass) |
-| `prp-feature-review-agents` | Multi-agent feature review |
+| `prp-feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
 
 ### Verify & Close
 
@@ -121,7 +120,7 @@ prp-review-fix 25
 
 | Feature | Claude Code | Antigravity |
 |---------|------------|-------------|
-| Commands | 21 | 21 |
+| Commands | 20 | 20 |
 | Invocation | `/prp-core:command` | `prp-command` |
 | Storage | `.claude/commands/` | `.agents/skills/` |
 | File format | `.md` | `SKILL.md` |

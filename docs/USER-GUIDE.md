@@ -56,7 +56,7 @@ cd .prp && ./scripts/install.sh && cd ..
 |-----------|------|----------|-------|
 | `/prp-core:` | Development | prd, design, plan, implement, commit, pr, review, review-fix, run-all | 9 |
 | `/prp-core:` | Debug/Issue | debug, issue-investigate, issue-fix | 3 |
-| `/prp-core:` | Review | feature-review, feature-review-agents, review-agents | 3 |
+| `/prp-core:` | Review | feature-review, review-agents | 2 |
 | `/prp-core:` | Automation | rollback, cleanup | 2 |
 
 ### Artifact Naming Convention
@@ -401,56 +401,38 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ## Feature Review
 
-### 1. `/prp-core:feature-review` - Single Agent Review
+### 1. `/prp-core:feature-review` - Feature & Code Review
 
-**เมื่อไหร่ใช้**: Review package/folder (เร็ว, ใช้ tokens น้อย)
+**เมื่อไหร่ใช้**: Review package/folder — default รัน agents แบบ parallel; ใช้ `--single` เมื่อต้องการให้รันทีละ pass ใน session เดียว (ประหยัด tokens)
 
 ```bash
-# Review package
+# Full review
 /prp-core:feature-review packages/web
 
-# Focus เฉพาะด้าน
-/prp-core:feature-review src/features/auth --focus security
+# Quick review (code + security)
+/prp-core:feature-review src/features/auth --quick
 
-# Focus options: code, product, performance, security, all
+# Focus เฉพาะด้าน
+/prp-core:feature-review packages/api --focus security
+
+# ไม่ใช้ sub-agents
+/prp-core:feature-review packages/small --single
+
+# Focus options: code, product, performance (perf), security, a11y, deps, obs, all
 ```
+
+**Agents ที่ใช้**:
+- code-reviewer
+- security-reviewer
+- product-ideas-agent
+- performance-analyzer
+- ตามเนื้อหาของ package: accessibility-reviewer, dependency-analyzer, silent-failure-hunter, observability-reviewer
 
 **Output**: `.prp-output/reviews/feature-review-{name}-{date}.md`
 
 ---
 
-### 2. `/prp-core:feature-review-agents` - Multi-Agent Review
-
-**เมื่อไหร่ใช้**: Review ครอบคลุม (ใช้หลาย agents)
-
-```bash
-# Full review (16 development agents)
-/prp-core:feature-review-agents packages/web
-
-# Quick review (3 agents)
-/prp-core:feature-review-agents src/features/auth --quick
-
-# Focus เฉพาะด้าน
-/prp-core:feature-review-agents packages/api --focus security
-```
-
-**Agents ที่ใช้**:
-- code-reviewer
-- codebase-analyst
-- product-ideas-agent
-- performance-analyzer
-- security-reviewer
-- accessibility-reviewer
-- dependency-analyzer
-- observability-reviewer
-- type-design-analyzer
-- silent-failure-hunter
-
-**Output**: `.prp-output/reviews/feature-review-{name}-agents-{date}.md`
-
----
-
-### 3. `/prp-core:review-agents` - PR Review
+### 2. `/prp-core:review-agents` - PR Review
 
 **เมื่อไหร่ใช้**: Review Pull Request ด้วยหลาย agents
 
@@ -578,7 +560,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ```bash
 # Review existing code ก่อน refactor
-/prp-core:feature-review-agents packages/legacy --focus code
+/prp-core:feature-review packages/legacy --focus code
 ```
 
 ### 3. Commit บ่อย, Commit เล็ก
@@ -596,20 +578,20 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ```bash
 # Quick review ระหว่างทำงาน
-/prp-core:feature-review-agents src/feature --quick
+/prp-core:feature-review src/feature --quick
 
 # Full review ก่อน PR
-/prp-core:feature-review-agents src/feature
+/prp-core:feature-review src/feature
 ```
 
 ### 5. Token Optimization
 
 ```bash
-# Single agent (ประหยัด tokens)
-/prp-core:feature-review packages/small
+# Single session (ประหยัด tokens)
+/prp-core:feature-review packages/small --single
 
-# Multi-agent (ครอบคลุม แต่ใช้ tokens มาก)
-/prp-core:feature-review-agents packages/critical
+# Parallel agents (default; ใช้ tokens มากกว่า)
+/prp-core:feature-review packages/critical
 ```
 
 ---
@@ -913,8 +895,8 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 
 | Task | Command |
 |------|---------|
-| Quick Review | `/prp-core:feature-review path` |
-| Full Review | `/prp-core:feature-review-agents path` |
+| Quick Review | `/prp-core:feature-review path --quick` |
+| Full Review | `/prp-core:feature-review path` |
 | PR Review | `/prp-core:review-agents 123` |
 
 ---

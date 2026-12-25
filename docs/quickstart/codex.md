@@ -42,7 +42,7 @@ $prp-{command} args    # พร้อม arguments
 |---------|-------------|
 | `$prp-review` | PR code review |
 | `$prp-review-fix` | Auto-fix all review issues |
-| `$prp-feature-review` | Feature review (single pass) |
+| `$prp-feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
 
 ### Debug & Issue
 
@@ -97,7 +97,7 @@ $prp-review-fix 25
 - **Skills Storage** -- commands อยู่ใน `.agents/skills/prp-*/SKILL.md`
 - **Sequential Execution** -- ไม่มี parallel agents (ต่างจาก Claude Code)
 - **Multi-Pass Review** -- ใช้ `$prp-review` (11 passes, feature-equivalent กับ `review-agents`) แทน multi-agent dispatch
-- **No Feature Review Agents** -- ใช้ `$prp-feature-review` (single pass)
+- **Feature Review** -- `$prp-feature-review` รันทีละ pass ใน session เดียวเมื่อไม่มี Agent tool (หรือใช้ `--single`)
 - **Full Prompt Parity** -- ทุก command (plan, implement, review, review-fix, commit, pr, cleanup, run-all) มี feature parity เทียบเท่า Claude Code ตั้งแต่ v2.1.0
 - **Artifact Naming** -- ใช้ `-codex` suffix (e.g., `jwt-prd-codex.md`)
 
@@ -105,7 +105,7 @@ $prp-review-fix 25
 
 | Feature | Claude Code | Codex |
 |---------|------------|-------|
-| Commands | 21 | 21 |
+| Commands | 20 | 20 |
 | Review architecture | Multi-agent (dispatch via Task tool) | Multi-pass (sequential, same quality) |
 | Command format | `/prp-core:command` | `$prp-command` |
 | Storage | `.claude/commands/` | `.agents/skills/` |
@@ -115,11 +115,11 @@ $prp-review-fix 25
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | 21 | `.claude/commands/` |
-| **Codex** | **`SKILL.md`** | **`$prp-cmd`** | **21** | **`.agents/skills/`** |
-| OpenCode | `.md` | `/prp:cmd` | 21 | `.opencode/commands/prp/` |
-| Gemini | `.toml` | `/prp:cmd` | 21 | `.gemini/commands/prp/` |
-| Antigravity | `SKILL.md` | `prp-cmd` | 21 | `.agents/skills/` |
+| Claude Code | `.md` | `/prp-core:cmd` | 20 | `.claude/commands/` |
+| **Codex** | **`SKILL.md`** | **`$prp-cmd`** | **20** | **`.agents/skills/`** |
+| OpenCode | `.md` | `/prp:cmd` | 20 | `.opencode/commands/prp/` |
+| Gemini | `.toml` | `/prp:cmd` | 20 | `.gemini/commands/prp/` |
+| Antigravity | `SKILL.md` | `prp-cmd` | 20 | `.agents/skills/` |
 
 ## Tips
 

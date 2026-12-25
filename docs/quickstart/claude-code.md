@@ -45,8 +45,7 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-core:review` | Single-agent PR review |
 | `/prp-core:review-agents` | Multi-agent parallel PR review |
 | `/prp-core:review-fix` | Auto-fix all review issues |
-| `/prp-core:feature-review` | Single-agent feature review |
-| `/prp-core:feature-review-agents` | Multi-agent parallel feature review |
+| `/prp-core:feature-review` | Feature & code review (parallel agents; `--single` for one session) |
 
 ### Debug & Issue
 
@@ -101,7 +100,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 - **30 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
 - **Skills Support** -- `.claude/skills/` for reusable prompt patterns
-- **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review-agents` รัน agents พร้อมกัน
+- **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review` รัน agents พร้อมกัน
 - **Command Namespace** -- `/prp-core:`
 
 ## Permissions Config
@@ -127,11 +126,11 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| **Claude Code** | **`.md`** | **`/prp-core:cmd`** | **21** | **`.claude/commands/`** |
-| Codex | `SKILL.md` | `$prp-cmd` | 21 | `.agents/skills/` |
-| OpenCode | `.md` | `/prp:cmd` | 21 | `.opencode/commands/prp/` |
-| Gemini | `.toml` | `/prp:cmd` | 21 | `.gemini/commands/prp/` |
-| Antigravity | `SKILL.md` | `prp-cmd` | 21 | `.agents/skills/` |
+| **Claude Code** | **`.md`** | **`/prp-core:cmd`** | **20** | **`.claude/commands/`** |
+| Codex | `SKILL.md` | `$prp-cmd` | 20 | `.agents/skills/` |
+| OpenCode | `.md` | `/prp:cmd` | 20 | `.opencode/commands/prp/` |
+| Gemini | `.toml` | `/prp:cmd` | 20 | `.gemini/commands/prp/` |
+| Antigravity | `SKILL.md` | `prp-cmd` | 20 | `.agents/skills/` |
 
 ## Tips
 
