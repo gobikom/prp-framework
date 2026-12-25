@@ -439,6 +439,8 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Pre-commit quality check | Yes | Yes | Yes | Yes | Yes | Yes |
 | Expanded testing strategy | Yes | Yes | Yes | Yes | Yes | Yes |
 
+Codex and Antigravity read the same skills from `.agents/skills/`.
+
 **Note**: `-` means the feature is not available in that tool. Kimi/Generic uses natural language triggers and cannot enforce flag-based workflows.
 
 ---

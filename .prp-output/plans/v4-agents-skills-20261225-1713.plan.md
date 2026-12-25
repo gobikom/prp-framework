@@ -1,5 +1,5 @@
 ---
-status: pending
+status: complete
 runner: python3 + bats
 mode: full
 ---
