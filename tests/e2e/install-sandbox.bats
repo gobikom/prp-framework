@@ -208,6 +208,65 @@ teardown() {
     [[ "$output" != *"Removed .codex/skills/"* ]]
 }
 
+# v4.0.0 merged feature-review-agents into feature-review. Empty HOME, as above.
+MERGED_TARGETS=".claude/commands/prp-core/prp-feature-review-agents.md
+.agents/skills/prp-feature-review-agents
+.codex/skills/prp-feature-review-agents
+.thclaws/skills/prp-feature-review-agents
+.opencode/commands/prp/feature-review-agents.md
+.gemini/commands/prp/feature-review-agents.toml"
+
+@test "upgrade from a copy install removes the feature-review-agents targets" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.agents/skills/my-skill"
+    echo mine > "$SANDBOX/.agents/skills/my-skill/SKILL.md"
+    for p in $MERGED_TARGETS; do
+        case $p in
+            */skills/*) mkdir -p "$SANDBOX/$p"; echo old > "$SANDBOX/$p/SKILL.md" ;;
+            *) mkdir -p "$SANDBOX/$(dirname "$p")"; echo old > "$SANDBOX/$p" ;;
+        esac
+    done
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    for p in $MERGED_TARGETS; do
+        [ ! -e "$SANDBOX/$p" ] && [ ! -L "$SANDBOX/$p" ] || { echo "still present: $p" >&2; return 1; }
+    done
+    for p in .agents/skills .codex/skills .thclaws/skills; do
+        [[ "$output" == *"Removed $p/prp-feature-review-agents (merged into feature-review in v4.0.0)"* ]]
+    done
+    [ "$(cat "$SANDBOX/.agents/skills/my-skill/SKILL.md")" = mine ]
+}
+
+@test "upgrade from a link install removes the dangling feature-review-agents links" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/commands/prp-core" "$SANDBOX/.agents/skills" \
+        "$SANDBOX/.thclaws/skills"
+    c=.claude/commands/prp-core/prp-feature-review-agents.md
+    a=.agents/skills/prp-feature-review-agents
+    t=.thclaws/skills/prp-feature-review-agents
+    ln -s "$SANDBOX/prp-framework/adapters/claude-code/prp-feature-review-agents.md" "$SANDBOX/$c"
+    ln -s "$SANDBOX/prp-framework/adapters/codex/prp-feature-review-agents" "$SANDBOX/$a"
+    ln -s "$SANDBOX/prp-framework/adapters/thclaws/prp-feature-review-agents" "$SANDBOX/$t"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    for p in "$c" "$a" "$t"; do
+        [ ! -L "$SANDBOX/$p" ] || { echo "still present: $p" >&2; return 1; }
+        [[ "$output" == *"Removed $p (merged into feature-review in v4.0.0)"* ]]
+    done
+}
+
+@test "fresh install has feature-review and no feature-review-agents" {
+    mkdir -p "$SANDBOX/home"
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -e "$SANDBOX/.claude/commands/prp-core/prp-feature-review.md" ]
+    [ -f "$SANDBOX/.agents/skills/prp-feature-review/SKILL.md" ]
+    for p in $MERGED_TARGETS; do
+        [ ! -e "$SANDBOX/$p" ] && [ ! -L "$SANDBOX/$p" ] || { echo "present: $p" >&2; return 1; }
+    done
+    [[ "$output" != *"feature-review-agents"* ]]
+}
+
 # ─────────────────────────────────────────────
 # 2. Shared directory installation (per-file)
 # ─────────────────────────────────────────────
