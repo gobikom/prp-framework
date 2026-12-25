@@ -421,27 +421,16 @@ if [ -n "$CORE_LIST" ]; then
     echo -e "${GREEN}  ✅ Installed $CORE_COUNT core commands ($PRESET)${NC}"
 fi
 
-if [[ "$PRESET" == "full" ]]; then
-    # Install Claude Code Marketing Commands
-    echo "→ Claude Code Marketing (.claude/commands/prp-mkt/)"
-    _deliver install_directory "$FRAMEWORK_DIR/adapters/claude-code-marketing" "$PROJECT_DIR/.claude/commands/prp-mkt" "Claude Code Marketing"
-
-    # Install Claude Code Bot Commands
-    echo "→ Claude Code Bot (.claude/commands/prp-bot/)"
-    _deliver install_directory "$FRAMEWORK_DIR/adapters/claude-code-bot" "$PROJECT_DIR/.claude/commands/prp-bot" "Claude Code Bot"
-else
-    # Remove marketing/bot if downgrading from full
-    if [ -d "$PROJECT_DIR/.claude/commands/prp-mkt" ]; then
-        if _remove_path "$PROJECT_DIR/.claude/commands/prp-mkt" "stale prp-mkt not removed" dir; then
-            echo -e "${YELLOW}  ⏭ Removed prp-mkt (not in $PRESET preset)${NC}"
+# Remove the command namespaces dropped in v4.0.0 (#457), for every preset. An earlier symlink
+# install leaves a dangling link here, so test -L as well as -e.
+for _ns in prp-mkt prp-bot; do
+    _old="$PROJECT_DIR/.claude/commands/$_ns"
+    if [ -e "$_old" ] || [ -L "$_old" ]; then
+        if _remove_path "$_old" "stale $_ns not removed" dir; then
+            echo -e "${YELLOW}  ⏭ Removed $_ns (removed in v4.0.0)${NC}"
         fi
     fi
-    if [ -d "$PROJECT_DIR/.claude/commands/prp-bot" ]; then
-        if _remove_path "$PROJECT_DIR/.claude/commands/prp-bot" "stale prp-bot not removed" dir; then
-            echo -e "${YELLOW}  ⏭ Removed prp-bot (not in $PRESET preset)${NC}"
-        fi
-    fi
-fi
+done
 
 # Install Claude Code Agents (per-file install to preserve custom agents)
 echo "→ Claude Code Agents (.claude/agents/)"
@@ -721,6 +710,34 @@ for skill_dir in "$FRAMEWORK_DIR/adapters/thclaws"/prp-*; do
         _deliver install_directory "$skill_dir" "$PROJECT_DIR/.thclaws/skills/$skill_name" "thClaws: $skill_name"
     fi
 done
+
+# Remove the per-tool targets of the commands dropped in v4.0.0 (#457). Only these exact names
+# are touched. A target whose parent is a symlink, or resolves into the framework's adapters,
+# is kept and named: removing through it could delete files in the framework checkout.
+_remove_v4_commands() {
+    local n rel p parent real adapters_real kind
+    adapters_real=$(cd -P -- "$FRAMEWORK_DIR/adapters" 2>/dev/null && pwd -P) || adapters_real="$FRAMEWORK_DIR/adapters"
+    for n in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
+        for rel in ".codex/skills/prp-$n" ".thclaws/skills/prp-$n" ".opencode/commands/prp/$n.md" \
+            ".gemini/commands/prp/$n.toml" ".agents/workflows/prp/prp-$n.md"; do
+            p="$PROJECT_DIR/$rel"
+            if [ ! -e "$p" ] && [ ! -L "$p" ]; then continue; fi
+            parent=$(dirname -- "$p")
+            real=$(cd -P -- "$parent" 2>/dev/null && pwd -P) || real=""
+            if [ -L "$parent" ] || [[ "$real/" == "$adapters_real"/* ]]; then
+                printf '%b  ⚠️  Kept %s: its parent directory is a link — remove it by hand (command removed in v4.0.0)%b\n' "$YELLOW" "$rel" "$NC" >&2
+                continue
+            fi
+            # Only a skill target is a directory; the command targets are single files.
+            kind=""
+            case $rel in */skills/*) kind=dir ;; esac
+            if _remove_path "$p" "stale $rel not removed" "$kind"; then
+                echo -e "${YELLOW}  ⏭ Removed $rel (removed in v4.0.0)${NC}"
+            fi
+        done
+    done
+}
+_remove_v4_commands
 
 # Install Generic (single file)
 # Exception: soul-orchestra-generated agent homes own root AGENTS.md
@@ -1225,9 +1242,6 @@ printf "    %-14s %s\n" "Development:" "prd, design, plan, implement, commit, pr
 printf "    %-14s %s\n" "Review:" "review, review-fix, review-agents, feature-review, feature-review-agents"
 printf "    %-14s %s\n" "Debug/Issue:" "debug, issue-investigate, issue-fix"
 printf "    %-14s %s\n" "Automation:" "rollback, cleanup, run-all"
-echo ""
-echo "  Claude Code Marketing (/prp-mkt:*): landing, demo, pitch, competitor"
-echo "  Claude Code Bot (/prp-bot:*): intent, flow, prompt-eng, voice-ux, integration"
 echo ""
 echo "  Other tools:"
 printf "    %-14s %s\n" "Codex:" "\$prp-plan, \$prp-implement, \$prp-debug, etc."
