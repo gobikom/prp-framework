@@ -357,6 +357,12 @@ v3_status_after_files() {  # creates the files under $SANDBOX/.prp-output/review
     names=$(grep -oE 'pr-(\{NUMBER\}|\$\{NUMBER\}|\$NUMBER)-[A-Za-z0-9_.$*-]*' "$prompt" | sort -u \
         | sed -E 's/\{NUMBER\}|\$\{NUMBER\}|\$NUMBER/12/; s/\$PASS|\*/code-reviewer/g; s/-$/-code-reviewer.md/')
     ctx=$(grep -oE 'pr-context-(\{BRANCH\}|\$\{BRANCH[A-Z_]*\}|\*)\.md' "$prompt" | sort -u)
+    # `--single` writes pr-{NUMBER}-review-{TOOL}.md: the single-session artifact that `review`
+    # has always written. It is a kept review record, not a per-round scratch file, and the v3
+    # block has never ignored it. It is the one name left out, by exact match; it must be present
+    # in the derivation so this exclusion cannot go stale silently.
+    printf '%s\n' "$names" | grep -qx 'pr-12-review-code-reviewer.md'
+    names=$(printf '%s\n' "$names" | grep -vx 'pr-12-review-code-reviewer.md')
     # the derivation must not go vacuous if the prompt's path spelling changes
     [ "$(printf '%s\n' "$names" | grep -c .)" -ge 10 ]
     printf '%s\n' "$names" | grep -qx 'pr-12-l2-run.env'
