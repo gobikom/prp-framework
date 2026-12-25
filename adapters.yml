@@ -27,12 +27,14 @@ adapters:
     wrapper: xml  # Wrap content in <objective>, <context>, <process> tags
     overlays: true  # Load from prompts/overlays/claude-code/
 
+  # Shared skill set: installed to .agents/skills/ for both Codex and Antigravity.
   codex:
     file_pattern: "prp-{name}/SKILL.md"
     format: md
     args_placeholder: "$ARGUMENTS"
-    # {TOOL}:cmd → $prp-cmd
-    tool_command_template: "$prp-{cmd}"
+    # {TOOL}:cmd → prp-cmd (shared by Codex and Antigravity: plain skill name)
+    tool_command_template: "prp-{cmd}"
+    args_note: "> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments."
     artifact_suffix: "codex"
     frontmatter:
       fields: [name, description, metadata]
@@ -54,16 +56,6 @@ adapters:
     # {TOOL}:cmd → /cmd
     tool_command_template: "/{cmd}"
     artifact_suffix: "gemini"
-
-  antigravity:
-    file_pattern: "prp-{name}.md"
-    format: md
-    args_placeholder: "$ARGUMENTS"
-    # {TOOL}:cmd → /prp-cmd
-    tool_command_template: "/prp-{cmd}"
-    artifact_suffix: "antigravity"
-    frontmatter:
-      fields: [description]
 
   thclaws:
     file_pattern: "prp-{name}/SKILL.md"
@@ -159,7 +151,6 @@ commands:
       codex: "Multi-agent PR review — spawns parallel specialized agents for deep code review."
       opencode: "Multi-agent PR review — spawns parallel specialized agents for deep code review."
       gemini: "Multi-agent PR review — spawns parallel specialized agents for deep code review."
-      antigravity: "Multi-agent PR review — spawns parallel specialized agents for deep code review."
 
   feature-review:
     description:
@@ -180,7 +171,6 @@ commands:
       codex: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
       opencode: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
       gemini: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
-      antigravity: "Multi-agent feature review — spawns parallel specialized agents for deep package analysis."
 
   debug:
     description:

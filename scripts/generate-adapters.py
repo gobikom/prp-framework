@@ -94,7 +94,8 @@ REQUIRED_ADAPTER_KEYS = {"file_pattern", "format", "args_placeholder",
 KNOWN_ADAPTER_KEYS = {"file_pattern", "format", "args_placeholder",
                       "tool_command_template", "artifact_suffix",
                       "frontmatter", "group_dirs", "overlays", "wrapper",
-                      "agent_blocking_param", "agent_blocking_prose_claude"}
+                      "agent_blocking_param", "agent_blocking_prose_claude",
+                      "args_note"}
 REQUIRED_COMMAND_KEYS = {"description"}
 # Every key a command stanza may carry: the six adapters.yml uses today plus
 # alias / alias-of, which generate_adapter_file reads (no command uses them yet).
@@ -190,6 +191,7 @@ def load_config() -> dict:
         "frontmatter": dict, "group_dirs": dict, "overlays": bool,
         "wrapper": str,
         "agent_blocking_param": str, "agent_blocking_prose_claude": str,
+        "args_note": str,
     }
     COMMAND_VALUE_TYPES = {
         "description": dict, "description-overrides": dict,
@@ -259,8 +261,16 @@ def load_config() -> dict:
             print(f"Error: {display_path(CONFIG_PATH)} adapter '{name}' key "
                   "'agent_blocking_param' must not be blank", file=sys.stderr)
             sys.exit(1)
+        if "args_note" in cfg and not cfg["args_note"].strip():
+            print(f"Error: {display_path(CONFIG_PATH)} adapter '{name}' key "
+                  "'args_note' must not be blank", file=sys.stderr)
+            sys.exit(1)
 
         fmt = cfg["format"]
+        if "args_note" in cfg and fmt != "md":
+            print(f"Error: {display_path(CONFIG_PATH)} adapter '{name}' key "
+                  "'args_note' is supported for md adapters only", file=sys.stderr)
+            sys.exit(1)
         if fmt not in ("md", "toml") or Path(cfg["file_pattern"]).suffix != f".{fmt}":
             print(f"Error: Adapter '{name}' format {fmt!r} does not match "
                   f"file_pattern {cfg['file_pattern']!r} (expected md/.md or toml/.toml)",
@@ -806,6 +816,12 @@ def generate_adapter_file(adapter_name: str, cmd_name: str, config: dict) -> tup
                 body = wrap_with_xml(body, overlay)
             else:
                 body = f"<process>\n{body}\n</process>"
+
+        # Added after substitute_placeholders ran, so the note stays verbatim.
+        # Layout: frontmatter, blank line, note, blank line, body.
+        note = adapter_cfg.get("args_note")
+        if note:
+            body = "\n" + note.strip("\n") + "\n\n" + body.lstrip("\n")
 
         content = frontmatter + "\n" + body if frontmatter else body
 
