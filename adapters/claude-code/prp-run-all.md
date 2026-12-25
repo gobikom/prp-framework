@@ -36,7 +36,7 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--fast` | Fast-track plan mode (lighter codebase analysis). Ignored if PLAN_PATH already set. |
 | `--ralph`, `--ralph-max-iter N` | Removed (prp-framework#209). Print one warning line `--ralph was removed (prp-framework#209); running implement` and continue as a normal implement run. Never an error; skip the value after `--ralph-max-iter`. |
 | `--skip-review` | Set SKIP_REVIEW = true. Skip Step 6. |
-| `--review-single-agent` | Use `/prp-core:prp-review` (single agent) instead of default `/prp-core:prp-review-agents` (multi-agent). Saves tokens. |
+| `--review-single-agent` | Use `/prp-core:prp-review-agents --single` (single agent) instead of default `/prp-core:prp-review-agents` (multi-agent). Saves tokens. |
 | `--no-pr` | Set NO_PR = true. Skip Steps 5 and 6. |
 | `--fix-severity <levels>` | Override review-fix severity (default: `critical,high,medium,suggestion`) |
 | `--resume` | Resume from last failed step using saved state |
@@ -458,7 +458,7 @@ REVIEW_STARTED_AT=$(date +%s)
 | REVIEW_SINGLE_AGENT | Command | Description |
 |---------------------|---------|-------------|
 | false (default) | `/prp-core:prp-review-agents` | Multi-agent review (specialized agents in parallel) |
-| true | `/prp-core:prp-review` | Single-agent review (faster, saves tokens) |
+| true | `/prp-core:prp-review-agents --single` | Single-agent review (faster, saves tokens) |
 
 Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH}.md` exists, pass `--context` flag for token optimization.
 
@@ -467,7 +467,7 @@ Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH
 | Command | REVIEW_ARTIFACT path |
 |---------|---------------------|
 | `/prp-core:prp-review-agents` | `.prp-output/reviews/pr-{PR_NUMBER}-agents-review.md` |
-| `/prp-core:prp-review` | `.prp-output/reviews/pr-{PR_NUMBER}-review-claude-code.md` |
+| `/prp-core:prp-review-agents --single` | `.prp-output/reviews/pr-{PR_NUMBER}-review-claude-code.md` |
 
 **DO NOT**: Read code and review it yourself, skip the skill.
 **CHECKPOINT**: Did you invoke the review command? If not → STOP → invoke it.
@@ -540,14 +540,14 @@ Increment: `REVIEW_CYCLE += 1`
 
 Re-run review to confirm fixes resolved issues and no regressions introduced.
 
-**Re-verify always uses single-agent review** (`/prp-core:prp-review`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
+**Re-verify always uses single-agent review** (`/prp-core:prp-review-agents --single`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
 
 **Re-verify mode depends on `PENDING_SKIPPED`:**
 
 | PENDING_SKIPPED | Re-verify command | Why |
 |-----------------|-------------------|-----|
-| `false` (all fixed) | `/prp-core:prp-review {PR_NUMBER} --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
-| `true` (some/all skipped) | `/prp-core:prp-review {PR_NUMBER} --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
+| `false` (all fixed) | `/prp-core:prp-review-agents {PR_NUMBER} --single --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
+| `true` (some/all skipped) | `/prp-core:prp-review-agents {PR_NUMBER} --single --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
 
 If `--since-last-review` not supported or fails, fall back to full review with `--context` flag. Display: `"WARN: --since-last-review not supported — falling back to full review (higher token cost)."`
 
@@ -607,9 +607,9 @@ Generate final report (state cleanup deferred to after Step 8).
 | Implement | /prp-core:prp-implement | {tasks completed} |
 | Commit | /prp-core:prp-commit | {commit hash} |
 | PR | /prp-core:prp-pr | {PR URL or "skipped"} |
-| Review | /prp-core:prp-review | {verdict} |
+| Review | /prp-core:prp-review-agents [--single] | {verdict} |
 | Review Fix | /prp-core:prp-review-fix | {N fixed, N skipped or "not needed"} |
-| Re-verify | /prp-core:prp-review | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
+| Re-verify | /prp-core:prp-review-agents --single | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
 | Verify | /prp-core:prp-verify | {PASS/FAIL/PARTIAL or "skipped (no --verify)"} |
 | Merge | gh pr merge --squash | {pending (Step 8) or "skipped (no --merge)"} |
 | Cleanup | /prp-core:prp-cleanup | {pending (Step 8) or "skipped"} |
@@ -807,7 +807,7 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 5. **No extra validation** — each skill validates its own output. Adding more wastes tokens.
 6. **One commit per implementation** — review fixes committed separately by `/prp-core:prp-review-fix`.
 7. **Max review cycles** — configurable via `--max-review-rounds` (default 2; a higher value is clamped to 2 by the round guard). Target is 0 issues all severities. STOP and report if exceeded.
-8. **Re-verify after fix** — always re-run `/prp-core:prp-review` after fix. Use `--since-last-review` for token optimization.
+8. **Re-verify after fix** — always re-run `/prp-core:prp-review-agents --single` after fix. Use `--since-last-review` for token optimization.
 9. **No-interact means ZERO questions** — when `NO_INTERACT = true`: NEVER ask user questions. Make autonomous decisions, pick defaults. Pass `--no-interact` to sub-commands.
 10. **State management** — update state file after every step. Delete on completion. Support `--resume`.
 

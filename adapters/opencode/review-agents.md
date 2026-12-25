@@ -32,6 +32,14 @@ Flags set shell variables used below: `--no-commit` → `NO_COMMIT=1`; `--l2-com
 
 `--l2-comments` (prp-framework#142): post one PR comment per core pass in the L2 format instead of the aggregated review, and never commit review artifacts (it implies `--no-commit`). See "Per-pass L2 comments" under Output.
 
+`--single` (one command, two modes; the default is the multi-agent review):
+
+| Flag | Effect |
+|------|--------|
+| `--single` | Run every selected pass in this session, one after another: no sub-agents, no L2 comments, no marker. Sets `SINGLE=1`, decided from the arguments, never from the environment. See "Single-session mode (--single)". |
+| `--single` with `--l2-comments` | Refused before any work (nothing is read, written or posted). Print exactly this one line and end the run: `--single cannot be combined with --l2-comments: a single-session review is not multi-agent evidence` |
+| `--single` with `--no-commit` | Accepted. A single-session review never commits its artifact, so what the flag asks for always holds. |
+
 ## Mission
 
 Perform a deep, comprehensive PR code review by **spawning specialized Agent subprocesses in parallel**. Each agent runs in its own isolated context window with fresh memory, enabling deep file exploration beyond the diff.
@@ -75,6 +83,8 @@ test -f "$CONTEXT_FILE" && echo "FOUND" || echo "NOT_FOUND"
 ## Phase 0.5: Incremental Review Detection
 
 **Only when `--since-last-review` flag is provided.** Skip this phase otherwise.
+
+**With `--single`:** wherever this phase names the previous review artifact, use `.prp-output/reviews/pr-{NUMBER}-review-opencode.md` instead (its timestamp is the `reviewed:` frontmatter line).
 
 ### Detect Previous Review
 
@@ -489,6 +499,8 @@ Auto-dispatching: performance-analyzer (DB query patterns in 2 files)
 **Note**: Conditional dispatch adds to existing agents — it does NOT replace the always-run core agents.
 
 ---
+
+**When `--single` is set:** skip Phase 2, the sequential fallback (2.4), Phase 3 and everything that posts L2 comments or the marker; go to [Single-session mode](#single-session-mode---single).
 
 ## Phase 2: Spawn Parallel Agent Subprocesses
 
@@ -1205,6 +1217,73 @@ Agent tool not available — falling back to single-session sequential review.
 For parallel agent review, use Claude Code or another tool that supports the Agent tool.
 Running: /prp:review {NUMBER}
 ```
+
+---
+
+## Single-session mode (--single)
+
+Only when `--single` is in this run's arguments. Every pass runs in this session, one after another: spawn no agent, create no clone, and do not run Phase 2 or Phase 3. The multi-agent rules further down ("Spawn agents, don't simulate", the agent success criteria, the round cap and the Round Check) do not apply to this mode. It works with or without an Agent tool, so it prints no fallback notice.
+
+### Shared phases
+
+Carry out these phases as written above and below:
+
+- **Context**: Phase 0 (including `--context <path>`), Phase 0.5 (`--since-last-review`, with the artifact named below) and Phase 1. Every pass reads the same context file.
+- **Scope**: Phase 1.5 (large PR), the Per-File Review Checklist and Issue Severity Definitions.
+- **Results**: Phase 4 (deduplication, where "agent" means "pass"), Phase 5 (validation) and the Phase 6 categories and verdict (where "every core pass completed" means every selected pass completed).
+
+### Passes
+
+Run the passes selected by the aspect arguments (default `all`), in this order. There is no round gate here: a conditional pass runs whenever its trigger matches, and `perf` or `a11y` in the arguments always runs that pass. Report only high-confidence findings (80%+), with file:line and a concrete fix.
+
+| # | Pass (aspect) | When | Look for | Do not report |
+|---|---------------|------|----------|---------------|
+| 1 | Code quality (`code`) | Always | Guideline compliance (CLAUDE.md / project config), logic errors, off-by-one, null handling, races, naming, imports, dead code; focus on the diff and check the implementation report for documented deviations | Linter-handled style, theoretical issues |
+| 2 | Documentation impact (`docs`) | Almost always (skip typo, test-only, docs-only, config tweaks) | Stale CLAUDE.md, README.md and `docs/`; new features and API changes not documented; broken links, outdated examples | — |
+| 3 | Security (`security`) | Always | OWASP Top 10 with a clear attack vector: injection, broken auth, data exposure, SSRF, missing input validation, secrets, unsafe deserialization; give severity and remediation | Theoretical issues, test code |
+| 4 | Dependencies (`deps`) | Always | Known CVEs (direct and transitive), security updates, abandoned packages, license conflicts, lock file consistency; give the exact remediation command | Minor bumps without security impact, devDependency lag |
+| 5 | Tests (`tests`) | Test files or tested code changed | Behavioral coverage, untested critical paths and edge cases, weak assertions, flaky patterns; rate each 1-10 | Trivial getters and setters |
+| 6 | Comments (`comments`) | Comments or docstrings added | Comments that do not match the code, comment rot, wrong parameter docs | Missing comments on obvious code |
+| 7 | Error handling (`errors`) | Error handling changed | Empty or blanket catches, swallowed errors, unhandled async rejections, raw stack traces to users, wrong propagation | Intentionally empty catches with a comment |
+| 8 | Type design (`types`) | Types added or modified | Encapsulation, invariant expression, usefulness and enforcement (each 1-10); `any` escape hatches, broad unions | Test, generated or third-party types |
+| 9 | Performance (`perf`) | Pattern detected or requested | N+1 queries, sequential awaits, leaks, unbounded work, needless re-renders; quantify the impact | Micro-optimizations |
+| 10 | Accessibility (`a11y`) | UI files changed or requested | WCAG 2.1: keyboard, screen reader, contrast, ARIA, labels, focus | Unchanged code |
+| 11 | Simplification (`simplify`) | Last, once no critical issue remains | Nested ternaries, clever code, needless abstractions and type casts, with behavior preserved | Formatter or linter style |
+
+Trigger patterns for passes 9 and 10 are in "File-Type to Agent Mapping". The docs and simplification passes may edit files; when they do, commit and push those edits to the PR branch and list them under Documentation Updates. The review artifact is never committed.
+
+### Artifact
+
+Before writing anything under `.prp-output/reviews/`, run the D-NO-FOLLOW block of Phase 1 in this run, even when Phase 1 was skipped, then clear a symlink at the artifact path. If either prints an error, write and post nothing:
+
+```bash
+f=".prp-output/reviews/pr-{NUMBER}-review-opencode.md"
+mkdir -p .prp-output/reviews || { echo "FATAL: cannot create .prp-output/reviews" >&2; exit 1; }
+[ -L "$f" ] && rm -f "$f"
+if [ -L "$f" ]; then echo "FATAL: cannot clear $f (a symlink in the reviewed tree)" >&2; exit 1; fi
+```
+
+Save the aggregated review to `.prp-output/reviews/pr-{NUMBER}-review-opencode.md` before posting. It is the only artifact name this mode writes. Frontmatter: `pr`, `title`, `author`, `reviewed` (ISO timestamp), `verdict`. Body: the heading `PR Review Summary` (no "Multi-Agent"), then Critical Issues, Important Issues and Suggestions (each with its count and a Pass / Issue / Location table), Strengths, Validation Results, Documentation Updates, Verdict and Recommended Actions. Add no footer line and no HTML marker comment.
+
+### Post to GitHub
+
+Post the artifact once, as is. Where the current user is the PR author, use the comment form (GitHub blocks self-review).
+
+| Condition | Action |
+|-----------|--------|
+| READY TO MERGE | `gh pr review {NUMBER} --approve --body-file .prp-output/reviews/pr-{NUMBER}-review-opencode.md` |
+| NEEDS FIXES or CRITICAL ISSUES | `gh pr review {NUMBER} --request-changes --body-file .prp-output/reviews/pr-{NUMBER}-review-opencode.md` |
+| Draft PR | `gh pr comment {NUMBER} --body-file .prp-output/reviews/pr-{NUMBER}-review-opencode.md` |
+
+If `gh pr review` fails, print the `gh` error and a WARNING that no formal review was applied, then post with `gh pr comment` and the same body file.
+
+### After posting
+
+- **Metrics**: append with the block under "Review Metrics Collection", with `"review_type":"single"`, `passes_run` and `conditional_passes` in place of the agent fields. `--metrics` works as described there.
+- **Implementation report** (if found): append a `Review Outcome` section with the timestamp, PR, verdict, the artifact path above and the three counts.
+- **PRD** (if the report names one): update it as under "Update PRD".
+
+**This mode never satisfies a gate that asks for the three-pass review.** A single-session review is not multi-agent evidence; run this command without `--single` for that.
 
 ---
 
@@ -2091,6 +2170,7 @@ If implementation report references a Source PRD:
 /prp:review-agents 42 perf a11y               # Performance + accessibility agents
 /prp:review-agents 163 --since-last-review    # Incremental re-review
 /prp:review-agents --metrics                  # View review metrics
+/prp:review-agents 163 --single               # Single-session review: passes in this session, not multi-agent evidence
 /prp:review-agents 163 --no-commit            # Review without auto-committing artifact
 /prp:review-agents 163 --l2-comments          # One L2-format comment per core pass, no artifact commit, no marker (prp-framework#142)
 ```
@@ -2112,6 +2192,8 @@ If implementation report references a Source PRD:
 | `--metrics` with no metrics file | Display "No review metrics found" and EXIT |
 | `--metrics` with PR number | Display metrics first, then proceed with review |
 | Agent tool not available | Fall back to `/prp:review` (single-session sequential) |
+| `--single` provided | Single-session mode, with or without an Agent tool; see "Single-session mode (--single)" |
+| `--single` with `--l2-comments` | Refused before any work, with the one line given under Input |
 | Agent times out or fails | Classify by **Pass outcome** (2.2.0); core pass spent → **Allowance spent** (round incomplete); conditional pass spent → aspect not reviewed |
 | `--no-commit` flag provided | Skip auto-commit of review artifact to PR branch. Useful when caller (e.g., run-all) commits artifacts separately |
 | `--l2-comments` flag provided | Implies `--no-commit`; skip the marker and the aggregated post; post one L2-format comment per core pass with the `Generated-by:` footer (see "Per-pass L2 comments") |
