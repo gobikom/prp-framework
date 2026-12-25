@@ -98,6 +98,23 @@ commit_change() {
     [ "$status" -eq 3 ]
 }
 
+@test "S1: stale error on a later entry exits 3 with empty stdout" {
+    commit_change touch
+    # first entry stays on HEAD_SHA (now stale); only the last synced_sha becomes unknown.
+    # Hex with letters: YAML reads an unquoted all-digit sha as an integer.
+    last="$(grep -n "synced_sha: $HEAD_SHA" verify-map.yaml | tail -1 | cut -d: -f1)"
+    sed "${last}s/$HEAD_SHA/abcdefabcdefabcdefabcdefabcdefabcdefabcd/" verify-map.yaml > bad.yaml
+    rc=0
+    out="$(bash "$VM" stale bad.yaml 2>err.txt)" || rc=$?
+    [ "$rc" -eq 3 ]
+    [ -z "$out" ]
+    grep -qF 'abcdefabcdefabcdefabcdefabcdefabcdefabcd not found' err.txt
+    # control: the unbroken map does list a stale id
+    run bash "$VM" stale verify-map.yaml
+    [ "$status" -eq 0 ]
+    [ -n "$output" ]
+}
+
 @test "B2: match prints live ids; no hit prints nothing" {
     run bash "$VM" match verify-map.yaml "the alpha flow"
     [ "$status" -eq 0 ]

@@ -79,7 +79,13 @@ Criteria come from ONE of these sources (in priority order):
 | `--plan <path>` | Read plan file — extract acceptance criteria / success criteria section |
 | None provided | STOP — "No acceptance criteria specified. Use --criteria, --issue, or --plan." |
 
-**Feature map hints (read-only).** If `.prp-verify/feature-map.yaml` exists in the repo, read it and, for each criterion that matches a map entry (`scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"`, where `$AC_FILE` is a path from `AC_FILE="$(mktemp)"` created beforehand and holds the criterion text, written with your own file-write tool (no shell, no heredoc for AC text) — never inline in the argument; run `rm -f "$AC_FILE"` after `match`), list the entry's `exercise` as a **hint** for how to exercise that criterion, and treat the entry's `env` as the **environment requirement** (e.g. `env: uat` needs `PRP_VERIFY_UAT_URL` and a reachable UAT). The map never decides a QA verdict — QA verdict logic is unchanged; hints only speed up exercise design. If the AC file could not be written or is empty, or `match` exits non-zero (regardless of stdout), record the line `feature map present but unreadable — env requirements NOT applied` in the QA report and proceed exactly as before (record only; QA's environment handling and verdict logic are unchanged).
+**Feature map hints (read-only).** If `.prp-verify/feature-map.yaml` exists in the repo, read it and, for each criterion that matches a map entry (`{MAP_TOOL} match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"`, where `$AC_FILE` is a path from `AC_FILE="$(mktemp)"` created beforehand and holds the criterion text, written with your own file-write tool (no shell, no heredoc for AC text) — never inline in the argument; run `rm -f "$AC_FILE"` after `match`), list the entry's `exercise` as a **hint** for how to exercise that criterion, and treat the entry's `env` as the **environment requirement** (e.g. `env: uat` needs `PRP_VERIFY_UAT_URL` and a reachable UAT). The map never decides a QA verdict — QA verdict logic is unchanged; hints only speed up exercise design. If the AC file could not be written or is empty, or `match` exits non-zero (regardless of stdout), record the line `feature map present but unreadable — env requirements NOT applied` in the QA report and proceed exactly as before (record only; QA's environment handling and verdict logic are unchanged).
+
+Only when the map exists, first resolve `{MAP_TOOL}` from the repository root: a `.prp` that is a copy, or is tracked, can come from the PR under review, so its scripts are never run. The command prints the path; if it fails, record the same `feature map present but unreadable — env requirements NOT applied` line.
+
+```bash
+TRACKED=$(git ls-files -- .prp) && [ -z "$TRACKED" ] && [ -L .prp ] && PRP_DIR=$(readlink -f .prp) && [ -r "$PRP_DIR/scripts/prp-verify-map.sh" ] && printf '%q\n' "$PRP_DIR/scripts/prp-verify-map.sh" || { echo "no trusted prp-verify-map.sh: .prp must be an untracked symlink to the framework" >&2; exit 1; }
+```
 
 ### 0.3 Parse Criteria into Checklist
 
@@ -454,37 +460,46 @@ For each failed criterion, generate a structured bug report:
 **Viewport**: {desktop/mobile/both}
 ```
 
-### 6.4 Issue Creation (On Failure)
-
 > **🛑 SHELL SAFETY:** Inline `--body` with multiline content generated at runtime (e.g. QA verdicts, bug reports) **MUST** use `--body-file`. The `<< 'EOF'` (single-quoted delimiter) form is required — never `<< EOF` (unquoted), which performs `$(...)`, backtick, and `${var}` expansion on untrusted content. Pattern fix from incident `at-3db127abdf91`.
 
-If verdict is QA FAILED and there is a source issue (`--issue`):
+### 6.4 Post the Verdict (with --issue)
+
+With a source issue (`--issue`), post a comment for **every** verdict. `{TOOL}:done` Gate 4 reads the first line exactly, so it must be one of these, with nothing before it and no emoji or bold:
+
+- `## QA Verdict: QA PASSED`
+- `## QA Verdict: QA PASSED (with warnings)`
+- `## QA Verdict: QA FAILED`
 
 ```bash
-# Comment on the source issue with QA results
-cat > /tmp/qa-comment-${RUN_ID}.md << 'EOF'
-## QA Results — FAILED ❌
+cat > {RUN_DIR}/qa-comment.md << 'EOF'
+## QA Verdict: {verdict}
 
 {summary table}
 
-{bug details}
+{bug details — only when the verdict is QA FAILED}
 
 Tested by: {TOOL}:qa
 EOF
-gh issue comment {ISSUE_NUMBER} --body-file /tmp/qa-comment-${RUN_ID}.md \
-  || echo "WARNING: gh failed to post QA comment — body saved at /tmp/qa-comment-${RUN_ID}.md"
-rm -f /tmp/qa-comment-${RUN_ID}.md
+gh issue comment {ISSUE_NUMBER} --body-file {RUN_DIR}/qa-comment.md || {
+  echo "ERROR: QA verdict NOT posted to issue #{ISSUE_NUMBER} — body kept at {RUN_DIR}/qa-comment.md" >&2
+  echo "Retry: gh issue comment {ISSUE_NUMBER} --body-file {RUN_DIR}/qa-comment.md" >&2
+  exit 1
+}
 ```
 
-If no source issue, suggest creating one — display "QA found {N} failures. Create a tracking issue?" then run:
+### 6.5 Issue Creation (On Failure, no source issue)
+
+If the verdict is QA FAILED and there is no source issue, suggest creating one — display "QA found {N} failures. Create a tracking issue?" then run:
 
 ```bash
-cat > /tmp/qa-issue-${RUN_ID}.md << 'EOF'
+cat > {RUN_DIR}/qa-issue.md << 'EOF'
 {bug reports}
 EOF
-gh issue create --title "QA: {summary}" --body-file /tmp/qa-issue-${RUN_ID}.md \
-  || echo "WARNING: gh failed to create QA issue — body saved at /tmp/qa-issue-${RUN_ID}.md"
-rm -f /tmp/qa-issue-${RUN_ID}.md
+gh issue create --title "QA: {summary}" --body-file {RUN_DIR}/qa-issue.md || {
+  echo "ERROR: QA issue NOT created — body kept at {RUN_DIR}/qa-issue.md" >&2
+  echo "Retry: gh issue create --title \"QA: <summary>\" --body-file {RUN_DIR}/qa-issue.md" >&2
+  exit 1
+}
 ```
 
 ---
@@ -500,7 +515,7 @@ Save report to `{RUN_DIR}/qa-report.md`:
 url: "{URL}"
 tested: {ISO_TIMESTAMP}
 run: "{RUN_DIR}"
-verdict: {QA PASSED / QA FAILED}
+verdict: {QA PASSED / QA PASSED (with warnings) / QA FAILED}
 criteria_total: {N}
 criteria_passed: {N}
 criteria_failed: {N}
@@ -542,6 +557,8 @@ QA {VERDICT} — {passed}/{total} criteria passed
 Report: {RUN_DIR}/qa-report.md
 Screenshots: {RUN_DIR}/screenshots/
 ```
+
+If the post in 6.4 or 6.5 failed, add the line `Verdict comment: NOT POSTED — {TOOL}:done cannot see this run`, and do not report the run as finished.
 
 ---
 

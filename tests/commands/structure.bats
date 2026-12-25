@@ -992,22 +992,33 @@ p3_pin() {
 }
 
 @test "P3-216: verify.md runs the helper against the checkout map (no head-map export)" {
-    p3_pin verify 'scripts/prp-verify-map.sh validate .prp-verify/feature-map.yaml'
-    p3_pin verify 'scripts/prp-verify-map.sh stale .prp-verify/feature-map.yaml'
-    p3_pin verify 'scripts/prp-verify-map.sh sync .prp-verify/feature-map.yaml <id> --write'
-    p3_pin verify 'scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
+    p3_pin verify '{MAP_TOOL} validate .prp-verify/feature-map.yaml'
+    p3_pin verify '{MAP_TOOL} stale .prp-verify/feature-map.yaml'
+    p3_pin verify '{MAP_TOOL} sync .prp-verify/feature-map.yaml <id> --write'
+    p3_pin verify '{MAP_TOOL} run .prp-verify/feature-map.yaml <id>'
     local f
     while IFS= read -r f; do
         refute_match -E -- 'HEAD_MAP|git show .*feature-map' "$f"
     done < <(p3_all verify)
 }
 
+@test "#456: verify.md and qa.md resolve the map helper only through an untracked .prp symlink" {
+    local n f
+    for n in verify qa; do
+        p3_pin "$n" '[ -z "$TRACKED" ] && [ -L .prp ] && PRP_DIR=$(readlink -f .prp)'
+        while IFS= read -r f; do
+            refute_match -E -- 'scripts/prp-verify-map\.sh (validate|match|stale|sync|run)' "$f"
+        done < <(p3_all "$n")
+    done
+    p3_pin verify 'If `stale` exits non-zero, ignore its stdout'
+}
+
 @test "P3-216: verify.md and qa.md write AC text with the file-write tool (no heredoc) and read it back for match" {
     p3_pin verify 'with your own file-write tool (no shell, no heredoc for AC text)'
-    p3_pin verify 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    p3_pin verify '{MAP_TOOL} match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
     p3_pin verify 'rm -f "$AC_FILE"'
     p3_pin qa 'written with your own file-write tool (no shell, no heredoc for AC text)'
-    p3_pin qa 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    p3_pin qa '{MAP_TOOL} match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
     local n f
     for n in verify qa; do
         while IFS= read -r f; do

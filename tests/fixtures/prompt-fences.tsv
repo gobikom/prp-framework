@@ -11,9 +11,9 @@ plan.md	3:bash 3 3 3 3 3 3 3 3:markdown 3 3 3 3 3 3 3 3:bash 3 3:bash 3 3:bash 3
 pr.md	3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3 3
 prd.md	3 3 3 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3 3
 project-context.md	3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:markdown 3
-qa.md	3 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:typescript 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3:markdown 3 3:bash 3 3:bash 3 3:markdown 3 3 3 3 3
+qa.md	3 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:typescript 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3:markdown 3 3:bash 3 3:bash 3 3:markdown 3 3 3 3 3
 review-agents.md	3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3 3 3:markdown 3 3 3 3 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:markdown 3 3:yaml 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:json 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:markdown 3 3 3
 review-fix.md	3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3 3 3 3 3 3 3 3 3 3 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3:markdown 3 3 3 3 3 3 3 3 3 3 3
 rollback.md	3:bash 3 3:bash 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3 3 3 3
 run-all.md	3:bash 3 3 3 3 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3 3
-verify.md	3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3 3 3 3
+verify.md	3:bash 3 3:markdown 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:bash 3 3:markdown 3 3:markdown 3 3 3 3 3

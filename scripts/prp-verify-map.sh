@@ -247,6 +247,7 @@ def cmd_validate(path):
 
 def cmd_stale(path, head):
     data = load_map(path)
+    stale = []  # printed only after every entry checked: an error never follows a partial list
     for e in data.get("features") or []:
         sha = e.get("synced_sha")
         if not isinstance(sha, str) or not SHA_RE.match(sha):
@@ -262,7 +263,9 @@ def cmd_stale(path, head):
             internal(f"git diff {sha}..{head} failed: {diff.stderr.decode(errors='replace').strip()}")
         changed = diff.stdout.decode(errors="surrogateescape").splitlines()
         if any(path_matches(e.get("paths") or [], c) for c in changed):
-            print(e["id"])
+            stale.append(e["id"])
+    for entry_id in stale:
+        print(entry_id)
     return 0
 
 
