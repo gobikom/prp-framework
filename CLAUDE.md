@@ -108,12 +108,6 @@ Include in handoff context:
 
 อยู่ใน `adapters/claude-code-agents/`:
 
-### Foundation Agent (ใช้ก่อน business agents อื่น)
-
-| Agent | Purpose |
-|-------|---------|
-| `business-context-agent` | Centralized business context for all agents |
-
 ### Development Agents
 
 | Agent | Purpose |
@@ -223,50 +217,12 @@ ls -t .prp-output/plans/user-auth*.plan.md | head -1
 
 ```
 .prp-output/
-├── BUSINESS-CONTEXT.md  # Centralized business context (foundation)
 ├── prds/              # Product Requirements Documents
 ├── designs/           # Design Documents
 ├── plans/             # Implementation Plans
 ├── reports/           # Implementation Reports
 ├── reviews/           # Review Reports
-├── issues/            # Issue investigations
-│
-│   # Business Strategy Agents Artifacts
-├── discovery/         # customer-discovery-agent outputs
-├── positioning/       # positioning-strategy-agent outputs
-├── sales/             # sales-enablement-agent outputs
-├── content/           # content-marketing-agent outputs
-├── seo/               # seo-sem-agent outputs
-├── pricing/           # pricing-strategy-agent outputs
-├── success/           # customer-success-agent outputs
-├── partnerships/      # partnership-agent outputs
-├── outreach/          # outreach-agent outputs
-├── proposals/         # proposal-agent outputs
-├── case-studies/      # case-study-agent outputs
-├── financial/         # financial-agent outputs
-├── automation/        # automation-agent outputs
-└── branding/          # personal-brand-agent outputs
-```
-
-### Artifact Workflow Connections
-
-Agents สามารถส่งต่อ artifacts ให้กันได้:
-
-```
-                 ┌──────────────────────┐
-                 │ business-context-agent│  ← Foundation (ทำก่อน!)
-                 │  BUSINESS-CONTEXT.md │
-                 └──────────┬───────────┘
-                            │
-           ┌────────────────┼────────────────┐
-           ▼                ▼                ▼
-customer-discovery → positioning-strategy → content-marketing
-                  ↘                      ↘
-                    sales-enablement  →  outreach-agent
-                           ↓                    ↓
-                    pricing-strategy  →  proposal-agent
-                           ↓                    ↓
-                    customer-success  →  case-study-agent
+└── issues/            # Issue investigations
 ```
 
 ## Token Optimization
