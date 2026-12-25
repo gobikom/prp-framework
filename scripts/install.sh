@@ -771,7 +771,11 @@ _remove_v4_layout() {
         n=$(basename "$skill_dir")
         # .codex/skills can be the same directory as .agents/skills through a link: removing
         # there would delete what was just installed.
-        if ! [ "$PROJECT_DIR/.codex/skills" -ef "$PROJECT_DIR/.agents/skills" ]; then
+        # The old Codex copy goes only once its replacement is in place (the new skill file, or
+        # the Codex plugin): a failed install must not leave Codex without the skill.
+        if ! [ "$PROJECT_DIR/.codex/skills" -ef "$PROJECT_DIR/.agents/skills" ] &&
+            { [ -e "$PROJECT_DIR/.agents/skills/$n/SKILL.md" ] ||
+                { $_codex_plugin_installed && [ "${PRP_AGENTS_SKILLS:-}" != "1" ]; }; }; then
             _remove_old_target ".codex/skills/$n" "$moved" dir
         fi
         if [ ! -L "$prp" ]; then
