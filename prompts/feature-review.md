@@ -7,66 +7,62 @@ you are running as a sub-agent. Apply these optimizations:
 
 - **Skip CLAUDE.md reading** — already loaded by parent session.
 - **Skip directory discovery** — the parent agent already explored the codebase.
-- **Skip PR context extraction** if a `pr-context-*.md` file is provided in context files.
+- **Skip context extraction** if a `feature-context-*.md` file path is provided in context files.
 
-All review passes and analysis phases run unchanged — these are where quality comes from.
+All analysis passes and result aggregation run unchanged —
+these are where quality comes from.
 
 ---
-
 
 # Feature & Code Review
 
 **Input**: {ARGS}
 
----
+## Mission
 
-## Your Mission
+Perform a comprehensive, senior-engineer-level review of a package or folder: code quality, product ideas, performance and security.
 
-Perform a comprehensive, senior-engineer-level review of a package or folder to:
+By default this command **spawns specialized Agent subprocesses in parallel**. With `--single`, or when no Agent tool exists, it runs the same analysis passes **sequentially in this session** (Phase 3.4).
 
-1. **Understand** the codebase structure and purpose
-2. **Analyze** code quality, patterns, and architecture
-3. **Suggest** product improvements and new feature ideas
-4. **Identify** performance optimization opportunities
-5. **Review** security concerns and best practices
-6. **Generate** actionable markdown report
+In the default mode each agent gets:
+- **Fresh context window** — no context pollution from other analysis areas
+- **Deep exploration** — agents can read all files in the package, not just prioritized ones
+- **Specialized focus** — each agent type has purpose-built instructions
 
 **Golden Rule**: Be constructive, creative, and actionable. Think like a product-minded engineer who cares about both code quality AND user value.
 
 ---
 
-## Phase 1: PARSE - Understand Input
+## Phase 1: PARSE — Understand Input
 
 ### 1.1 Parse Arguments
-
-**Input format:**
 
 | Input | Interpretation |
 |-------|----------------|
 | `packages/web` | Review entire package |
 | `src/features/auth` | Review specific feature folder |
-| `--focus code` | Focus on code quality only |
-| `--focus product` | Focus on product/UX ideas |
-| `--focus performance` | Focus on performance |
-| `--focus security` | Focus on security |
-| `--focus all` | All areas (default) |
+| `--focus code` | Focus on code quality agents only |
+| `--focus product` | Focus on product-ideas-agent only |
+| `--focus performance` (or `perf`) | Focus on performance-analyzer only |
+| `--focus security` | Focus on security-reviewer only |
+| `--focus a11y` | Focus on accessibility-reviewer only |
+| `--focus deps` | Focus on dependency-analyzer only |
+| `--focus obs` | Focus on observability-reviewer only |
+| `--focus all` | All agents (default) |
+| `--quick` | Core agents only (code, security) — skip product/perf/conditional |
+| `--single` | Run every analysis pass in this session, one after another (no sub-agents) |
 
 ### 1.2 Validate Path
 
 ```bash
-# Verify path exists
 ls -la {input-path} 2>/dev/null || echo "PATH_NOT_FOUND"
-
-# Get file count and structure
-find {input-path} -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.jsx" \) | wc -l
 ```
 
-**If path doesn't exist:** STOP and report error.
+**If path doesn't exist**: STOP — "Path `{input-path}` not found. Verify the path and try again."
 
 ### 1.3 Check for Existing Context
 
 ```bash
-# Check if context file already exists (for re-runs)
 ls .prp-output/reviews/feature-context-{package-name}.md 2>/dev/null
 ```
 
@@ -75,14 +71,15 @@ ls .prp-output/reviews/feature-context-{package-name}.md 2>/dev/null
 **PHASE_1_CHECKPOINT:**
 - [ ] Input path validated
 - [ ] Focus areas determined
-- [ ] Scope identified
 - [ ] Existing context checked
 
 ---
 
 ## Phase 2: CONTEXT EXTRACTION (Token Optimization)
 
-**Purpose**: Extract and cache context ONCE to avoid redundant file reads.
+**Purpose**: Extract and cache context ONCE to avoid redundant file reads across agents. Saves 60-70% tokens vs each agent exploring independently.
+
+**Skip if** Phase 1 found existing recent context.
 
 ### 2.1 Create Context Directory
 
@@ -94,42 +91,13 @@ mkdir -p .prp-output/reviews
 
 Read and extract the following in a single pass:
 
-**Project Rules:**
-```bash
-cat CLAUDE.md 2>/dev/null | head -200
-```
+- **CLAUDE.md** — project rules and conventions
+- **Package structure** — `tree {input-path} -L 3 -I node_modules`
+- **Package manifest** — `package.json` or equivalent
+- **Key files list** — categorized by type (entry points, core logic, UI, utils, tests)
+- **README** — package documentation
 
-**Package Structure:**
-```bash
-tree {input-path} -L 3 -I node_modules 2>/dev/null || find {input-path} -type d | head -50
-```
-
-**Package Manifest:**
-```bash
-cat {input-path}/package.json 2>/dev/null | head -100
-```
-
-**Key Files List:**
-```bash
-find {input-path} -type f \( -name "*.ts" -o -name "*.tsx" \) | head -100
-```
-
-**README:**
-```bash
-cat {input-path}/README.md 2>/dev/null | head -100
-```
-
-### 2.3 Identify Key Files
-
-Categorize files by type:
-- **Entry points**: index.ts, main.ts, app.ts
-- **Config files**: *.config.ts, *.config.js
-- **Core logic**: services/, lib/, core/
-- **UI components**: components/, pages/, views/
-- **Utilities**: utils/, helpers/, common/
-- **Tests**: *.test.ts, *.spec.ts, __tests__/
-
-### 2.4 Write Context File
+### 2.3 Write Context File
 
 **Path**: `.prp-output/reviews/feature-context-{package-name}.md`
 
@@ -175,182 +143,347 @@ files_count: {N}
 - {architecture style}
 ````
 
+**After writing, verify the file was created:**
+```bash
+test -f ".prp-output/reviews/feature-context-{package-name}.md" || echo "FATAL: Context file write failed"
+```
+
+If verification fails, STOP — do not start the analysis (either mode) without a context file.
+
 **PHASE_2_CHECKPOINT:**
-- [ ] Context directory created
-- [ ] Project rules extracted
+- [ ] Context file created and verified
 - [ ] Package structure mapped
 - [ ] Key files categorized
-- [ ] Context file saved
 
 ---
 
-## Phase 3: ANALYZE - Deep Code Review
+## Phase 3: ANALYZE — Spawn Parallel Agent Subprocesses
 
-**Reference**: Use context file at `.prp-output/reviews/feature-context-{package-name}.md` for structure and guidelines.
+**When `--single` is set, do not spawn any agent: go to 3.4.** Also go to 3.4 when no Agent tool exists.
 
-**Strategy**: Read files selectively based on focus area, not exhaustively.
+Otherwise you MUST use the `Agent` tool to spawn these as separate subprocesses. Each agent runs in its own context window with fresh memory. Do not simulate the agents in this session.
 
-### 3.1 Code Quality Analysis
+**Which blocks run** (both modes):
 
-For each significant file (prioritize core logic, entry points), evaluate:
+| Arguments | Blocks |
+|-----------|--------|
+| default / `--focus all` | Agents 1-4 + every conditional agent whose trigger matches |
+| `--quick` | Agents 1-2 |
+| `--focus code` | Agent 1, plus silent-failure-hunter if its trigger matches |
+| `--focus security` | Agent 2 |
+| `--focus product` | Agent 3 |
+| `--focus performance` / `perf` | Agent 4 |
+| `--focus a11y` / `deps` / `obs` | accessibility-reviewer / dependency-analyzer / observability-reviewer |
 
-#### Architecture & Design
-- [ ] Clear separation of concerns?
-- [ ] Appropriate abstractions?
-- [ ] Dependency injection patterns?
-- [ ] Module boundaries well-defined?
+### 3.1 Prepare Agent Context
 
-#### Code Patterns
-- [ ] Consistent naming conventions?
-- [ ] DRY principle followed?
-- [ ] Error handling patterns?
-- [ ] Logging and observability?
+```
+CONTEXT_PATH = ".prp-output/reviews/feature-context-{package-name}.md"
+PACKAGE_PATH = {input-path}
+FOCUS = {from Phase 1 — determines which agents to spawn}
+```
 
-#### Type Safety
-- [ ] Explicit types (no implicit `any`)?
-- [ ] Proper use of generics?
-- [ ] Interface definitions complete?
-- [ ] Null safety handled?
+### 3.2 Main Agents (Spawn in Parallel)
 
-#### Testing
-- [ ] Test coverage adequate?
-- [ ] Unit tests for critical logic?
-- [ ] Integration tests for flows?
-- [ ] Edge cases covered?
+Spawn the selected agents simultaneously in a **SINGLE message with multiple Agent tool calls**:
 
-#### Documentation
-- [ ] Functions documented?
-- [ ] Complex logic explained?
-- [ ] API contracts clear?
-- [ ] README up to date?
+**Agent 1 — Code Quality**:
+```
+Agent(
+  subagent_type="code-reviewer",
+  description="Review {PACKAGE_PATH} code quality",
+  prompt="Review the package at {PACKAGE_PATH} for code quality, patterns, and architecture.
 
-### 3.2 Product/Feature Analysis
+Read the context file at: {CONTEXT_PATH}
+Then read the actual source files for deep analysis.
+
+Evaluate:
+- Architecture & design: separation of concerns, abstractions, module boundaries
+- Code patterns: naming conventions, DRY, error handling, logging
+- Type safety: explicit types, generics, null safety
+- Testing: coverage, edge cases, quality of assertions
+- Documentation: function docs, complex logic explanations
+
+Report findings as structured markdown:
+## Strengths
+{What's done well}
+
+## Issues
+| Priority | Issue | File:Line | Suggestion |
+|----------|-------|-----------|------------|
+
+## Pattern Recommendations
+{Suggested improvements}
+
+Use priorities: Critical, High, Medium, Low
+Score: Code Quality {N}/10"
+)
+```
+
+**Agent 2 — Security**:
+```
+Agent(
+  subagent_type="security-reviewer",
+  description="Review {PACKAGE_PATH} security",
+  prompt="Review the package at {PACKAGE_PATH} for security vulnerabilities.
+
+Read the context file at: {CONTEXT_PATH}
+Then read actual source files — especially auth, API handlers, input validation, config.
+
+Check:
+- Input validation: SQL/NoSQL injection, XSS, file upload restrictions
+- Auth & authz: route protection, token handling, session management, RBAC
+- Data protection: encryption, secrets in env vars, PII handling, logging exposure
+- API security: rate limiting, CORS, API key protection, request validation
+
+Report ONLY vulnerabilities with clear attack vectors — not theoretical issues.
+
+Report findings as structured markdown:
+## Critical Issues
+{Must fix immediately}
+
+## High Priority
+{Should fix soon}
+
+## Recommendations
+{Best practices to implement}
+
+Score: Security {N}/10"
+)
+```
+
+**Agent 3 — Product Ideas**:
+```
+Agent(
+  subagent_type="product-ideas-agent",
+  description="Brainstorm features for {PACKAGE_PATH}",
+  prompt="Review the package at {PACKAGE_PATH} and brainstorm product improvements.
+
+Read the context file at: {CONTEXT_PATH}
+Then read the actual source files — especially UI components, user-facing code, API endpoints.
 
 Think like a product manager:
-
-#### Current Features
-- What does this package/feature do?
-- Who are the users?
-- What problems does it solve?
-
-#### Feature Ideas
-For each area, consider:
+- What does this package do? Who are the users?
 - What's missing that users would love?
 - What friction could be reduced?
 - What would make this 10x better?
-- What would competitors have that's missing?
 
-**Brainstorm categories:**
-- User Experience improvements
-- New capabilities
-- Integration opportunities
-- Automation possibilities
-- Mobile/accessibility considerations
+Brainstorm categories:
+- Quick Wins (< 1 day effort, high impact)
+- Strategic Features (1-2 weeks, significant improvement)
+- Innovation Ideas (creative differentiators)
+- UX Improvements (delight users)
 
-#### User Journey
-- Map the current user flow
-- Identify pain points
-- Suggest improvements
+Report findings as structured markdown:
+## Quick Wins
+| Idea | Impact | Effort |
+|------|--------|--------|
 
-### 3.3 Performance Analysis
+## Strategic Features
+| Idea | Impact | Effort | Description |
+|------|--------|--------|-------------|
 
-#### Code-level Performance
-- [ ] N+1 query patterns?
-- [ ] Unnecessary async/await?
-- [ ] Memory leaks (uncleared listeners, growing arrays)?
-- [ ] Heavy computations in render/hot paths?
-- [ ] Large bundle imports?
+## Innovation Ideas
+{Creative suggestions}
 
-#### Architecture Performance
-- [ ] Caching opportunities?
-- [ ] Lazy loading possibilities?
-- [ ] Database query optimization?
-- [ ] API call batching?
-- [ ] Pagination implemented where needed?
+## User Journey Improvements
+{Pain points and fixes}
 
-#### Metrics to Consider
-- Load time implications
-- Memory usage patterns
-- Network request efficiency
-- Rendering performance (if UI)
+Score: Product Potential {N}/10"
+)
+```
 
-### 3.4 Security Analysis
+**Agent 4 — Performance**:
+```
+Agent(
+  subagent_type="performance-analyzer",
+  description="Analyze {PACKAGE_PATH} performance",
+  prompt="Analyze the package at {PACKAGE_PATH} for performance issues and optimization opportunities.
 
-#### Input Validation
-- [ ] All user inputs validated?
-- [ ] SQL/NoSQL injection prevention?
-- [ ] XSS prevention?
-- [ ] File upload restrictions?
+Read the context file at: {CONTEXT_PATH}
+Then read actual source files — especially hot paths, database queries, API calls, render functions.
 
-#### Authentication & Authorization
-- [ ] Auth checks on all protected routes?
-- [ ] Token handling secure?
-- [ ] Session management proper?
-- [ ] RBAC implemented correctly?
+Check:
+- N+1 query patterns, unnecessary async/await
+- Memory leaks (uncleared listeners, growing arrays/caches)
+- Heavy computations in render/hot paths, large bundle imports
+- Caching opportunities, lazy loading, pagination
+- API call batching, database query optimization
 
-#### Data Protection
-- [ ] Sensitive data encrypted?
-- [ ] Secrets in environment variables?
-- [ ] PII handling compliant?
-- [ ] Logging doesn't expose sensitive data?
+Report only issues with measurable impact. Include quantified estimates.
 
-#### API Security
-- [ ] Rate limiting implemented?
-- [ ] CORS configured properly?
-- [ ] API keys properly protected?
-- [ ] Request validation complete?
+Report findings as structured markdown:
+## Immediate Optimizations
+| Issue | File:Line | Impact | Fix |
+|-------|-----------|--------|-----|
 
-**PHASE_3_CHECKPOINT:**
-- [ ] Code quality analyzed
-- [ ] Product ideas generated
-- [ ] Performance reviewed
-- [ ] Security assessed
+## Architecture Improvements
+{Larger refactoring opportunities}
+
+## Monitoring Suggestions
+{What to measure and track}
+
+Score: Performance {N}/10"
+)
+```
+
+### 3.3 Conditional Agents (Based on Package Content)
+
+Spawn additional agents based on what the context file reveals:
+
+**If UI/frontend files detected** (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`):
+```
+Agent(
+  subagent_type="accessibility-reviewer",
+  description="Review {PACKAGE_PATH} accessibility",
+  prompt="Review UI code in {PACKAGE_PATH} for WCAG 2.1 compliance.
+
+Read the context file at: {CONTEXT_PATH}
+Then read UI component files.
+
+Check: keyboard navigation, screen reader support, color contrast (4.5:1 text, 3:1 large), ARIA usage, form labels, focus management.
+
+Report findings as:
+## Findings
+| Priority | Issue | File:Line | Affected Users | Fix |
+
+Score: Accessibility {N}/10"
+)
+```
+
+**If package.json or dependency files exist**:
+```
+Agent(
+  subagent_type="dependency-analyzer",
+  description="Analyze {PACKAGE_PATH} dependencies",
+  prompt="Analyze dependencies in {PACKAGE_PATH} for security and health.
+
+Read the context file at: {CONTEXT_PATH}
+Read package.json, lock files, requirements.txt, etc.
+
+Check: known CVEs, outdated packages with security patches, abandoned dependencies, license compliance, bundle size impact.
+
+Report findings as:
+## Findings
+| Priority | Package | Issue | Remediation |
+
+Score: Dependency Health {N}/10"
+)
+```
+
+**If error handling patterns detected** (try/catch, .catch, error handlers):
+```
+Agent(
+  subagent_type="silent-failure-hunter",
+  description="Hunt silent failures in {PACKAGE_PATH}",
+  prompt="Hunt for silent failures in {PACKAGE_PATH}.
+
+Read the context file at: {CONTEXT_PATH}
+Then read actual source files — trace every error path.
+
+Check: empty catch blocks, catch without logging/re-throw, generic catch(e), async without .catch, scripts without set -e.
+
+Report findings as:
+## Findings
+| Priority | Issue | File:Line | Error Path | Fix |"
+)
+```
+
+**If logging/metrics/tracing patterns detected**:
+```
+Agent(
+  subagent_type="observability-reviewer",
+  description="Review {PACKAGE_PATH} observability",
+  prompt="Review {PACKAGE_PATH} for logging, metrics, tracing, and error tracking.
+
+Read the context file at: {CONTEXT_PATH}
+Then read actual source files.
+
+Check: structured logging, meaningful log levels, metrics for key operations, distributed tracing, error tracking integration, health checks, alert-worthy conditions.
+
+Report findings as:
+## Findings
+| Priority | Issue | File:Line | Fix |
+
+Score: Observability {N}/10"
+)
+```
+
+### 3.4 Sequential mode (`--single`, or no Agent tool)
+
+For each agent block selected by `--focus` / `--quick`, carry out that block's instructions yourself in this session, in the listed order, writing the same output sections. Then continue with Phase 4.
+
+Everything runs in one context, so read selectively and incrementally: entry points and core logic first, then the files the current pass names (UI code for product and accessibility, hot paths and queries for performance, auth, API handlers and input validation for security).
+
+If this mode was chosen because the Agent tool is missing (not because of `--single`), print this line first:
+
+```
+Agent tool not available — running the review passes sequentially in this session.
+```
 
 ---
 
-## Phase 4: PRIORITIZE - Organize Findings
+## Phase 4: Result Collection & Aggregation
 
-### 4.1 Categorize by Impact
+After all agents (or sequential passes) complete, collect their outputs.
 
-| Priority | Criteria |
-|----------|----------|
-| 🔴 Critical | Security vulnerabilities, data loss risks, breaking bugs |
-| 🟠 High | Significant improvements, important missing features |
-| 🟡 Medium | Nice-to-have improvements, optimization opportunities |
-| 🔵 Low | Minor suggestions, future considerations |
+**For each agent or pass result:**
+1. Parse findings tables and scores
+2. Map priorities to unified levels (Critical/High/Medium/Low)
+3. Extract file:line references
+4. Note the source agent or pass for each finding
 
-### 4.2 Estimate Effort
+**If an agent or pass returns no findings**: Note as clean.
 
-For each finding, estimate:
-- **Quick Win**: < 1 day
-- **Small**: 1-3 days
-- **Medium**: 1-2 weeks
-- **Large**: > 2 weeks
+**If an agent fails or times out**: Display WARNING and proceed with available results. If a core agent (code-reviewer, security-reviewer) fails, note it prominently in the report.
 
-### 4.3 Calculate ROI
+### 4.1 Deduplicate Across Agents
 
-Prioritize items with:
+Two findings are duplicates when BOTH:
+1. **Same file region**: Same file AND within +/-5 lines
+2. **Same category**: Both about the same concern
+
+**Merge strategy**: Keep most detailed description, use highest priority, list all contributing agents.
+
+### 4.2 Calculate Scores
+
+Aggregate per-area scores from agents:
+
+| Area | Source Agent | Score |
+|------|------------|-------|
+| Code Quality | code-reviewer | {N}/10 |
+| Product Potential | product-ideas-agent | {N}/10 |
+| Performance | performance-analyzer | {N}/10 |
+| Security | security-reviewer | {N}/10 |
+| Accessibility | accessibility-reviewer | {N}/10 (if ran) |
+| Dependencies | dependency-analyzer | {N}/10 (if ran) |
+| Observability | observability-reviewer | {N}/10 (if ran) |
+
+**Overall Health Score**: Average of all scores that ran.
+
+### 4.3 Prioritize Action Items
+
+Combine all findings into a unified prioritized list:
+- **Critical**: Do now (security vulns, data loss risks)
+- **High**: This sprint (significant improvements)
+- **Medium**: Backlog (nice-to-have)
+- **Low**: Future considerations
+
+For each item estimate effort: Quick Win (< 1 day), Small (1-3 days), Medium (1-2 weeks), Large (> 2 weeks).
+
+### 4.4 Order by ROI
+
+Within each priority level, order items by return on effort:
 - High impact + Low effort = Do first
 - High impact + High effort = Plan carefully
 - Low impact + Low effort = Nice to have
 - Low impact + High effort = Skip or defer
 
-**PHASE_4_CHECKPOINT:**
-- [ ] Findings prioritized
-- [ ] Effort estimated
-- [ ] ROI calculated
-
 ---
 
-## Phase 5: REPORT - Generate Output
+## Phase 5: REPORT — Generate Output
 
-### 5.1 Create Report Directory
-
-```bash
-mkdir -p .prp-output/reviews
-```
-
-### 5.2 Generate Report File
+### 5.1 Save Report
 
 **Path**: `.prp-output/reviews/feature-review-{package-name}-{date}.md`
 
@@ -359,7 +492,8 @@ mkdir -p .prp-output/reviews
 package: "{PACKAGE_PATH}"
 reviewed: {ISO_TIMESTAMP}
 focus: "{FOCUS_AREAS}"
-reviewer: "AI Feature Review"
+mode: "{agents|sequential}"
+agents: [{list of agents or passes that ran}]
 ---
 
 # Feature & Code Review: {PACKAGE_NAME}
@@ -367,15 +501,27 @@ reviewer: "AI Feature Review"
 **Path**: `{package-path}`
 **Reviewed**: {date}
 **Files Analyzed**: {count}
+**Mode**: {agents (parallel) | sequential (single session)}
+**Agents**: {list of agents or passes}
 
 ---
 
 ## Executive Summary
 
-{3-5 sentences summarizing the overall state of the package, key strengths, and main improvement areas}
+{3-5 sentences summarizing findings}
 
-**Overall Health Score**: {1-10}/10
+**Overall Health Score**: {N}/10
 
+### Agents / Passes Run
+| Agent | Status | Score | Findings |
+|-------|--------|-------|----------|
+| code-reviewer | Completed | {N}/10 | {count} |
+| security-reviewer | Completed | {N}/10 | {count} |
+| product-ideas-agent | Completed | {N}/10 | {count} |
+| performance-analyzer | Completed | {N}/10 | {count} |
+| {conditional agents...} | ... | ... | ... |
+
+### Area Scores
 | Area | Score | Status |
 |------|-------|--------|
 | Code Quality | {N}/10 | {GOOD/NEEDS_WORK/CRITICAL} |
@@ -385,89 +531,50 @@ reviewer: "AI Feature Review"
 
 ---
 
-## 🎨 Code Quality Analysis
+## Code Quality Analysis
+{From code-reviewer agent}
 
-### Strengths
-{What's done well}
+## Product & Feature Ideas
+{From product-ideas-agent}
 
-### Areas for Improvement
-{Specific issues with file references and recommendations}
+## Performance Recommendations
+{From performance-analyzer agent}
 
-### Pattern Recommendations
-{Suggested patterns or refactoring opportunities}
+## Security Findings
+{From security-reviewer agent}
 
----
-
-## 💡 Product & Feature Ideas
-
-### Quick Wins
-{Features that can be added quickly with high impact}
-
-### Strategic Features
-{Larger features that would significantly improve the product}
-
-### Innovation Ideas
-{Creative ideas that could differentiate the product}
-
-### User Experience Improvements
-{UX enhancements that would delight users}
+## Additional Findings
+{From conditional agents: accessibility, deps, errors, observability}
 
 ---
 
-## ⚡ Performance Recommendations
+## Prioritized Action Items
 
-### Immediate Optimizations
-{Quick performance fixes}
+### Critical (Do Now)
+| Item | Type | Agent | Effort | Impact |
+|------|------|-------|--------|--------|
 
-### Architecture Improvements
-{Larger performance improvements requiring refactoring}
+### High Priority (This Sprint)
+| Item | Type | Agent | Effort | Impact |
+|------|------|-------|--------|--------|
 
-### Monitoring Suggestions
-{What to measure and track}
+### Medium Priority (Backlog)
+| Item | Type | Agent | Effort | Impact |
+|------|------|-------|--------|--------|
 
----
-
-## 🔐 Security Findings
-
-### Critical Issues
-{Must fix immediately}
-
-### High Priority
-{Should fix soon}
-
-### Recommendations
-{Best practices to implement}
+### Future Considerations
+| Item | Type | Agent | Effort | Impact |
+|------|------|-------|--------|--------|
 
 ---
 
-## 📋 Prioritized Action Items
-
-### 🔴 Critical (Do Now)
-| Item | Type | Effort | Impact |
-|------|------|--------|--------|
-| {description} | {code/product/perf/security} | {effort} | {impact} |
-
-### 🟠 High Priority (This Sprint)
-| Item | Type | Effort | Impact |
-|------|------|--------|--------|
-
-### 🟡 Medium Priority (Backlog)
-| Item | Type | Effort | Impact |
-|------|------|--------|--------|
-
-### 🔵 Future Considerations
-| Item | Type | Effort | Impact |
-|------|------|--------|--------|
-
----
-
-## 📊 Metrics to Track
+## Metrics to Track
 
 {Suggested metrics to measure improvement}
 
 ---
 
-## 🗺️ Suggested Roadmap
+## Suggested Roadmap
 
 ### Phase 1: Foundation (1-2 weeks)
 {Critical fixes and quick wins}
@@ -477,122 +584,78 @@ reviewer: "AI Feature Review"
 
 ### Phase 3: Innovation (1-2 months)
 {Strategic features and optimization}
-
----
-
-*Generated by AI Feature Review*
-*Report: `.prp-output/reviews/feature-review-{package-name}-{date}.md`*
-*Context: `.prp-output/reviews/feature-context-{package-name}.md`*
 ```
 
-**PHASE_5_CHECKPOINT:**
-- [ ] Report file created
-- [ ] All sections populated
-- [ ] Actionable items prioritized
-
----
-
-## Phase 6: OUTPUT - Present to User
+### 5.2 Present to User
 
 ```markdown
-## ✅ Feature Review Complete
+## Feature Review Complete
 
 **Package**: `{PACKAGE_PATH}`
 **Files Analyzed**: {count}
 **Overall Health**: {score}/10
+**Mode**: {agents | sequential}
+**Agents**: {count} agents or passes run
 
-### Summary
-
-{2-3 sentences about the review findings}
-
-### Key Findings
-
+### Area Scores
 | Area | Score | Top Finding |
 |------|-------|-------------|
-| 🎨 Code Quality | {N}/10 | {one-liner} |
-| 💡 Product Ideas | {N}/10 | {one-liner} |
-| ⚡ Performance | {N}/10 | {one-liner} |
-| 🔐 Security | {N}/10 | {one-liner} |
+| Code Quality | {N}/10 | {one-liner} |
+| Product Ideas | {N}/10 | {one-liner} |
+| Performance | {N}/10 | {one-liner} |
+| Security | {N}/10 | {one-liner} |
 
 ### Action Items Summary
-
-- 🔴 Critical: {count} items
-- 🟠 High: {count} items
-- 🟡 Medium: {count} items
-- 🔵 Low: {count} items
+- Critical: {count} items
+- High: {count} items
+- Medium: {count} items
+- Low: {count} items
 
 ### Artifacts
-
-📄 **Full Report**: `.prp-output/reviews/feature-review-{package-name}-{date}.md`
-📋 **Context File**: `.prp-output/reviews/feature-context-{package-name}.md`
-
-### Next Steps
-
-{Recommended immediate actions based on findings}
+- Full Report: `.prp-output/reviews/feature-review-{package-name}-{date}.md`
+- Context File: `.prp-output/reviews/feature-context-{package-name}.md`
 ```
+
+---
+
+## Edge Cases
+
+| Situation | Action |
+|-----------|--------|
+| Path not found | STOP with error message |
+| Empty package (no source files) | STOP — "No source files found in `{path}`" |
+| Very large package (>500 files) | Focus on entry points and core logic; note "partial scan" in report |
+| Context file write fails | STOP — do not analyze without context |
+| Agent tool not available | Sequential mode (3.4) |
+| Agent fails or times out | WARN, proceed with available results |
+| `--quick` flag | Core agents only (code-reviewer, security-reviewer) |
+| `--single` with `--quick` | The two core passes, sequentially |
 
 ---
 
 ## Critical Reminders
 
-1. **Be Thorough**: Read actual code, don't just scan file names
-
-2. **Be Creative**: Think outside the box for product ideas
-
-3. **Be Specific**: Reference specific files and line numbers
-
-4. **Be Balanced**: Acknowledge good work, not just problems
-
-5. **Be Actionable**: Every finding should have a recommendation
-
-6. **Think Like Users**: Consider the end-user experience
-
-7. **Consider Business**: Think about ROI and business impact
-
-8. **Stay Current**: Reference modern best practices
-
----
-
-## Token Optimization Strategy
-
-### Context Caching
-
-The context file (`.prp-output/reviews/feature-context-{package-name}.md`) serves multiple purposes:
-
-1. **Avoid redundant reads** - Package structure, guidelines, and file inventory extracted once
-2. **Enable re-runs** - If context is recent, skip Phase 2 entirely
-3. **Support multi-agent** - Same context file can be reused by multi-agent review workflows
-
-### Selective File Reading
-
-| Focus Area | Files to Prioritize |
-|------------|---------------------|
-| `--focus code` | Entry points, core logic, utils |
-| `--focus product` | UI components, user-facing code |
-| `--focus performance` | Hot paths, database queries, API calls |
-| `--focus security` | Auth, API handlers, input validation |
-| `--focus all` | All of the above (read incrementally) |
-
-### Token Budget
-
-| Phase | Estimated Cost | Notes |
-|-------|----------------|-------|
-| Context Extraction | ~10-15K | One-time, cached |
-| Code Analysis | ~20-40K | Depends on package size |
-| Report Generation | ~5-10K | Summarization |
-| **Total** | ~35-65K | Without optimization: ~80-120K |
-
-**Savings**: ~40-50% by caching context and selective reading.
+1. **In the default mode, spawn agents, don't simulate.** Use the Agent tool with subagent_type.
+2. **Be thorough.** Read actual code, don't just scan file names.
+3. **Be creative.** Product ideas should be innovative and actionable.
+4. **Be specific.** Include file:line references and concrete suggestions.
+5. **Be balanced.** Acknowledge good work, not just problems.
+6. **Think like users.** Consider the end-user experience.
+7. **Consider business.** Think about ROI and business impact.
 
 ---
 
 ## Success Criteria
 
-- **CONTEXT_CACHED**: Context file created and saved
-- **CONTEXT_GATHERED**: Package structure and purpose understood
-- **CODE_REVIEWED**: Significant files analyzed (not exhaustively)
-- **IDEAS_GENERATED**: Creative product suggestions provided
-- **PERFORMANCE_CHECKED**: Optimization opportunities identified
-- **SECURITY_ASSESSED**: Vulnerabilities and risks documented
-- **REPORT_CREATED**: Comprehensive markdown report saved
-- **ACTIONS_PRIORITIZED**: Clear next steps with effort/impact
+- AGENTS_SPAWNED: Selected agents spawned via Agent tool (default mode)
+- PARALLEL_EXECUTION: Agents launched in a single message (default mode)
+- PASSES_RUN: Every selected block carried out in order (sequential mode)
+- CONTEXT_SHARED: All agents or passes read from shared feature-context file
+- DEEP_EXPLORATION: Actual source files read
+- CONDITIONAL_DISPATCHED: Conditional blocks triggered by package content
+- RESULTS_COLLECTED: All agent or pass outputs collected
+- ISSUES_DEDUPLICATED: Duplicate findings merged across agents
+- SCORES_AGGREGATED: Per-area scores calculated
+- ACTIONS_PRIORITIZED: Clear next steps with effort/impact
+- REPORT_CREATED: Comprehensive report saved
+- MODE_REPORTED: Report states which mode ran
