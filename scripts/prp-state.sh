@@ -70,7 +70,7 @@ case "$CMD" in
             *) STEP_NAME="step-$STEP" ;;
         esac
 
-        echo "Step ${STEP:-0}/8: ${STEP_NAME} (PR #${PR:-?}, round ${ROUND:-0}/${MAX_ROUND:-5}, branch: ${BRANCH:-?}, ${STATUS:-?})"
+        echo "Step ${STEP:-0}/8: ${STEP_NAME} (PR #${PR:-?}, round ${ROUND:-0}/${MAX_ROUND:-2}, branch: ${BRANCH:-?}, ${STATUS:-?})"
         ;;
 
     check-gate)
@@ -110,7 +110,7 @@ case "$CMD" in
             echo "step: 0"
             echo "started_at: $(date -Iseconds)"
             echo "review_round: 0"
-            echo "max_review_rounds: 5"
+            echo "max_review_rounds: 2"
             # Add any passed key=value pairs (convert = to : for YAML)
             for kv in "$@"; do
                 [[ "$kv" == *=* ]] || { echo "error: init argument must be key=value, got: $kv" >&2; exit 1; }

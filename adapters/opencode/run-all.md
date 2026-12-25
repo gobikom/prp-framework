@@ -35,7 +35,7 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--fast` | Fast-track plan mode (lighter codebase analysis). Ignored if PLAN_PATH already set. |
 | `--ralph`, `--ralph-max-iter N` | Removed (prp-framework#209). Print one warning line `--ralph was removed (prp-framework#209); running implement` and continue as a normal implement run. Never an error; skip the value after `--ralph-max-iter`. |
 | `--skip-review` | Set SKIP_REVIEW = true. Skip Step 6. |
-| `--review-single-agent` | Use `/prp:review-agents --single` (single agent) instead of default `/prp:review-agents` (multi-agent). Saves tokens. |
+| `--review-single-agent` | Use `/prp:review` (single agent) instead of default `/prp:review-agents` (multi-agent). Saves tokens. |
 | `--no-pr` | Set NO_PR = true. Skip Steps 5 and 6. |
 | `--fix-severity <levels>` | Override review-fix severity (default: `critical,high,medium,suggestion`) |
 | `--resume` | Resume from last failed step using saved state |
@@ -43,7 +43,7 @@ Execute the complete PRP workflow end-to-end autonomously. Each step delegates t
 | `--package <name>` | Scope to a specific monorepo package. Passed through to plan and implement steps. |
 | `--issue <N>` | Fetch GitHub issue #N context. Set ISSUE_NUMBER = N. Extracts title + body as FEATURE. |
 | `--merge` | Auto squash-merge PR after review passes (0 issues). Set AUTO_MERGE = true. |
-| `--max-review-rounds <N>` | Override max review-fix cycles (default: 6). |
+| `--max-review-rounds <N>` | Override max review-fix cycles (default: 2; a higher value is clamped to 2 by the round guard). |
 | `--verify` | Run /prp:verify before merge to check requirements traceability (Step 7.5). Set VERIFY = true. (automatic when the PR head has .prp-verify/feature-map.yaml — forced in Step 1/resume/Step 8; no flag can turn it off) |
 | `--qa-delegate=<agent>` | Delegate QA to agent after merge via /prp:qa --delegate (Step 8.5). Set QA_DELEGATE = agent. |
 | `--done` | Run /prp:done after QA delegation to close issue when all gates pass (Step 9). Set DONE = true. Requires --issue. |
@@ -76,7 +76,7 @@ MONOREPO_PACKAGE = "{from --package, or empty}"
 DRY_RUN = {true if --dry-run}
 ISSUE_NUMBER = "{from --issue, or empty}"
 AUTO_MERGE = {true if --merge}
-MAX_CYCLES = {from --max-review-rounds, default 6}
+MAX_CYCLES = {from --max-review-rounds, default 2; a higher value is clamped to 2 by the round guard}
 VERIFY = {true if --verify}
 QA_DELEGATE = "{from --qa-delegate, or empty}"
 DONE = {true if --done}
@@ -442,7 +442,7 @@ If ISSUE_NUMBER is set: ensure the PR body includes `Fixes #{ISSUE_NUMBER}` so t
 
 ### Step 6: REVIEW & FIX (skip if SKIP_REVIEW or NO_PR or RESUME_FROM > 6)
 
-Set: `REVIEW_CYCLE = {from state file if --resume, otherwise 1}` (MAX_CYCLES already set from Step 0 — default 6)
+Set: `REVIEW_CYCLE = {from state file if --resume, otherwise 1}` (MAX_CYCLES already set from Step 0 — default 2)
 
 #### 6.1 Run Review
 
@@ -457,7 +457,7 @@ REVIEW_STARTED_AT=$(date +%s)
 | REVIEW_SINGLE_AGENT | Command | Description |
 |---------------------|---------|-------------|
 | false (default) | `/prp:review-agents` | Multi-agent review (specialized agents in parallel) |
-| true | `/prp:review-agents --single` | Single-agent review (faster, saves tokens) |
+| true | `/prp:review` | Single-agent review (faster, saves tokens) |
 
 Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH}.md` exists, pass `--context` flag for token optimization.
 
@@ -466,7 +466,7 @@ Pass PR_NUMBER to the chosen command. If `.prp-output/reviews/pr-context-{BRANCH
 | Command | REVIEW_ARTIFACT path |
 |---------|---------------------|
 | `/prp:review-agents` | `.prp-output/reviews/pr-{PR_NUMBER}-agents-review.md` |
-| `/prp:review-agents --single` | `.prp-output/reviews/pr-{PR_NUMBER}-review-opencode.md` |
+| `/prp:review` | `.prp-output/reviews/pr-{PR_NUMBER}-review-opencode.md` |
 
 **DO NOT**: Read code and review it yourself, skip the skill.
 **CHECKPOINT**: Did you invoke the review command? If not → STOP → invoke it.
@@ -539,14 +539,14 @@ Increment: `REVIEW_CYCLE += 1`
 
 Re-run review to confirm fixes resolved issues and no regressions introduced.
 
-**Re-verify always uses single-agent review** (`/prp:review-agents --single`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
+**Re-verify always uses single-agent review** (`/prp:review`) regardless of `REVIEW_SINGLE_AGENT` setting — multi-agent re-verify is wasteful for incremental changes.
 
 **Re-verify mode depends on `PENDING_SKIPPED`:**
 
 | PENDING_SKIPPED | Re-verify command | Why |
 |-----------------|-------------------|-----|
-| `false` (all fixed) | `/prp:review-agents {PR_NUMBER} --single --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
-| `true` (some/all skipped) | `/prp:review-agents {PR_NUMBER} --single --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
+| `false` (all fixed) | `/prp:review {PR_NUMBER} --since-last-review` (incremental) | Only new code changed — delta review saves tokens |
+| `true` (some/all skipped) | `/prp:review {PR_NUMBER} --context` (FULL review) | Skipped items did NOT change code but STILL need to re-surface — incremental delta would miss them and produce false "0 issues" |
 
 If `--since-last-review` not supported or fails, fall back to full review with `--context` flag. Display: `"WARN: --since-last-review not supported — falling back to full review (higher token cost)."`
 
@@ -606,9 +606,9 @@ Generate final report (state cleanup deferred to after Step 8).
 | Implement | /prp:implement | {tasks completed} |
 | Commit | /prp:commit | {commit hash} |
 | PR | /prp:pr | {PR URL or "skipped"} |
-| Review | /prp:review-agents [--single] | {verdict} |
+| Review | /prp:review | {verdict} |
 | Review Fix | /prp:review-fix | {N fixed, N skipped or "not needed"} |
-| Re-verify | /prp:review-agents --single | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
+| Re-verify | /prp:review | {final verdict or "not needed"} ({REVIEW_CYCLE}/{MAX_CYCLES} rounds) |
 | Verify | /prp:verify | {PASS/FAIL/PARTIAL or "skipped (no --verify)"} |
 | Merge | gh pr merge --squash | {pending (Step 8) or "skipped (no --merge)"} |
 | Cleanup | /prp:cleanup | {pending (Step 8) or "skipped"} |
@@ -805,8 +805,8 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 4. **Pass context forward** — information flows from earlier to later steps. Pass `--context` to review.
 5. **No extra validation** — each skill validates its own output. Adding more wastes tokens.
 6. **One commit per implementation** — review fixes committed separately by `/prp:review-fix`.
-7. **Max review cycles** — configurable via `--max-review-rounds` (default 6). Target is 0 issues all severities. STOP and report if exceeded.
-8. **Re-verify after fix** — always re-run `/prp:review-agents --single` after fix. Use `--since-last-review` for token optimization.
+7. **Max review cycles** — configurable via `--max-review-rounds` (default 2; a higher value is clamped to 2 by the round guard). Target is 0 issues all severities. STOP and report if exceeded.
+8. **Re-verify after fix** — always re-run `/prp:review` after fix. Use `--since-last-review` for token optimization.
 9. **No-interact means ZERO questions** — when `NO_INTERACT = true`: NEVER ask user questions. Make autonomous decisions, pick defaults. Pass `--no-interact` to sub-commands.
 10. **State management** — update state file after every step. Delete on completion. Support `--resume`.
 
@@ -846,7 +846,7 @@ This will: check all completion gates (PR merged, review artifact, verify artifa
 /prp:run-all Add JWT auth --dry-run                   # Preview without executing
 /prp:run-all --resume                                 # Resume from last failure
 /prp:run-all Add JWT auth --fix-severity critical,high # Fix only blocking issues
-/prp:run-all --issue 55 --max-review-rounds 3 --merge # Custom review rounds
+/prp:run-all --issue 55 --max-review-rounds 2 --merge # Custom review rounds (max 2)
 /prp:run-all --issue 87 --merge --verify              # Full workflow + requirements verification before merge
 /prp:run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full autonomous lifecycle with QA + issue closure
 ```

@@ -498,8 +498,8 @@ Commit → PR → Review/Fix Loop → Summary
 # Fully autonomous issue lifecycle
 /prp-run-all --issue 42 --merge --no-interact
 
-# Custom review-fix rounds (default: 5)
-/prp-run-all --issue 55 --max-review-rounds 3 --merge
+# Custom review-fix rounds (default: 2, max 2)
+/prp-run-all --issue 55 --max-review-rounds 2 --merge
 
 # Full workflow (default: one-shot implement)
 /prp-run-all Add JWT authentication
@@ -531,7 +531,7 @@ Commit → PR → Review/Fix Loop → Summary
 | `--skip-plan` | Alias for `--prp-path` — prompts to select from available plans in `.prp-output/plans/` |
 | `--issue <N>` | Fetch GitHub issue #N context. Smart plan detection (small: skip, medium: fast, large: full plan) |
 | `--merge` | Auto squash-merge PR after review passes (0 issues). Runs cleanup + issue close |
-| `--max-review-rounds <N>` | Max review-fix cycles (default: 5). Loop targets 0 issues all severities |
+| `--max-review-rounds <N>` | Max review-fix cycles (default: 2; a higher value is clamped to 2 by the round guard). Loop targets 0 issues all severities |
 | `--fast` | Use fast-track plan mode (lighter codebase analysis, good for simple features) |
 | `--resume` | Resume from last failed step using saved state |
 | `--skip-plan` | Select from available plans instead of creating new one |
@@ -554,7 +554,7 @@ run-all creates a state file at `.prp-output/state/run-all.state.md` to track pr
 
 After PR creation, the review step runs a fix loop targeting 0 issues:
 1. Run `/prp:review-agents` on the PR (default; use `--review-single-agent` for single-agent review)
-2. If any issues matching `FIX_SEVERITY` found (default: all severities) and cycle <= MAX_CYCLES (default 5): run `/prp:review-fix` with `--severity {FIX_SEVERITY}`
+2. If any issues matching `FIX_SEVERITY` found (default: all severities) and cycle <= MAX_CYCLES (default 2, max 2): run `/prp:review-fix` with `--severity {FIX_SEVERITY}`
 3. Re-verify with `/prp:review-agents --single` (always single-agent — multi-agent re-verify is wasteful for incremental changes)
 4. Loop until 0 issues or MAX_CYCLES reached. If `--merge` and 0 issues → proceed to merge + cleanup
 
