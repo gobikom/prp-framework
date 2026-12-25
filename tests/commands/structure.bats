@@ -1183,8 +1183,10 @@ one_block() {
     for n in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
         ! grep -qE "^  $n:" "$repo/adapters.yml" || { echo "adapters.yml still declares $n" >&2; failed=1; }
         for p in "prompts/$n.md" "adapters/claude-code/prp-$n.md" \
-            "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md"; do
-            [ ! -e "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
+            "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md" \
+            "adapters/claude-code-plugin/plugins/prp-core/skills/prp-$n"; do
+            # -L as well: the plugin entry is a link, dangling once its codex skill is gone.
+            [ ! -e "$repo/$p" ] && [ ! -L "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
         done
     done
     [ "$failed" -eq 0 ]
