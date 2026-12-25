@@ -36,12 +36,9 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     [ -d "$FRAMEWORK_DIR/adapters/claude-code" ]
 }
 
-@test "claude-code-marketing adapter directory exists" {
-    [ -d "$FRAMEWORK_DIR/adapters/claude-code-marketing" ]
-}
-
-@test "claude-code-bot adapter directory exists" {
-    [ -d "$FRAMEWORK_DIR/adapters/claude-code-bot" ]
+@test "adapters/claude-code-marketing and claude-code-bot do not exist" {
+    [ ! -e "$FRAMEWORK_DIR/adapters/claude-code-marketing" ]
+    [ ! -e "$FRAMEWORK_DIR/adapters/claude-code-bot" ]
 }
 
 @test "claude-code-agents adapter directory exists" {
@@ -85,14 +82,6 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
 # ─────────────────────────────────────────────
 @test "install.sh references claude-code commands target" {
     grep -q "prp-core" "$INSTALL_SCRIPT"
-}
-
-@test "install.sh references claude-code marketing target" {
-    grep -q "prp-mkt" "$INSTALL_SCRIPT"
-}
-
-@test "install.sh references claude-code bot target" {
-    grep -q "prp-bot" "$INSTALL_SCRIPT"
 }
 
 @test "install.sh references codex target" {
