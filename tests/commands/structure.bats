@@ -1107,14 +1107,9 @@ p3_pin() {
 }
 
 @test "#454: fences pair by length in every prompt" {
-    # Skip list: these three have mispaired fences today and are scheduled for
-    # removal with the non-core prompts; remove an entry when its file is fixed
-    # or deleted.
-    local skip=" flow.md integration.md intent.md "
     local f name out failed=0
     for f in "$PROMPTS_DIR"/*.md; do
         name="${f##*/}"
-        case "$skip" in *" $name "*) continue ;; esac
         # len[] is the stack of open fence lengths, d its depth
         out="$(awk '
             /^```/ {
@@ -1152,5 +1147,44 @@ one_block() {
     one_block "$PROMPTS_DIR/issue-investigate.md" 1 '**Artifact**: `.prp-output/issues/issue-{number}-{TIMESTAMP}.md`' || failed=1
     one_block "$PROMPTS_DIR/issue-investigate.md" 2 '_Investigated by Claude' || failed=1
     one_block "$PROMPTS_DIR/issue-fix.md" 1 '_Automated implementation from investigation artifact_' || failed=1
+    [ "$failed" -eq 0 ]
+}
+
+@test "v4: fence structure matches the snapshot" {
+    # Pins every prompt's ordered column-0 fences, so a changed length, an added or
+    # dropped pair, or a new prompt is a visible fixture change.
+    local repo="$PROMPTS_DIR/.." out delta
+    out="$(bash "$repo/tests/helpers/fence-snapshot.sh" "$PROMPTS_DIR")" \
+        || { echo "fence-snapshot.sh failed" >&2; return 1; }
+    [ -n "$out" ] || { echo "fence-snapshot.sh printed nothing" >&2; return 1; }
+    delta="$(printf '%s\n' "$out" | diff -u "$repo/tests/fixtures/prompt-fences.tsv" -)" || {
+        printf '%s\n' "$delta" >&2
+        echo "update with: tests/helpers/fence-snapshot.sh prompts > tests/fixtures/prompt-fences.tsv" >&2
+        return 1
+    }
+}
+
+@test "v4: removed commands are absent" {
+    local repo="$PROMPTS_DIR/.." hits rc=0 n p failed=0
+    local re='prp-(landing|demo|pitch|competitor|intent|flow|prompt-eng|voice-ux|integration)([^a-z-]|$)|prp-mkt|prp-bot|claude-code-(marketing|bot)'
+    if [ -e "$repo/.git" ]; then
+        hits="$(git -C "$repo" grep -n -I -E "$re" -- . ':!CHANGELOG.md' ':!changelog.d' \
+            ':!.prp-output' ':!scripts/install.sh' ':!tests')" || rc=$?
+    else
+        hits="$(cd "$repo" && grep -rnIE --exclude=CHANGELOG.md --exclude=install.sh \
+            --exclude-dir=changelog.d --exclude-dir=.prp-output --exclude-dir=tests "$re" .)" || rc=$?
+    fi
+    # Only "no match" passes: 0 means hits, above 1 means the search itself failed.
+    [ "$rc" -eq 1 ] && [ -z "$hits" ] || { printf 'search rc=%s\n%s\n' "$rc" "$hits" >&2; failed=1; }
+    # The search above needs a prp- prefix; adapters.yml keys and the gemini and
+    # opencode file names carry none, so check those by name.
+    [ -f "$repo/adapters.yml" ] || { echo "adapters.yml missing" >&2; failed=1; }
+    for n in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
+        ! grep -qE "^  $n:" "$repo/adapters.yml" || { echo "adapters.yml still declares $n" >&2; failed=1; }
+        for p in "prompts/$n.md" "adapters/claude-code/prp-$n.md" "adapters/antigravity/prp-$n.md" \
+            "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md"; do
+            [ ! -e "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
+        done
+    done
     [ "$failed" -eq 0 ]
 }
