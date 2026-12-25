@@ -41,7 +41,7 @@ $prp-{command} args    # พร้อม arguments
 
 | Command | Description |
 |---------|-------------|
-| `$prp-review` | PR code review |
+| `$prp-review` | Deprecated alias for `review-agents --single` |
 | `$prp-review-agents` | Multi-agent PR review |
 | `$prp-review-fix` | Auto-fix all review issues |
 | `$prp-feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
@@ -93,7 +93,7 @@ $prp-issue-fix .prp-output/issues/issue-42-20260316-1400.md
 ### Review -> Fix
 
 ```bash
-$prp-review 25
+$prp-review-agents 25 --single
 $prp-review-fix 25
 ```
 
@@ -101,7 +101,7 @@ $prp-review-fix 25
 
 - **Skills Storage** -- commands อยู่ใน `.agents/skills/prp-*/SKILL.md`
 - **Sequential Execution** -- ไม่มี parallel agents (ต่างจาก Claude Code)
-- **Multi-Pass Review** -- ใช้ `$prp-review` (11 passes, feature-equivalent กับ `review-agents`) แทน multi-agent dispatch
+- **Multi-Pass Review** -- ใช้ `$prp-review-agents --single` (11 passes ใน session เดียว) แทน multi-agent dispatch
 - **Feature Review** -- `$prp-feature-review` รันทีละ pass ใน session เดียวเมื่อไม่มี Agent tool (หรือใช้ `--single`)
 - **Full Prompt Parity** -- ทุก command (plan, implement, review, review-fix, commit, pr, cleanup, run-all) มี feature parity เทียบเท่า Claude Code ตั้งแต่ v2.1.0
 - **Artifact Naming** -- ใช้ `-codex` suffix (e.g., `jwt-prd-codex.md`)

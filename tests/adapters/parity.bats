@@ -112,7 +112,7 @@ FEATURE_REVIEW_TITLE="Feature & Code Review"
     [ -f "$FRAMEWORK_DIR/prompts/implement.md" ]
     [ -f "$FRAMEWORK_DIR/prompts/commit.md" ]
     [ -f "$FRAMEWORK_DIR/prompts/pr.md" ]
-    [ -f "$FRAMEWORK_DIR/prompts/review.md" ]
+    [ -f "$FRAMEWORK_DIR/prompts/review-agents.md" ]
     [ -f "$FRAMEWORK_DIR/prompts/review-fix.md" ]
     [ -f "$FRAMEWORK_DIR/prompts/run-all.md" ]
 }
@@ -229,11 +229,11 @@ FEATURE_REVIEW_TITLE="Feature & Code Review"
 # 7. review pr-context parity (P4)
 # ─────────────────────────────────────────────
 @test "all review files mention pr-context" {
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/claude-code/prp-review.md"
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/codex/prp-review/SKILL.md"
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/opencode/review.md"
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/gemini/review.toml"
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/prompts/review.md"
+    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/claude-code/prp-review-agents.md"
+    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/codex/prp-review-agents/SKILL.md"
+    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/opencode/review-agents.md"
+    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
+    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/prompts/review-agents.md"
 }
 
 # ─────────────────────────────────────────────
@@ -250,10 +250,10 @@ FEATURE_REVIEW_TITLE="Feature & Code Review"
 # 9. Cross-reference integrity parity
 # ─────────────────────────────────────────────
 @test "all review files use wildcard glob for report discovery" {
-    grep -q "\*-report\*" "$FRAMEWORK_DIR/prompts/review.md"
-    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/codex/prp-review/SKILL.md"
-    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/opencode/review.md"
-    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/gemini/review.toml"
+    grep -q "\*-report\*" "$FRAMEWORK_DIR/prompts/review-agents.md"
+    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/codex/prp-review-agents/SKILL.md"
+    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/opencode/review-agents.md"
+    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
 }
 
 @test "all run-all files pass --context to review" {
@@ -380,7 +380,7 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "prompts/ use {ARGS} not \$ARGUMENTS" {
-    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review.md"
+    refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-agents.md"
     refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/implement.md"
     refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/review-fix.md"
     refute_match -F -- '$ARGUMENTS' "$FRAMEWORK_DIR/prompts/pr.md"
@@ -391,7 +391,7 @@ check_all_6() {
 }
 
 @test "prompts/ have no tool-specific suffixes" {
-    for cmd in review implement review-fix pr commit cleanup run-all plan; do
+    for cmd in review-agents implement review-fix pr commit cleanup run-all plan; do
         refute_match -F -- '-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
         refute_match -F -- '-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
         refute_match -F -- '-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
@@ -403,7 +403,7 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "all review files have Success Criteria" {
-    check_all_6 "Success Criteria" "review"
+    check_all_6 "Success Criteria" "review-agents"
 }
 
 @test "all implement files have Success Criteria" {
@@ -439,7 +439,7 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "all review files have Edge Cases" {
-    check_all_6 "Edge Case" "review"
+    check_all_6 "Edge Case" "review-agents"
 }
 
 @test "all review-fix files have Edge Cases" {
@@ -463,19 +463,19 @@ check_all_6() {
 # ─────────────────────────────────────────────
 
 @test "codex review uses -codex suffix" {
-    grep -q "\-codex" "$FRAMEWORK_DIR/adapters/codex/prp-review/SKILL.md"
+    grep -qF 'pr-{NUMBER}-review-codex.md' "$FRAMEWORK_DIR/adapters/codex/prp-review-agents/SKILL.md"
 }
 
 @test "opencode review uses -opencode suffix" {
-    grep -q "\-opencode" "$FRAMEWORK_DIR/adapters/opencode/review.md"
+    grep -qF 'pr-{NUMBER}-review-opencode.md' "$FRAMEWORK_DIR/adapters/opencode/review-agents.md"
 }
 
 @test "gemini review uses -gemini suffix" {
-    grep -q "\-gemini" "$FRAMEWORK_DIR/adapters/gemini/review.toml"
+    grep -qF 'pr-{NUMBER}-review-gemini.md' "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
 }
 
 @test "prompts review uses -{TOOL} suffix" {
-    grep -q "\-{TOOL}" "$FRAMEWORK_DIR/prompts/review.md"
+    grep -qF 'pr-{NUMBER}-review-{TOOL}.md' "$FRAMEWORK_DIR/prompts/review-agents.md"
 }
 
 # ─────────────────────────────────────────────
@@ -569,11 +569,11 @@ print(len(c['adapters']) * len(c['commands']))
 }
 
 @test "claude-code adapters use \$ARGUMENTS placeholder" {
-    grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/adapters/claude-code/prp-review.md"
+    grep -q '\$ARGUMENTS' "$FRAMEWORK_DIR/adapters/claude-code/prp-review-agents.md"
 }
 
 @test "gemini adapters use {{args}} placeholder" {
-    grep -q '{{args}}' "$FRAMEWORK_DIR/adapters/gemini/review.toml"
+    grep -q '{{args}}' "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
 }
 
 @test "claude-code uses /prp-core:prp- tool prefix" {

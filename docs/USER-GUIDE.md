@@ -224,31 +224,33 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 7. `/prp-core:review` - Review Pull Request
+### 7. `/prp-core:review-agents --single` - Review Pull Request (single session)
 
-**เมื่อไหร่ใช้**: ต้องการ review PR
+**เมื่อไหร่ใช้**: ต้องการ review PR ใน session เดียว ไม่ spawn sub-agents (multi-agent ดูข้อ review-agents)
+
+> `/prp-core:review` เป็น alias ที่ deprecated ของ `review-agents --single` — ยังใช้ได้อีกหนึ่ง release ดู [migration guide](migration/v4.0-to-v4.1.md)
 
 ```bash
 # Review specific PR
-/prp-core:review 123
+/prp-core:review-agents 123 --single
 
 # Review current branch's PR
-/prp-core:review
+/prp-core:review-agents --single
 
 # Specific aspects only
-/prp-core:review 123 security deps
+/prp-core:review-agents 123 security deps --single
 
 # Performance + accessibility focus
-/prp-core:review 123 perf a11y
+/prp-core:review-agents 123 perf a11y --single
 
 # Incremental re-review (only changes since last review)
-/prp-core:review 123 --since-last-review
+/prp-core:review-agents 123 --since-last-review --single
 
 # View review metrics summary
-/prp-core:review --metrics
+/prp-core:review-agents --metrics
 ```
 
-**Output**: `.prp-output/reviews/pr-{NUMBER}-review.md`
+**Output**: `.prp-output/reviews/pr-{NUMBER}-review-{tool}.md`
 
 **11 Review Passes** (v2.1.0):
 1. Code Quality & Guidelines (always)
@@ -294,7 +296,7 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 **กระบวนการ**:
 1. **Detect toolchain** — อ่าน lock file เพื่อหา package manager, ดึง validation commands จาก completed plan ที่ตรงกับ PR branch (รองรับ JS/TS, Python, Rust, Go)
-2. Load review artifact จาก `.prp-output/reviews/pr-{NUMBER}-*review*.md` (รองรับทั้ง `prp-review-agents` และ `prp-review`)
+2. Load review artifact จาก `.prp-output/reviews/pr-{NUMBER}-*review*.md` (รองรับทั้ง `prp-review-agents` แบบ multi-agent และ `--single`)
 3. ถ้ามีหลาย artifact (หลาย tool review) — แสดง list ให้เลือก, PR number extract อัตโนมัติจากชื่อไฟล์
 4. Checkout PR branch
 5. **TRIAGE** — แสดง fix plan ก่อนแก้: จำนวน issue ต่อ severity, list ทุก issue พร้อม file/description, group by file, แสดง issues ที่จะ skip (severity filter)
@@ -450,7 +452,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 /prp-core:review-agents 123 --single
 ```
 
-`--single` ให้ review แบบ session เดียว (ประหยัด tokens) เหมือน `/prp-core:review` และเขียน artifact เป็น `pr-{NUMBER}-review-{tool}.md` — **ไม่นับ**เป็นหลักฐาน multi-agent (ไม่มี L2 comments และ marker) และใช้ร่วมกับ `--l2-comments` ไม่ได้
+`--single` ให้ review แบบ session เดียว (ประหยัด tokens) และเขียน artifact เป็น `pr-{NUMBER}-review-{tool}.md` — **ไม่นับ**เป็นหลักฐาน multi-agent (ไม่มี L2 comments และ marker) และใช้ร่วมกับ `--l2-comments` ไม่ได้
 
 **Output**: `.prp-output/reviews/pr-{number}-agents-review.md`
 
@@ -888,7 +890,7 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 | Implement | `/prp-core:implement plan-path` |
 | Commit | `/prp-core:commit` |
 | Create PR | `/prp-core:pr` |
-| Review PR | `/prp-core:review 123` |
+| Review PR | `/prp-core:review-agents 123` (`--single` = session เดียว) |
 | แก้ไข Review Issues | `/prp-core:review-fix 123` |
 | Full workflow | `/prp-core:run-all "description"` |
 | Full workflow (resume) | `/prp-core:run-all --resume` |

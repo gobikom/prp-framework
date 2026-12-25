@@ -13,7 +13,7 @@ Copy this file as `AGENTS.md` in your project root for tools that read it (Kimi,
 | **Design** | Generate technical design doc from PRD (optional) | Complex features needing architecture blueprint |
 | **Plan** | Analyze codebase → create implementation plan | Starting a new feature |
 | **Implement** | Execute plan with validation loops | Have a plan, ready to code |
-| **Review** | Multi-pass PR code review | PR created, need review |
+| **Review** | Multi-pass PR code review (`review-agents`; `--single` for one session) | PR created, need review |
 | **Commit** | Smart staging + conventional commit | Code ready to commit |
 | **PR** | Create pull request from branch | Ready to push |
 | **Run All** | Full workflow: plan → implement → commit → PR → review | End-to-end automation |

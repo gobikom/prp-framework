@@ -131,7 +131,7 @@ Debug/Issue:  debug, issue-investigate, issue-fix
 Automation:   rollback, cleanup, run-all
 ```
 
-> \* `review-agents` และ `feature-review` spawn parallel Agent subprocesses สำหรับ deep review — available across all 5 adapters (v2.3.0+). ใช้ `review` หรือ `feature-review --single` สำหรับ single-session sequential แทนได้
+> \* `review-agents` และ `feature-review` spawn parallel Agent subprocesses สำหรับ deep review — available across all 5 adapters (v2.3.0+). ใช้ `review-agents --single` หรือ `feature-review --single` สำหรับ single-session sequential แทนได้
 
 **Claude Code:**
 ```bash
