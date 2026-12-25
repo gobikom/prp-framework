@@ -17,9 +17,8 @@ load ../helpers/refute-match
 yml_eval() {
     python3 -c "import yaml; c = yaml.safe_load(open('$FRAMEWORK_DIR/adapters.yml')); print($1)"
 }
-# Core = commands with no `group:` (marketing/bot commands live in their own dirs).
+# Core = commands with no `group:` (a grouped command is generated outside adapters/claude-code).
 yml_core_count()  { yml_eval "len([k for k, v in c['commands'].items() if not v.get('group')])"; }
-yml_group_count() { yml_eval "len([k for k, v in c['commands'].items() if v.get('group') == '$1'])"; }
 yml_cmd_count()   { yml_eval "len(c['commands'])"; }
 yml_adapter_count() { yml_eval "len(c['adapters'])"; }
 
@@ -28,41 +27,12 @@ yml_adapter_count() { yml_eval "len(c['adapters'])"; }
 # ─────────────────────────────────────────────
 # Floor for the count tests below: with an empty or missing `commands:` (and no generated
 # dirs) every equality would pass vacuously at 0 == 0.
-@test "adapters.yml declares at least one core, marketing and bot command" {
+@test "adapters.yml declares at least one command" {
     [ "$(yml_core_count)" -gt 0 ]
-    [ "$(yml_group_count marketing)" -gt 0 ]
-    [ "$(yml_group_count bot)" -gt 0 ]
 }
 
 @test "claude-code has every core command from adapters.yml" {
     [ "$(ls "$FRAMEWORK_DIR/adapters/claude-code"/prp-*.md | wc -l)" -eq "$(yml_core_count)" ]
-}
-
-@test "claude-code has every marketing command in its separate dir" {
-    [ "$(ls "$FRAMEWORK_DIR/adapters/claude-code-marketing"/prp-*.md | wc -l)" -eq "$(yml_group_count marketing)" ]
-    # Verify specific commands exist
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-marketing/prp-landing.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-marketing/prp-demo.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-marketing/prp-pitch.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-marketing/prp-competitor.md" ]
-}
-
-@test "claude-code has every bot command in its separate dir" {
-    [ "$(ls "$FRAMEWORK_DIR/adapters/claude-code-bot"/prp-*.md | wc -l)" -eq "$(yml_group_count bot)" ]
-    # Verify specific commands exist
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-intent.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-flow.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-prompt-eng.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-voice-ux.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-integration.md" ]
-}
-
-@test "claude-code total commands across all dirs equals adapters.yml command count" {
-    CC_CORE=$(ls "$FRAMEWORK_DIR/adapters/claude-code"/prp-*.md | wc -l)
-    CC_MKT=$(ls "$FRAMEWORK_DIR/adapters/claude-code-marketing"/prp-*.md | wc -l)
-    CC_BOT=$(ls "$FRAMEWORK_DIR/adapters/claude-code-bot"/prp-*.md | wc -l)
-    TOTAL=$((CC_CORE + CC_MKT + CC_BOT))
-    [ "$TOTAL" -eq "$(yml_cmd_count)" ]
 }
 
 @test "codex/opencode/gemini/antigravity each carry every adapters.yml command" {
@@ -71,35 +41,6 @@ yml_adapter_count() { yml_eval "len(c['adapters'])"; }
     [ "$(ls "$FRAMEWORK_DIR/adapters/opencode"/*.md | wc -l)" -eq "$N" ]
     [ "$(ls "$FRAMEWORK_DIR/adapters/antigravity"/prp-*.md | wc -l)" -eq "$N" ]
     [ "$(ls "$FRAMEWORK_DIR/adapters/gemini"/*.toml | wc -l)" -eq "$N" ]
-}
-
-@test "all 9 mkt+bot commands exist in cross-adapters by name" {
-    for cmd in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
-        [ -d "$FRAMEWORK_DIR/adapters/codex/prp-$cmd" ]
-        [ -f "$FRAMEWORK_DIR/adapters/opencode/$cmd.md" ]
-        [ -f "$FRAMEWORK_DIR/adapters/gemini/$cmd.toml" ]
-        [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-$cmd.md" ]
-    done
-}
-
-@test "marketing commands route to claude-code-marketing not claude-code" {
-    for cmd in landing demo pitch competitor; do
-        [ -f "$FRAMEWORK_DIR/adapters/claude-code-marketing/prp-$cmd.md" ]
-        [ ! -f "$FRAMEWORK_DIR/adapters/claude-code/prp-$cmd.md" ]
-    done
-}
-
-@test "bot commands route to claude-code-bot not claude-code" {
-    for cmd in intent flow prompt-eng voice-ux integration; do
-        [ -f "$FRAMEWORK_DIR/adapters/claude-code-bot/prp-$cmd.md" ]
-        [ ! -f "$FRAMEWORK_DIR/adapters/claude-code/prp-$cmd.md" ]
-    done
-}
-
-@test "prompts/ has all 9 mkt+bot canonical prompt files" {
-    for cmd in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
-        [ -f "$FRAMEWORK_DIR/prompts/$cmd.md" ]
-    done
 }
 
 # review-agents and feature-review-agents are full parallel-agents commands, not aliases
@@ -636,11 +577,9 @@ print(len(c['adapters']) * len(c['commands']))
     [ "$COUNT" -eq "$EXPECTED" ]
 }
 
-@test "adapters.yml command count equals core + marketing + bot" {
-    # The three groups partition the command set; a command with an unknown group
-    # would be generated into no claude-code dir and this sum would fall short.
-    CORE=$(yml_core_count); MKT=$(yml_group_count marketing); BOT=$(yml_group_count bot)
-    [ "$((CORE + MKT + BOT))" -eq "$(yml_cmd_count)" ]
+@test "adapters.yml has no grouped command" {
+    # A grouped command would be generated outside adapters/claude-code, which nothing installs.
+    [ "$(yml_core_count)" -eq "$(yml_cmd_count)" ]
 }
 
 @test "every adapter in adapters.yml has a generated directory" {

@@ -59,19 +59,59 @@ teardown() {
     [ "$(snapshot)" = "$before" ]
 }
 
-# prp-mkt and prp-bot are installed only by the full preset (#101); the default is standard.
-@test "install --full creates .claude/commands/prp-mkt/ and prp-bot/" {
+# The marketing and bot commands were removed in v4.0.0 (#457). The upgrade tests use an empty
+# HOME so a globally installed Codex plugin on the test host cannot change the layout.
+@test "install --full creates no prp-mkt or prp-bot" {
     bash "$INSTALL_SCRIPT" --full
-    [ -L "$SANDBOX/.claude/commands/prp-mkt" ]
-    [ "$(readlink "$SANDBOX/.claude/commands/prp-mkt")" = "$SANDBOX/prp-framework/adapters/claude-code-marketing" ]
-    [ -L "$SANDBOX/.claude/commands/prp-bot" ]
-    [ "$(readlink "$SANDBOX/.claude/commands/prp-bot")" = "$SANDBOX/prp-framework/adapters/claude-code-bot" ]
+    [ ! -e "$SANDBOX/.claude/commands/prp-mkt" ]
+    [ ! -L "$SANDBOX/.claude/commands/prp-mkt" ]
+    [ ! -e "$SANDBOX/.claude/commands/prp-bot" ]
+    [ ! -L "$SANDBOX/.claude/commands/prp-bot" ]
 }
 
-@test "default (standard) install does not create prp-mkt or prp-bot" {
-    bash "$INSTALL_SCRIPT"
-    [ ! -e "$SANDBOX/.claude/commands/prp-mkt" ]
-    [ ! -e "$SANDBOX/.claude/commands/prp-bot" ]
+@test "upgrade removes stale v3 targets" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/commands/prp-bot" \
+        "$SANDBOX/.codex/skills" "$SANDBOX/.thclaws/skills/prp-intent"
+    # A v3 symlink install leaves dangling links; a copy install leaves real directories.
+    ln -s "$SANDBOX/prp-framework/adapters/claude-code-marketing" "$SANDBOX/.claude/commands/prp-mkt"
+    ln -s "$SANDBOX/prp-framework/adapters/codex/prp-landing" "$SANDBOX/.codex/skills/prp-landing"
+    echo old > "$SANDBOX/.claude/commands/prp-bot/x.md"
+    echo old > "$SANDBOX/.thclaws/skills/prp-intent/SKILL.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    for p in .claude/commands/prp-mkt .claude/commands/prp-bot .codex/skills/prp-landing .thclaws/skills/prp-intent; do
+        [ ! -e "$SANDBOX/$p" ] && [ ! -L "$SANDBOX/$p" ] || { echo "still present: $p" >&2; return 1; }
+    done
+    [[ "$output" == *"Removed prp-mkt (removed in v4.0.0)"* ]]
+    [[ "$output" == *"Removed prp-bot (removed in v4.0.0)"* ]]
+    [[ "$output" == *"Removed .codex/skills/prp-landing (removed in v4.0.0)"* ]]
+    [[ "$output" == *"Removed .thclaws/skills/prp-intent (removed in v4.0.0)"* ]]
+    [ -e "$SANDBOX/.codex/skills/prp-plan" ]
+}
+
+@test "upgrade leaves a user's own files" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.codex/skills/my-skill" "$SANDBOX/.claude/commands"
+    echo mine > "$SANDBOX/.codex/skills/my-skill/SKILL.md"
+    echo mine > "$SANDBOX/.claude/commands/my-command.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SANDBOX/.codex/skills/my-skill/SKILL.md")" = mine ]
+    [ "$(cat "$SANDBOX/.claude/commands/my-command.md")" = mine ]
+    [ -e "$SANDBOX/.claude/commands/prp-core/prp-plan.md" ]
+}
+
+@test "upgrade never deletes a stale name through a linked directory into the framework" {
+    mkdir -p "$SANDBOX/home"
+    # .opencode/commands/prp is a link to adapters/opencode after the install.
+    echo keep > "$SANDBOX/prp-framework/adapters/opencode/flow.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -L "$SANDBOX/.opencode/commands/prp" ]
+    [ "$(cat "$SANDBOX/prp-framework/adapters/opencode/flow.md")" = keep ]
+    [[ "$output" == *"Kept .opencode/commands/prp/flow.md"* ]]
 }
 
 # ─────────────────────────────────────────────

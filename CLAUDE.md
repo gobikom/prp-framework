@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-PRP (Prompt-Run-Perfect) Framework เป็น cross-tool AI workflow framework สำหรับ development, marketing, และ business operations ทำงานกับ AI coding tools หลายตัว ได้แก่ Claude Code, Codex, OpenCode, Gemini CLI, Kimi และอื่นๆ
+PRP (Prompt-Run-Perfect) Framework เป็น cross-tool AI workflow framework สำหรับ software development ทำงานกับ AI coding tools หลายตัว ได้แก่ Claude Code, Codex, OpenCode, Gemini CLI, Kimi และอื่นๆ
 
 > **Prompt** your intent. **Run** it with any AI tool. **Perfect** the results through automated review loops.
 
@@ -81,9 +81,7 @@ Include in handoff context:
 
 | Namespace | หมวดหมู่ | จำนวน |
 |-----------|----------|-------|
-| `/prp-core:` | Development, Debug, Review, Automation | 22 |
-| `/prp-mkt:` | Marketing & Sales | 4 |
-| `/prp-bot:` | AI Call Center / Chatbot | 5 |
+| `/prp-core:` | Development, Debug, Review, Automation | 21 |
 
 ### Core Commands (`/prp-core:`)
 - `prd` - สร้าง Product Requirements Document
@@ -106,19 +104,6 @@ Include in handoff context:
 - `done` - Issue closure gate — verifies PR merged, review artifact, verify artifact, and Vera QA before closing
 - `qa` - Acceptance criteria verification via Playwright screenshots, API calls, and E2E flows; use `--delegate=<agent>` to delegate async
 - `run-all` - Full workflow (supports `--fast` / `--skip-plan` / `--review-single-agent` / `--resume` / `--fix-severity` / `--no-interact` / `--dry-run` / `--verify` / `--qa-delegate=<agent>` / `--done` flags)
-
-### Marketing Commands (`/prp-mkt:`)
-- `landing` - Landing page analysis & optimization
-- `demo` - Demo environment management
-- `pitch` - Pitch materials generation
-- `competitor` - Competitive analysis
-
-### AI Bot Commands (`/prp-bot:`)
-- `intent` - Chatbot intent design
-- `flow` - Conversation flow design
-- `prompt-eng` - Prompt engineering
-- `voice-ux` - Voice UX design
-- `integration` - Integration planning
 
 ## Custom Agents
 
@@ -156,8 +141,6 @@ cd .prp && ./scripts/install.sh
 
 Script จะสร้าง symlinks ไปยัง:
 - `.claude/commands/prp-core/` → Core commands
-- `.claude/commands/prp-mkt/` → Marketing commands
-- `.claude/commands/prp-bot/` → Bot commands
 - `.claude/agents/` → Custom agents
 
 ### Permissions Config (ลด Permission Prompts)
@@ -247,13 +230,6 @@ ls -t .prp-output/plans/user-auth*.plan.md | head -1
 ├── plans/             # Implementation Plans
 ├── reports/           # Implementation Reports
 ├── reviews/           # Review Reports
-├── marketing/         # Marketing materials
-├── intents/           # Chatbot intents
-├── flows/             # Conversation flows
-├── prompts/           # AI prompts
-├── voice/             # Voice UX designs
-├── integrations/      # Integration docs
-├── demos/             # Demo materials
 ├── issues/            # Issue investigations
 │
 │   # Business Strategy Agents Artifacts

@@ -594,7 +594,7 @@ import sys, yaml
 t, val = sys.argv[1:3]
 p = f"{t}/adapters.yml"
 c = yaml.safe_load(open(p))
-c["adapters"]["claude-code"]["group_dirs"]["marketing"] = val
+c["adapters"]["claude-code"].setdefault("group_dirs", {})["marketing"] = val
 yaml.safe_dump(c, open(p, "w"), sort_keys=False)
 HOOK
     gen

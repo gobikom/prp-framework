@@ -22,9 +22,7 @@ cd .prp && ./scripts/install.sh && cd ..
 ## Command Format
 
 ```bash
-/prp-core:{command}    # Core development commands (17)
-/prp-mkt:{command}     # Marketing commands (4)
-/prp-bot:{command}     # AI Bot commands (5)
+/prp-core:{command}    # Core development commands
 ```
 
 ## Available Commands
@@ -99,33 +97,12 @@ cd .prp && ./scripts/install.sh && cd ..
 /prp-core:review-fix 25          # Auto-fix all found issues
 ```
 
-## Marketing & Bot Commands (Claude Code Exclusive)
-
-### Marketing (`/prp-mkt:`)
-
-| Command | Description |
-|---------|-------------|
-| `/prp-mkt:landing` | Landing page analysis & optimization |
-| `/prp-mkt:demo` | Demo environment management |
-| `/prp-mkt:pitch` | Pitch materials generation |
-| `/prp-mkt:competitor` | Competitive analysis |
-
-### AI Bot (`/prp-bot:`)
-
-| Command | Description |
-|---------|-------------|
-| `/prp-bot:intent` | Chatbot intent design |
-| `/prp-bot:flow` | Conversation flow design |
-| `/prp-bot:prompt-eng` | Prompt engineering |
-| `/prp-bot:voice-ux` | Voice UX design |
-| `/prp-bot:integration` | Integration planning |
-
 ## Claude Code Exclusive Features
 
 - **30 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
 - **Skills Support** -- `.claude/skills/` for reusable prompt patterns
 - **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review-agents` รัน agents พร้อมกัน
-- **3 Command Namespaces** -- `/prp-core:` (17), `/prp-mkt:` (4), `/prp-bot:` (5) — total 26 commands
+- **Command Namespace** -- `/prp-core:`
 
 ## Permissions Config
 
