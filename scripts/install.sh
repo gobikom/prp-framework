@@ -434,6 +434,12 @@ done
 
 # Install Claude Code Agents (per-file install to preserve custom agents)
 echo "→ Claude Code Agents (.claude/agents/)"
+# Where a linked .claude/agents points, read now: the delivery below replaces the link with a real
+# directory, and the cut-agent cleanup below must still know that it was one.
+_AGENTS_LINK_DIR=""
+if [ -L "$PROJECT_DIR/.claude/agents" ]; then
+    _AGENTS_LINK_DIR=$(cd -P -- "$PROJECT_DIR/.claude/agents" 2>/dev/null && pwd -P) || _AGENTS_LINK_DIR=""
+fi
 if _ensure_dir "$PROJECT_DIR/.claude/agents" "Claude Code Agents not installed" allow-link-dir; then
     _deliver install_files_into_dir "$FRAMEWORK_DIR/adapters/claude-code-agents" "$PROJECT_DIR/.claude/agents" "Claude Code Agents"
 fi
@@ -802,6 +808,71 @@ _remove_v4_merged_commands() {
     _remove_old_target ".gemini/commands/prp/feature-review-agents.toml" "$merged"
 }
 _remove_v4_merged_commands
+
+# Remove the installed copies of the 15 business agents dropped from the framework. A name is not
+# proof: an entry goes only when it is the framework's own delivery (a link to that file in the
+# framework's agents directory, or a copy with the cksum of the last shipped version). Anything
+# else is kept and named, and so is everything behind a linked .claude/agents.
+_remove_cut_agents() {
+    local why="agent removed in this release" name crc size rel p target sum c s _rest
+    local src="$FRAMEWORK_DIR/adapters/claude-code-agents" src_real fw_real dir_real keep
+    src_real=$(cd -P -- "$src" 2>/dev/null && pwd -P) || src_real=$src
+    fw_real=$(cd -P -- "$FRAMEWORK_DIR" 2>/dev/null && pwd -P) || fw_real=$FRAMEWORK_DIR
+    dir_real=$(cd -P -- "$PROJECT_DIR/.claude/agents" 2>/dev/null && pwd -P) || dir_real=""
+    # name, then the cksum (crc, size) of the last shipped adapters/claude-code-agents/<name>.md
+    while read -r name crc size; do
+        rel=".claude/agents/$name.md"
+        p="$PROJECT_DIR/$rel"
+        if [ -n "$_AGENTS_LINK_DIR" ]; then
+            if [ -e "$_AGENTS_LINK_DIR/$name.md" ] || [ -L "$_AGENTS_LINK_DIR/$name.md" ]; then
+                printf '%b  ⚠️  Kept %s in %s: .claude/agents was a link — remove it by hand (%s)%b\n' "$YELLOW" "$name.md" "$_AGENTS_LINK_DIR" "$why" "$NC" >&2
+            fi
+            continue
+        fi
+        if [ ! -e "$p" ] && [ ! -L "$p" ]; then continue; fi
+        keep=""
+        if [[ "$dir_real/" == "$fw_real"/* ]]; then
+            keep="its directory resolves inside the framework — remove it by hand"
+        elif [ -L "$p" ]; then
+            target=$(readlink "$p" 2>/dev/null) || target=""
+            if [ "$target" != "$src/$name.md" ] && [ "$target" != "$src_real/$name.md" ]; then
+                keep="not a link to the framework's agent — delete it by hand if unwanted"
+            fi
+        elif [ -f "$p" ]; then
+            sum=$(cksum < "$p" 2>/dev/null) || sum=""
+            read -r c s _rest <<<"$sum" || true
+            if [ -z "$sum" ]; then
+                keep="cannot read its checksum — delete it by hand if unwanted"
+            elif [ "$c $s" != "$crc $size" ]; then
+                keep="edited copy kept — delete it by hand if unwanted"
+            fi
+        else
+            keep="not a file — delete it by hand if unwanted"
+        fi
+        if [ -n "$keep" ]; then
+            printf '%b  ⚠️  %s: %s%b\n' "$YELLOW" "$rel" "$keep" "$NC" >&2
+            continue
+        fi
+        _remove_old_target "$rel" "$why"
+    done <<'CUT_AGENTS'
+automation-agent 3193397730 8848
+business-context-agent 144192040 12460
+case-study-agent 1680657234 9169
+content-marketing-agent 3684902517 8000
+customer-discovery-agent 1397360673 7533
+customer-success-agent 2865446261 11043
+financial-agent 4229649114 9779
+outreach-agent 3952085110 9251
+partnership-agent 2464383085 11531
+personal-brand-agent 2440886635 11377
+positioning-strategy-agent 3915536792 9293
+pricing-strategy-agent 2731366687 10161
+proposal-agent 59270013 8741
+sales-enablement-agent 3607780881 10675
+seo-sem-agent 951796182 9266
+CUT_AGENTS
+}
+_remove_cut_agents
 
 # Install Generic (single file)
 # Exception: soul-orchestra-generated agent homes own root AGENTS.md

@@ -104,7 +104,7 @@ You are an expert code reviewer...
 | **System prompt** | สอน agent ให้โฟกัสเฉพาะเรื่อง + กำหนดสิ่งที่ห้ามทำ |
 | **Output format** | กำหนดรูปแบบ report ที่ต้องส่งกลับ |
 
-### ไฟล์ทั้งหมด (31 agents)
+### ไฟล์ทั้งหมด (16 agents)
 
 ```
 adapters/claude-code-agents/
@@ -123,22 +123,7 @@ adapters/claude-code-agents/
 ├── dependency-analyzer.md      # Package health
 ├── observability-reviewer.md   # Logging & metrics
 ├── product-ideas-agent.md      # Feature ideas (Opus)
-├── web-researcher.md           # Web research
-├── business-context-agent.md   # Business context (Opus)
-├── customer-discovery-agent.md # Customer research
-├── sales-enablement-agent.md   # Sales materials
-├── positioning-strategy-agent.md
-├── content-marketing-agent.md
-├── seo-sem-agent.md
-├── pricing-strategy-agent.md
-├── customer-success-agent.md
-├── partnership-agent.md
-├── outreach-agent.md
-├── proposal-agent.md
-├── case-study-agent.md
-├── financial-agent.md
-├── automation-agent.md
-└── personal-brand-agent.md
+└── web-researcher.md           # Web research
 ```
 
 ---
@@ -230,7 +215,7 @@ Context file เก็บอะไร?
 
 ## Agent Categories
 
-### ภาพรวม: 31 Agents, 3 กลุ่มใหญ่
+### ภาพรวม: 16 Agents
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -254,25 +239,6 @@ Context file เก็บอะไร?
 │  ├── Ops:         observability-reviewer            │
 │  ├── Research:    web-researcher                    │
 │  └── Product:     product-ideas-agent (Opus)        │
-│                                                     │
-│  Foundation (1 agent) ──── รันก่อน business agents   │
-│  └── business-context-agent (Opus)                  │
-│                                                     │
-│  Business (14 agents) ──── Strategy & sales         │
-│  ├── Acquisition: customer-discovery                │
-│  │                sales-enablement                  │
-│  │                positioning-strategy              │
-│  ├── Growth:      content-marketing                 │
-│  │                seo-sem                           │
-│  │                pricing-strategy                  │
-│  ├── Retention:   customer-success                  │
-│  │                partnership                       │
-│  ├── Sales:       outreach                          │
-│  │                proposal                          │
-│  │                case-study                        │
-│  └── Operations:  financial                         │
-│                   automation                        │
-│                   personal-brand                    │
 │                                                     │
 └─────────────────────────────────────────────────────┘
 ```
@@ -298,35 +264,6 @@ Context file เก็บอะไร?
 | `web-researcher` | ต้องการข้อมูลจาก web | Research summary |
 | `product-ideas-agent` | Product planning | Feature ideas + UX improvements |
 
-### Business Agents — ใช้ตามลำดับ Stage
-
-```
-Stage 1: เริ่มต้น
-└── business-context-agent    ← ทำก่อนเสมอ!
-
-Stage 2: หาลูกค้า (0 → 1)
-├── customer-discovery        ← เข้าใจ target
-├── positioning-strategy      ← กำหนด positioning
-└── pricing-strategy          ← กำหนดราคา
-
-Stage 3: ขาย
-├── outreach                  ← Cold email/LinkedIn
-├── sales-enablement          ← Scripts, objection handling
-└── proposal                  ← สร้าง proposal
-
-Stage 4: Scale (1 → 10)
-├── content-marketing         ← Inbound content
-├── seo-sem                   ← Organic + paid traffic
-├── customer-success          ← Onboarding, retention
-└── case-study                ← Social proof
-
-Stage 5: Optimize
-├── financial                 ← Unit economics
-├── automation                ← Process automation
-├── partnership               ← Channel partnerships
-└── personal-brand            ← LinkedIn, thought leadership
-```
-
 ---
 
 ## วิธีเรียกใช้ Agent 3 ระดับ
@@ -337,8 +274,6 @@ Stage 5: Optimize
 
 ```
 "ใช้ security-reviewer review code ใน src/api/"
-
-"ใช้ customer-discovery-agent สร้าง persona สำหรับ e-commerce SMB"
 
 "ใช้ code-reviewer ตรวจ PR diff"
 ```
@@ -562,8 +497,6 @@ Flow:
 | Review PR ก่อน merge | `/prp-review-agents <pr>` | Command |
 | ประเมินสุขภาพ feature | `/prp-feature-review <path>` | Command |
 | ตรวจ security เฉพาะ | `security-reviewer` | Manual |
-| หาลูกค้า | `customer-discovery-agent` | Manual |
-| สร้าง proposal | `proposal-agent` | Manual |
 | เข้าใจ codebase | `codebase-analyst` | Manual |
 
 ### 2. Combine Agents ให้ได้ผลดี
@@ -575,18 +508,9 @@ security-reviewer → silent-failure-hunter → dependency-analyzer
 codebase-explorer → codebase-analyst → performance-analyzer
 ```
 
-**Business chains:**
-```
-business-context-agent → customer-discovery → positioning-strategy
-outreach → sales-enablement → proposal
-content-marketing → seo-sem → personal-brand
-```
-
-### 3. เริ่มจาก Foundation
+### 3. เริ่มจากตัวหลัก
 
 **สำหรับ Development**: ใช้ `code-reviewer` ก่อนเสมอ → แล้วค่อยเพิ่ม specialist agents
-
-**สำหรับ Business**: ใช้ `business-context-agent` ก่อนเสมอ → สร้าง BUSINESS-CONTEXT.md → agents อื่นอ่านจากไฟล์นี้
 
 ### 4. ใช้ Quick Mode เมื่อเวลาจำกัด
 

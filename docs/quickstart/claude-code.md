@@ -1,6 +1,6 @@
 # Quick Start: PRP Framework with Claude Code
 
-Claude Code เป็น primary tool ของ PRP (Prompt-Run-Perfect) Framework -- รองรับครบทุก feature: 20 commands, 31 agents, hooks, skills, และ multi-agent parallel execution
+Claude Code เป็น primary tool ของ PRP (Prompt-Run-Perfect) Framework -- รองรับครบทุก feature: 20 commands, 16 agents, hooks, skills, และ multi-agent parallel execution
 
 ## Setup
 
@@ -102,7 +102,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 ## Claude Code Exclusive Features
 
-- **31 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
+- **16 Specialized Agents** -- `.claude/agents/` directory, ใช้สำหรับงาน development
 - **Skills Support** -- `.claude/skills/` for reusable prompt patterns
 - **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review` รัน agents พร้อมกัน
 - **Command Namespace** -- `/prp-core:`

@@ -25,8 +25,7 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 5 adapters with `scripts/generate-adapters.py`
 ✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
 ✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
-✅ **31 Specialized Agents** - Development, security, marketing, sales, strategy, and business operations agents
-✅ **Beyond Code** - Business strategy agents for sales, marketing, and operations
+✅ **16 Specialized Agents** - Code review, analysis, security, testing, docs and research agents
 
 ## Quick Start
 
@@ -239,7 +238,7 @@ prp-framework/
 │   └── qa.md
 ├── adapters/                   # Tool-specific adapters
 │   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
-│   ├── claude-code-agents/     # Claude Code agents (31 agents)
+│   ├── claude-code-agents/     # Claude Code agents (16 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
 │   ├── codex/                  # Skills for Codex and Antigravity (20 skills)
@@ -342,7 +341,7 @@ cd .prp && git config pull.rebase true && cd ..
 
 - [Getting Started Guide](docs/GETTING_STARTED.md) - Step-by-step setup
 - [User Guide](docs/USER-GUIDE.md) - Complete command reference (20 commands)
-- [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 31 specialized agents with strategy workflows
+- [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 16 specialized agents with workflows
 - [Workflows Documentation](docs/WORKFLOWS.md) - Detailed workflow descriptions
 - [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
 - [Changelog](CHANGELOG.md) - Version history

@@ -422,7 +422,7 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Debug (root cause analysis) | Yes | Yes | Yes | Yes | Yes | - |
 | Issue Investigate / Fix | Yes | Yes | Yes | Yes | Yes | - |
 | Verify / QA / Done / Project-Context / Rollback / Cleanup | Yes | Yes | Yes | Yes | Yes | - |
-| 31 Specialized Agents | Yes | - | - | - | - | - |
+| 16 Specialized Agents | Yes | - | - | - | - | - |
 | **Run-All Flags** | | | | | | |
 | --prp-path | Yes | Yes | Yes | Yes | Yes | - |
 | --resume | Yes | Yes | Yes | Yes | Yes | - |
