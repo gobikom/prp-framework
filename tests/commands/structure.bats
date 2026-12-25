@@ -1130,3 +1130,27 @@ p3_pin() {
     done
     [ "$failed" -eq 0 ]
 }
+
+# one_block FILE N MARKER: the N-th four-backtick block that opens with an info
+# string must still be open at MARKER, a line from the template's last section.
+# It ends where a Markdown renderer ends it: at the next bare four-backtick line.
+one_block() {
+    M="$3" awk -v want="$2" '
+        !open && /^````[a-z]/ { if (++n == want) open = 1; next }
+        open && /^````[[:space:]]*$/ { closed = 1; exit }
+        open && index($0, ENVIRON["M"]) { seen = 1 }
+        END { exit !(closed && seen) }
+    ' "$1" || { echo "${1##*/}: block $2 is missing or split before \"$3\"" >&2; return 1; }
+}
+
+@test "#454: each fixed template is a single fenced block" {
+    # The scanner above cannot tell a close from an open for two bare fences of
+    # equal length, so pin where each fixed template is meant to end.
+    local failed=0
+    one_block "$PROMPTS_DIR/feature-review.md" 1 '{architecture style}' || failed=1
+    one_block "$PROMPTS_DIR/design.md" 1 'This is a reference document. It does not block the workflow.' || failed=1
+    one_block "$PROMPTS_DIR/issue-investigate.md" 1 '**Artifact**: `.prp-output/issues/issue-{number}-{TIMESTAMP}.md`' || failed=1
+    one_block "$PROMPTS_DIR/issue-investigate.md" 2 '_Investigated by Claude' || failed=1
+    one_block "$PROMPTS_DIR/issue-fix.md" 1 '_Automated implementation from investigation artifact_' || failed=1
+    [ "$failed" -eq 0 ]
+}
