@@ -407,7 +407,7 @@ Set variables:
 
 ## Feature Availability by Tool
 
-Not all features are available in all AI coding tools. The 9 core commands work everywhere, but advanced features require Claude Code.
+Not all features are available in all AI coding tools. The 9 core commands work everywhere; the advanced commands are not part of the generic `AGENTS.md` workflows, and the specialized agents are for Claude Code.
 
 | Feature | Claude Code | Codex | OpenCode | Gemini | Antigravity | Kimi/Generic |
 |---------|:-----------:|:-----:|:--------:|:------:|:-----------:|:------------:|
@@ -416,11 +416,12 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Implement, Commit, PR | Yes | Yes | Yes | Yes | Yes | Yes |
 | Review, Review-Fix | Yes | Yes | Yes | Yes | Yes | Yes |
 | Run-All | Yes | Yes | Yes | Yes | Yes | Yes |
-| **Advanced (Claude Code only)** | | | | | | |
-| Review Agents (multi-agent) | Yes | - | - | - | - | - |
-| Feature Review (single/multi) | Yes | - | - | - | - | - |
-| Debug (root cause analysis) | Yes | - | - | - | - | - |
-| Issue Investigate / Fix | Yes | - | - | - | - | - |
+| **Advanced** | | | | | | |
+| Review Agents (multi-agent) | Yes | Yes | Yes | Yes | Yes | - |
+| Feature Review (single/multi) | Yes | Yes | Yes | Yes | Yes | - |
+| Debug (root cause analysis) | Yes | Yes | Yes | Yes | Yes | - |
+| Issue Investigate / Fix | Yes | Yes | Yes | Yes | Yes | - |
+| Verify / QA / Done / Project-Context / Rollback / Cleanup | Yes | Yes | Yes | Yes | Yes | - |
 | 16 Specialized Agents | Yes | - | - | - | - | - |
 | **Run-All Flags** | | | | | | |
 | --prp-path | Yes | Yes | Yes | Yes | Yes | - |
@@ -436,6 +437,8 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Validation levels (security/perf/API) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Pre-commit quality check | Yes | Yes | Yes | Yes | Yes | Yes |
 | Expanded testing strategy | Yes | Yes | Yes | Yes | Yes | Yes |
+
+A command being available does not mean the runtime runs sub-agents in parallel; without an agent tool the review commands run their passes in sequence.
 
 Codex and Antigravity read the same skills from `.agents/skills/`.
 

@@ -34,7 +34,7 @@ When the user requests to implement a feature using the PRP workflow or wants en
 |------|--------|
 | `--issue <N>` | Fetch GitHub issue #N, use as feature context. Smart plan detection. |
 | `--merge` | Auto squash-merge PR after review passes (0 issues). Runs cleanup. |
-| `--max-review-rounds <N>` | Override max review-fix cycles (default: 5) |
+| `--max-review-rounds <N>` | Override max review-fix cycles (default: 2; a higher value is clamped to 2 by the round guard) |
 | `--prp-path <path>` | Skip plan creation, use existing plan |
 | `--skip-plan` | Select from available plans instead of creating new one |
 | `--fast` | Fast-track plan (lighter codebase analysis) |

@@ -12,6 +12,8 @@ Usage:
     python3 scripts/generate-adapters.py --adapter X   # Generate only adapter X
 """
 
+from __future__ import annotations
+
 import argparse
 import os
 import re

@@ -21,8 +21,8 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Iterative Perfection** - review-fix cycles, and multi-agent validation until all quality gates pass
 ✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and Phase 2.0c only prints a fixed disabled line (agent-devops#1467)
 ✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
-✅ **100% Workflow Parity** - 20 commands across all 6 adapters (19 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift
-✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 6 adapters with `scripts/generate-adapters.py`
+✅ **100% Workflow Parity** - 20 commands across all 5 generated adapters (19 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift; Antigravity reads the Codex skills, and `generic/AGENTS.md` is a hand-written file, not a generated adapter
+✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 5 adapters with `scripts/generate-adapters.py`
 ✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
 ✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
 ✅ **16 Specialized Agents** - Code review, analysis, security, testing, docs and research agents
@@ -144,7 +144,7 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:run-all Add JWT auth --resume                    # Resume from last failed step
 /prp-core:run-all Add JWT auth --review-single-agent        # Single-agent review (saves tokens)
 /prp-core:run-all Add JWT auth --fix-severity critical     # Override review-fix severity
-/prp-core:run-all --issue 55 --max-review-rounds 3 --merge # Custom review rounds + merge
+/prp-core:run-all --issue 55 --max-review-rounds 2 --merge # Custom review rounds (max 2) + merge
 /prp-core:run-all Add JWT auth --no-interact               # Fully unattended (no questions asked)
 /prp-core:run-all Add JWT auth --dry-run                   # Preview steps + token estimate (no execution)
 /prp-core:run-all --issue 87 --merge --verify              # Full workflow + requirements verification before merge
@@ -249,7 +249,7 @@ prp-framework/
 │   └── SCRIPTS-REFERENCE.md   # Detailed script docs
 ├── scripts/                    # Installation & utility scripts
 │   ├── install.sh             # Install PRP to target project
-│   ├── generate-adapters.py   # Generate all 6 adapters from prompts/
+│   ├── generate-adapters.py   # Generate all 5 adapters from prompts/
 │   ├── prp-validate.sh        # Parallel validation with compact JSON output
 │   ├── prp-diff.sh            # Structural diff for review (compact markdown)
 │   └── prp-state.sh           # Compact state management for run-all

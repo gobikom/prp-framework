@@ -330,8 +330,8 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 # Issue-driven without auto-merge
 /prp-core:run-all --issue 100
 
-# Custom review-fix rounds (default: 5, target: 0 issues)
-/prp-core:run-all --issue 55 --max-review-rounds 3 --merge
+# Custom review-fix rounds (default: 2, max 2, target: 0 issues)
+/prp-core:run-all --issue 55 --max-review-rounds 2 --merge
 
 # Full workflow from feature description
 /prp-core:run-all "Add dark mode toggle"
