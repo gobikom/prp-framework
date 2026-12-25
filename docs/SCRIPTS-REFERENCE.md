@@ -58,8 +58,6 @@ Main installation script. Sets up all PRP Framework adapters in a consumer proje
    | Source | Target in Project |
    |--------|-------------------|
    | `adapters/claude-code` | `.claude/commands/prp-core/` |
-   | `adapters/claude-code-marketing` | `.claude/commands/prp-mkt/` |
-   | `adapters/claude-code-bot` | `.claude/commands/prp-bot/` |
    | `adapters/claude-code-agents` | `.claude/agents/` (per-file) |
    | `adapters/claude-code-skills/*` | `.claude/skills/<skill>/` |
    | `adapters/claude-code-plugin/marketplace.json` | `.claude-plugin/marketplace.json` |

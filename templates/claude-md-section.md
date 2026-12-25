@@ -11,5 +11,5 @@
 | Cleanup | `/prp-core:prp-cleanup` | Post-merge branch cleanup |
 | Full workflow | `/prp-core:prp-run-all` | Plan → Implement → PR → Review |
 
-Artifacts: `.prp-output/` | All commands: `/prp-core:prp-*`, `/prp-mkt:prp-*`, `/prp-bot:prp-*`
+Artifacts: `.prp-output/` | All commands: `/prp-core:prp-*`
 <!-- PRP-FRAMEWORK:END -->

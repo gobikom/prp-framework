@@ -5,14 +5,12 @@
 1. [เริ่มต้นใช้งาน](#เริ่มต้นใช้งาน)
 2. [Commands Overview](#commands-overview)
 3. [Development Workflow](#development-workflow)
-4. [Marketing & Sales](#marketing--sales)
-5. [AI Call Center / Chatbot](#ai-call-center--chatbot)
-6. [Feature Review](#feature-review)
-7. [Debugging & Issues](#debugging--issues)
-8. [Automation](#automation)
-9. [Best Practices](#best-practices)
-10. [Troubleshooting](#troubleshooting)
-11. [Updating & Re-install](#updating--re-install)
+4. [Feature Review](#feature-review)
+5. [Debugging & Issues](#debugging--issues)
+6. [Automation](#automation)
+7. [Best Practices](#best-practices)
+8. [Troubleshooting](#troubleshooting)
+9. [Updating & Re-install](#updating--re-install)
 
 ---
 
@@ -46,21 +44,13 @@ cd .prp && ./scripts/install.sh && cd ..
 /prp-core:implement   → Execute plan
 /prp-core:commit      → Commit changes
 /prp-core:pr          → สร้าง Pull Request
-
-# Marketing Commands
-/prp-mkt:landing      → วิเคราะห์ landing page
-/prp-mkt:pitch        → สร้าง pitch materials
-
-# AI Bot Commands
-/prp-bot:intent       → ออกแบบ intents
-/prp-bot:flow         → ออกแบบ conversation flows
 ```
 
 ---
 
 ## Commands Overview
 
-### หมวดหมู่ Commands (26 commands)
+### หมวดหมู่ Commands
 
 | Namespace | หมวด | Commands | จำนวน |
 |-----------|------|----------|-------|
@@ -68,8 +58,6 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-core:` | Debug/Issue | debug, issue-investigate, issue-fix | 3 |
 | `/prp-core:` | Review | feature-review, feature-review-agents, review-agents | 3 |
 | `/prp-core:` | Automation | rollback, cleanup | 2 |
-| `/prp-mkt:` | Marketing | landing, demo, pitch, competitor | 4 |
-| `/prp-bot:` | AI Bot | intent, flow, prompt-eng, voice-ux, integration | 5 |
 
 ### Artifact Naming Convention
 
@@ -408,280 +396,6 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 - Re-verify (Step 6.4) ใช้ `--since-last-review` สำหรับ incremental review — ประหยัด tokens โดย review เฉพาะ changes หลัง fix
 - `--dry-run` แสดง preview ทุก step พร้อม estimated token cost ก่อน execute
-
----
-
-## Marketing & Sales
-
-### 1. `/prp-mkt:landing` - Landing Page Optimizer
-
-**เมื่อไหร่ใช้**: ต้องการปรับปรุง landing page
-
-```bash
-# วิเคราะห์ landing page ที่มี
-/prp-mkt:landing --analyze https://your-site.com
-
-# สร้าง content ใหม่
-/prp-mkt:landing --generate --target "SMB"
-
-# ปรับปรุงตาม feedback
-/prp-mkt:landing --improve "need stronger CTA"
-```
-
-**Output**: `.prp-output/marketing/landing-{type}-{date}.md`
-
-**วิเคราะห์**:
-- Above the fold effectiveness
-- Value proposition clarity
-- CTA strength
-- Trust signals
-- SEO elements
-
----
-
-### 2. `/prp-mkt:demo` - Demo Environment Manager
-
-**เมื่อไหร่ใช้**: เตรียม demo ให้ลูกค้า
-
-```bash
-# Setup demo environment
-/prp-mkt:demo --setup
-
-# Reset to clean state
-/prp-mkt:demo --reset
-
-# Customize for prospect
-/prp-mkt:demo --scenario "Acme Corp"
-
-# Pre-demo checklist
-/prp-mkt:demo --checklist
-```
-
-**Output**:
-- `.prp-output/demos/demo-status-{date}.md`
-- `.prp-output/demos/demo-script-{customer}.md`
-
-**ครอบคลุม**:
-- Environment setup
-- Sample data
-- Demo script
-- Fallback plans
-
----
-
-### 3. `/prp-mkt:pitch` - Pitch Materials Generator
-
-**เมื่อไหร่ใช้**: เตรียม materials สำหรับ sales
-
-```bash
-# สร้าง pitch deck
-/prp-mkt:pitch --deck
-
-# สร้าง one-pager
-/prp-mkt:pitch --one-pager
-
-# สร้าง email templates
-/prp-mkt:pitch --email
-
-# สร้าง proposal
-/prp-mkt:pitch --proposal --target "Enterprise"
-
-# สร้างทั้งหมด
-/prp-mkt:pitch --target "Healthcare"
-```
-
-**Output**:
-- `.prp-output/marketing/pitch-deck-{date}.md`
-- `.prp-output/marketing/one-pager-{date}.md`
-- `.prp-output/marketing/email-templates-{date}.md`
-- `.prp-output/marketing/proposal-{company}.md`
-
----
-
-### 4. `/prp-mkt:competitor` - Competitive Analysis
-
-**เมื่อไหร่ใช้**: ต้องการวิเคราะห์คู่แข่ง
-
-```bash
-# วิเคราะห์คู่แข่งเฉพาะ
-/prp-mkt:competitor --analyze "Intercom, Zendesk"
-
-# Feature comparison
-/prp-mkt:competitor --compare
-
-# Market positioning
-/prp-mkt:competitor --positioning
-
-# Sales battle cards
-/prp-mkt:competitor --battlecard
-```
-
-**Output**:
-- `.prp-output/marketing/competitive-analysis-{date}.md`
-- `.prp-output/marketing/feature-comparison-{date}.md`
-- `.prp-output/marketing/battle-cards-{date}.md`
-
-**ครอบคลุม**:
-- Competitor profiles
-- Feature matrix
-- Positioning map
-- Battle cards for sales
-- Objection handling
-
----
-
-## AI Call Center / Chatbot
-
-### 1. `/prp-bot:intent` - Intent Design
-
-**เมื่อไหร่ใช้**: ออกแบบ intents สำหรับ chatbot/voicebot
-
-```bash
-# Design intents for use case
-/prp-bot:intent --design "customer-support"
-
-# Analyze existing intents
-/prp-bot:intent --analyze
-
-# Optimize intents
-/prp-bot:intent --optimize
-
-# Export schema
-/prp-bot:intent --export
-```
-
-**Output**:
-- `.prp-output/intents/intent-schema-{date}.json`
-- `.prp-output/intents/intent-documentation-{date}.md`
-
-**ครอบคลุม**:
-- Intent hierarchy
-- Training utterances (15-30 per intent)
-- Entity definitions
-- Overlap detection
-- Test cases
-
----
-
-### 2. `/prp-bot:flow` - Conversation Flow Design
-
-**เมื่อไหร่ใช้**: ออกแบบ conversation flows
-
-```bash
-# Design new flow
-/prp-bot:flow --design "order-status"
-
-# Analyze existing flow
-/prp-bot:flow --analyze
-
-# Visualize flow
-/prp-bot:flow --visualize
-
-# Optimize for efficiency
-/prp-bot:flow --optimize
-```
-
-**Output**: `.prp-output/flows/flow-{name}-{date}.md`
-
-**ครอบคลุม**:
-- Entry points
-- Dialog turns
-- Decision points
-- Handoff triggers
-- Error handling
-- Flow diagrams (Mermaid)
-
----
-
-### 3. `/prp-bot:prompt-eng` - Prompt Engineering
-
-**เมื่อไหร่ใช้**: ออกแบบและ optimize prompts
-
-```bash
-# Design prompts for use case
-/prp-bot:prompt-eng --design "support-bot"
-
-# Test prompts
-/prp-bot:prompt-eng --test
-
-# Optimize prompts
-/prp-bot:prompt-eng --optimize
-
-# A/B testing setup
-/prp-bot:prompt-eng --ab-test
-```
-
-**Output**:
-- `.prp-output/prompts/system/{name}.md`
-- `.prp-output/prompts/tests/{name}-tests.md`
-
-**ครอบคลุม**:
-- System prompt design
-- Personality & tone
-- Guardrails
-- Examples (good & bad)
-- Test suite
-- Version control
-
----
-
-### 4. `/prp-bot:voice-ux` - Voice UX Design
-
-**เมื่อไหร่ใช้**: ออกแบบ voice experience
-
-```bash
-# Design voice flow
-/prp-bot:voice-ux --design "inbound-call"
-
-# Analyze existing
-/prp-bot:voice-ux --analyze
-
-# Generate scripts
-/prp-bot:voice-ux --script
-
-# Optimize IVR
-/prp-bot:voice-ux --ivr
-```
-
-**Output**: `.prp-output/voice/flow-{name}-{date}.md`
-
-**ครอบคลุม**:
-- Voice-specific guidelines
-- Call scripts
-- IVR optimization
-- Error handling
-- Quality metrics
-
----
-
-### 5. `/prp-bot:integration` - Integration Planning
-
-**เมื่อไหร่ใช้**: วางแผน integration กับระบบอื่น
-
-```bash
-# Plan integration
-/prp-bot:integration --plan "Salesforce"
-
-# Design architecture
-/prp-bot:integration --design
-
-# Generate documentation
-/prp-bot:integration --document
-
-# Troubleshoot issues
-/prp-bot:integration --troubleshoot
-```
-
-**Output**:
-- `.prp-output/integrations/{system}-design.md`
-- `.prp-output/integrations/{system}-documentation.md`
-
-**ครอบคลุม**:
-- CRM (Salesforce, HubSpot)
-- Helpdesk (Zendesk, Freshdesk)
-- Telephony (Twilio, Vonage)
-- E-commerce (Shopify)
-- Custom APIs
 
 ---
 
@@ -1170,16 +884,6 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 ├── reviews/           # Review Reports
 │   ├── feature-context-*.md  # Cached context (feature review)
 │   └── pr-context-*.md       # Pre-generated PR context (implement)
-├── marketing/         # Marketing materials
-├── intents/           # Chatbot intent schemas
-├── flows/             # Conversation flows
-├── prompts/           # AI prompts
-│   ├── system/
-│   ├── tests/
-│   └── results/
-├── voice/             # Voice UX designs
-├── integrations/      # Integration docs
-├── demos/             # Demo materials
 └── issues/            # Issue investigations
 ```
 
@@ -1204,25 +908,6 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 | Full workflow (unattended) | `/prp-core:run-all "description" --no-interact` |
 | Post-merge cleanup | `/prp-core:cleanup` |
 | Batch cleanup (all merged) | `/prp-core:cleanup --all` |
-
-### Marketing (`/prp-mkt:`)
-
-| Task | Command |
-|------|---------|
-| วิเคราะห์ Landing | `/prp-mkt:landing --analyze URL` |
-| เตรียม Demo | `/prp-mkt:demo --setup` |
-| สร้าง Pitch | `/prp-mkt:pitch --deck` |
-| วิเคราะห์คู่แข่ง | `/prp-mkt:competitor --analyze "X, Y"` |
-
-### AI Bot (`/prp-bot:`)
-
-| Task | Command |
-|------|---------|
-| ออกแบบ Intents | `/prp-bot:intent --design "use-case"` |
-| ออกแบบ Flow | `/prp-bot:flow --design "flow-name"` |
-| Prompt Engineering | `/prp-bot:prompt-eng --design "bot-name"` |
-| Voice UX | `/prp-bot:voice-ux --design "call-type"` |
-| Integration | `/prp-bot:integration --plan "System"` |
 
 ### Review (`/prp-core:`)
 

@@ -1,6 +1,6 @@
 # PRP Framework
 
-**Prompt-Run-Perfect** — Cross-tool AI workflow framework for development, marketing, and business operations.
+**Prompt-Run-Perfect** — Cross-tool AI workflow framework for software development.
 
 > **Prompt** your intent. **Run** it with any AI tool. **Perfect** the results through automated review loops.
 
@@ -8,7 +8,7 @@
 
 ## Overview
 
-PRP (Prompt-Run-Perfect) is a portable, tool-agnostic workflow framework that turns AI coding tools into structured, quality-driven pipelines. It works with Claude Code, Codex, OpenCode, Gemini CLI, Google Antigravity, Kimi, and any other AI tool — providing consistent workflows across platforms for software development, marketing, sales, and business strategy.
+PRP (Prompt-Run-Perfect) is a portable, tool-agnostic workflow framework that turns AI coding tools into structured, quality-driven pipelines. It works with Claude Code, Codex, OpenCode, Gemini CLI, Google Antigravity, Kimi, and any other AI tool — providing consistent workflows across platforms for software development workflows.
 
 The core philosophy: every task follows the same loop — **prompt** the AI with structured commands, **run** the workflow through automated stages, and **perfect** the output via iterative review-fix cycles until quality gates pass.
 
@@ -21,12 +21,12 @@ The core philosophy: every task follows the same loop — **prompt** the AI with
 ✅ **Iterative Perfection** - review-fix cycles, and multi-agent validation until all quality gates pass
 ✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and Phase 2.0c only prints a fixed disabled line (agent-devops#1467)
 ✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
-✅ **100% Workflow Parity** - 30 commands across all 6 adapters (20 core + 4 marketing + 5 bot + 1 meta), auto-generated from canonical prompts to guarantee zero drift
+✅ **100% Workflow Parity** - 21 commands across all 6 adapters (20 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift
 ✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 6 adapters with `scripts/generate-adapters.py`
 ✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
 ✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
 ✅ **31 Specialized Agents** - Development, security, marketing, sales, strategy, and business operations agents
-✅ **Beyond Code** - Marketing automation, AI Bot design, sales enablement, and business strategy command packs
+✅ **Beyond Code** - Business strategy agents for sales, marketing, and operations
 
 ## Quick Start
 
@@ -164,19 +164,6 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:review-fix 25 --severity critical,high           # Narrow severity (implicitly single-pass)
 /prp-core:commit                                           # Smart commit
 /prp-core:pr                                               # Create PR
-
-# Marketing Commands (/prp-mkt:*)
-/prp-mkt:landing                       # Landing page analysis
-/prp-mkt:demo                          # Demo environment setup
-/prp-mkt:pitch                         # Pitch deck generation
-/prp-mkt:competitor                    # Competitive analysis
-
-# AI Bot Commands (/prp-bot:*)
-/prp-bot:intent                        # Chatbot intent design
-/prp-bot:flow                          # Conversation flow design
-/prp-bot:prompt-eng                    # Prompt engineering
-/prp-bot:voice-ux                      # Voice UX design
-/prp-bot:integration                   # Integration planning
 ```
 
 ### Codex
@@ -249,17 +236,15 @@ prp-framework/
 │   ├── done.md
 │   └── qa.md
 ├── adapters/                   # Tool-specific adapters
-│   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
-│   ├── claude-code-marketing/  # Marketing commands (4 commands)
-│   ├── claude-code-bot/        # AI Bot commands (5 commands)
+│   ├── claude-code/            # Claude Code core commands (21 commands, auto-generated)
 │   ├── claude-code-agents/     # Claude Code agents (30 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
-│   ├── codex/                  # Codex skills (16 skills)
-│   ├── opencode/               # OpenCode commands (16 commands)
-│   ├── gemini/                 # Gemini commands (16 commands)
-│   ├── antigravity/            # Antigravity workflows (16 workflows)
-│   ├── thclaws/                # thClaws skills (30 skills)
+│   ├── codex/                  # Codex skills (21 skills)
+│   ├── opencode/               # OpenCode commands (21 commands)
+│   ├── gemini/                 # Gemini commands (21 commands)
+│   ├── antigravity/            # Antigravity workflows (21 workflows)
+│   ├── thclaws/                # thClaws skills (21 skills)
 │   └── generic/                # AGENTS.md for Kimi and other AI tools (natural language)
 ├── docs/                       # Documentation
 │   └── SCRIPTS-REFERENCE.md   # Detailed script docs
