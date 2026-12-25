@@ -157,6 +157,7 @@ Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; th
 /prp-core:done 87                                          # Close issue after all gates pass (merged, reviewed, verified, QA)
 /prp-core:done 87 --skip-vera --reason="no UI changes"     # Close issue bypassing Vera QA gate (audit-logged)
 /prp-core:review-agents 25                                 # Multi-agent PR review
+/prp-core:review-agents 25 --single                        # Single-session review (no sub-agents; not multi-agent evidence)
 /prp-core:review-agents 25 --interrogate                   # Retired (agent-devops#1467): accepted, ignored
 /prp-core:review-agents 25 --no-interrogate                # Retired (agent-devops#1467): accepted, ignored
 /prp-core:review-fix 25                                    # Count the initial review in the two-round limit

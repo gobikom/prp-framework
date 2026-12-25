@@ -286,6 +286,9 @@ Results (pass/fail, error/warning counts) are included in the review report and 
 # Specific aspects
 /prp-review-agents 42 tests errors
 
+# Single session (no sub-agents; not multi-agent evidence, cannot be combined with --l2-comments)
+/prp-review-agents 42 --single
+
 # Codex/OpenCode/Gemini
 $prp-review 42 tests errors
 /prp:review 42 tests errors
@@ -552,7 +555,7 @@ run-all creates a state file at `.prp-output/state/run-all.state.md` to track pr
 After PR creation, the review step runs a fix loop targeting 0 issues:
 1. Run `/prp:review-agents` on the PR (default; use `--review-single-agent` for single-agent review)
 2. If any issues matching `FIX_SEVERITY` found (default: all severities) and cycle <= MAX_CYCLES (default 5): run `/prp:review-fix` with `--severity {FIX_SEVERITY}`
-3. Re-verify with `/prp:review` (always single-agent — multi-agent re-verify is wasteful for incremental changes)
+3. Re-verify with `/prp:review-agents --single` (always single-agent — multi-agent re-verify is wasteful for incremental changes)
 4. Loop until 0 issues or MAX_CYCLES reached. If `--merge` and 0 issues → proceed to merge + cleanup
 
 ### Context Handoff

@@ -445,7 +445,12 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 # All in parallel
 /prp-core:review-agents 123 all parallel
+
+# Single session: passes run one after another, no sub-agents
+/prp-core:review-agents 123 --single
 ```
+
+`--single` ให้ review แบบ session เดียว (ประหยัด tokens) เหมือน `/prp-core:review` และเขียน artifact เป็น `pr-{NUMBER}-review-{tool}.md` — **ไม่นับ**เป็นหลักฐาน multi-agent (ไม่มี L2 comments และ marker) และใช้ร่วมกับ `--l2-comments` ไม่ได้
 
 **Output**: `.prp-output/reviews/pr-{number}-agents-review.md`
 
