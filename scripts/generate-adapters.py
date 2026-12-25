@@ -100,10 +100,10 @@ KNOWN_ADAPTER_KEYS = {"file_pattern", "format", "args_placeholder",
                       "args_note"}
 REQUIRED_COMMAND_KEYS = {"description"}
 # Every key a command stanza may carry: the six adapters.yml uses today plus
-# alias / alias-of, which generate_adapter_file reads (no command uses them yet).
+# alias / alias-of / alias-args, which generate_adapter_file reads.
 KNOWN_COMMAND_KEYS = {"description", "description-overrides", "argument-hint",
                       "codex-short-description", "opencode-agent", "group",
-                      "alias", "alias-of"}
+                      "alias", "alias-of", "alias-args"}
 # agent_blocking_prose_other is NOT an adapter-stanza key: it is a single
 # shared TOP-LEVEL value. A stanza placement fails known-key validation above.
 #
@@ -199,12 +199,12 @@ def load_config() -> dict:
         "description": dict, "description-overrides": dict,
         "argument-hint": str, "codex-short-description": str,
         "group": str, "opencode-agent": str,
-        "alias": bool, "alias-of": str,
+        "alias": bool, "alias-of": str, "alias-args": str,
     }
 
     def check_value_types(section: str, name: str, cfg: dict, types: dict) -> None:
         # Checks every key whose documented type is known, including
-        # alias / alias-of (generate_adapter_file reads both; a truthy
+        # alias / alias-of / alias-args (generate_adapter_file reads them; a truthy
         # alias: "false" string silently stubbed the prompt body).
         # bool is a subclass of int but of no other checked type,
         # so a plain isinstance test already rejects true/false for str.
@@ -601,7 +601,17 @@ def generate_codex_frontmatter(cmd_name: str, cmd_cfg: dict, adapter_cfg: dict) 
 def generate_alias_content(cmd_name: str, cmd_cfg: dict, adapter_name: str) -> str:
     """Generate content for alias commands."""
     alias_of = cmd_cfg.get("alias-of", "")
+    alias_args = cmd_cfg.get("alias-args", "")
     desc = get_description(adapter_name, cmd_cfg)
+
+    if alias_args:
+        # {ARGS} is substituted per adapter like any prompt placeholder.
+        return f"""This is an alias for `prp-{alias_of} {alias_args}`.
+
+{desc}
+
+Run `prp-{alias_of} {alias_args}` with the same arguments the user gave here, and follow that command's instructions. Arguments: {{ARGS}}
+"""
 
     return f"""This is an alias for `prp-{alias_of}`.
 

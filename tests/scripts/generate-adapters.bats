@@ -604,7 +604,7 @@ HOOK
 
 @test "A1b command value types: alias / alias-of wrong type -> named load-time error, nothing generated" {
   local key pyval want spec fails=""
-  for spec in "alias:'false':bool, got str" "alias:['plan']:bool, got list" "alias-of:['plan']:str, got list" "alias-of:None:str, got NoneType"; do
+  for spec in "alias:'false':bool, got str" "alias:['plan']:bool, got list" "alias-of:['plan']:str, got list" "alias-of:None:str, got NoneType" "alias-args:['--single']:str, got list" "alias-args:None:str, got NoneType"; do
     IFS=: read -r key pyval want <<<"$spec"
     make_tree "cvt-$(echo "$key$pyval" | tr -cd 'a-z0-9')"
     python3 - "$TREE" "$key" "$pyval" <<'HOOK'
@@ -669,6 +669,30 @@ HOOK
   gen
   expect_counted_error "error: command 'ghost-alias' is an alias of 'no-such-cmd', which is not a configured command"
   [ ! -e "$TREE/adapters/claude-code/prp-ghost-alias.md" ] || { echo "ghost output written" >&2; return 1; }
+}
+
+@test "A1c alias-args: the stub says to run the target with those args; without the key the old stub text is unchanged" {
+  make_tree
+  python3 - "$TREE" <<'HOOK'
+import sys, yaml
+t = sys.argv[1]
+p = f"{t}/adapters.yml"
+c = yaml.safe_load(open(p))
+c["commands"]["with-args"] = {"alias": True, "alias-of": "qa", "alias-args": "--probe",
+                              "description": {"default": "x"}}
+c["commands"]["no-args"] = {"alias": True, "alias-of": "qa", "description": {"default": "x"}}
+yaml.safe_dump(c, open(p, "w"), sort_keys=False, allow_unicode=True)
+HOOK
+  gen
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  local f="$TREE/adapters/claude-code/prp-with-args.md"
+  grep -qF 'Run `prp-qa --probe` with the same arguments the user gave here' "$f"
+  grep -qF 'Arguments: $ARGUMENTS' "$f"
+  grep -qF 'Arguments: {{args}}' "$TREE/adapters/gemini/with-args.toml"
+  f="$TREE/adapters/claude-code/prp-no-args.md"
+  grep -qxF 'This is an alias for `prp-qa`.' "$f"
+  grep -qxF 'See `prp-qa` for the full command documentation. The `prp-qa` command already includes all review passes and provides equivalent quality to running separate specialized agents.' "$f"
+  refute_match -F -- 'Arguments:' "$f"
 }
 
 @test "A1c row: empty description — validate_generated output check (b), counted error" {

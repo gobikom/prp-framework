@@ -125,11 +125,14 @@ commands:
     opencode-agent: "build"
 
   review:
+    alias: true
+    alias-of: review-agents
+    alias-args: "--single"
     description:
-      claude-code: "Comprehensive PR code review - checks diff, patterns, runs validation, comments on PR"
-      default: "Comprehensive multi-pass PR code review covering quality, security, dependencies, docs, tests, error handling, types, performance, accessibility, and simplification. Posts findings to GitHub."
-    argument-hint: "<pr-number|pr-url> [--approve|--request-changes]"
-    codex-short-description: "Review pull request"
+      claude-code: "Deprecated alias for review-agents --single (single-session PR review)"
+      default: "Deprecated alias for review-agents --single (single-session PR review). Will be removed in a later release."
+    argument-hint: "<pr-number> [aspects] [--since-last-review] [--metrics]"
+    codex-short-description: "Alias: review-agents --single"
     opencode-agent: "plan"
 
   review-fix:
