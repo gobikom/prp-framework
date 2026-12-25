@@ -380,7 +380,7 @@ gh pr create --title "Fix: {title} (#{number})" --body "$(cat <<'EOF'
 ```bash
 # Run project's validation commands (adapt to toolchain)
 {type-check-cmd} && {test-cmd} {pattern} && {lint-cmd}
-````
+```
 
 ## Issue
 
@@ -414,7 +414,7 @@ EOF
 ```bash
 PR_URL=$(gh pr view --json url -q '.url')
 PR_NUMBER=$(gh pr view --json number -q '.number')
-````
+```
 
 **PHASE_7_CHECKPOINT:**
 

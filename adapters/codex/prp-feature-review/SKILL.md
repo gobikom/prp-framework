@@ -139,7 +139,7 @@ Categorize files by type:
 
 **Path**: `.prp-output/reviews/feature-context-{package-name}.md`
 
-```markdown
+````markdown
 ---
 package: "{PACKAGE_PATH}"
 extracted: {ISO_TIMESTAMP}
@@ -179,7 +179,7 @@ files_count: {N}
 - {key patterns noticed}
 - {technologies used}
 - {architecture style}
-```
+````
 
 **PHASE_2_CHECKPOINT:**
 - [ ] Context directory created
