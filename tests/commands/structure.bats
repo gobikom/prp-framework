@@ -1169,9 +1169,11 @@ one_block() {
     local re='prp-(landing|demo|pitch|competitor|intent|flow|prompt-eng|voice-ux|integration)([^a-z-]|$)|prp-mkt|prp-bot|claude-code-(marketing|bot)'
     if [ -e "$repo/.git" ]; then
         hits="$(git -C "$repo" grep -n -I -E "$re" -- . ':!CHANGELOG.md' ':!changelog.d' \
-            ':!.prp-output' ':!scripts/install.sh' ':!tests')" || rc=$?
+            ':!.prp-output' ':!scripts/install.sh' ':!tests' \
+            ':!docs/migration/v3.0-to-v4.0.md')" || rc=$?
     else
         hits="$(cd "$repo" && grep -rnIE --exclude=CHANGELOG.md --exclude=install.sh \
+            --exclude=v3.0-to-v4.0.md \
             --exclude-dir=changelog.d --exclude-dir=.prp-output --exclude-dir=tests "$re" .)" || rc=$?
     fi
     # Only "no match" passes: 0 means hits, above 1 means the search itself failed.
