@@ -267,6 +267,86 @@ MERGED_TARGETS=".claude/commands/prp-core/prp-feature-review-agents.md
     [[ "$output" != *"feature-review-agents"* ]]
 }
 
+# The 15 business agents were cut: an upgrade removes only what the framework itself delivered
+# (a link into its agents directory, or an unmodified copy). The fixture is byte-identical to the
+# last shipped financial-agent.md. Empty HOME, as above.
+CUT_AGENTS="automation-agent business-context-agent case-study-agent content-marketing-agent
+customer-discovery-agent customer-success-agent financial-agent outreach-agent partnership-agent
+personal-brand-agent positioning-strategy-agent pricing-strategy-agent proposal-agent
+sales-enablement-agent seo-sem-agent"
+
+@test "cut agents: upgrade removes a framework symlink" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/agents"
+    for n in $CUT_AGENTS; do
+        ln -s "$SANDBOX/prp-framework/adapters/claude-code-agents/$n.md" "$SANDBOX/.claude/agents/$n.md"
+    done
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    for n in $CUT_AGENTS; do
+        [ ! -L "$SANDBOX/.claude/agents/$n.md" ] || { echo "still present: $n" >&2; return 1; }
+        [[ "$output" == *"Removed .claude/agents/$n.md (agent removed in this release)"* ]]
+    done
+}
+
+@test "cut agents: upgrade removes an unmodified copy" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/agents"
+    cp "$REAL_FRAMEWORK_DIR/tests/fixtures/cut-agents/financial-agent.md" "$SANDBOX/.claude/agents/"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SANDBOX/.claude/agents/financial-agent.md" ]
+    [[ "$output" == *"Removed .claude/agents/financial-agent.md (agent removed in this release)"* ]]
+}
+
+@test "cut agents: upgrade keeps an edited copy and warns" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/agents"
+    cp "$REAL_FRAMEWORK_DIR/tests/fixtures/cut-agents/financial-agent.md" "$SANDBOX/.claude/agents/"
+    echo "my own note" >> "$SANDBOX/.claude/agents/financial-agent.md"
+    cp "$SANDBOX/.claude/agents/financial-agent.md" "$SANDBOX/edited.before"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    cmp "$SANDBOX/edited.before" "$SANDBOX/.claude/agents/financial-agent.md"
+    [[ "$output" == *".claude/agents/financial-agent.md: edited copy kept — delete it by hand if unwanted"* ]]
+}
+
+@test "cut agents: upgrade keeps kept and user agents" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude/agents"
+    fixture="$REAL_FRAMEWORK_DIR/tests/fixtures/cut-agents/financial-agent.md"
+    echo mine > "$SANDBOX/.claude/agents/my-custom-agent.md"
+    cp "$fixture" "$SANDBOX/.claude/agents/my-financial-agent.md"
+    ln -s "$SANDBOX/prp-framework/adapters/claude-code-agents/code-reviewer.md" \
+        "$SANDBOX/.claude/agents/my-reviewer.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SANDBOX/.claude/agents/my-custom-agent.md")" = mine ]
+    cmp "$fixture" "$SANDBOX/.claude/agents/my-financial-agent.md"
+    [ -L "$SANDBOX/.claude/agents/my-reviewer.md" ]
+    # A delivered agent whose name also ends in -agent stays.
+    [ -e "$SANDBOX/.claude/agents/docs-impact-agent.md" ]
+    [ -e "$SANDBOX/.claude/agents/codebase-analyst.md" ]
+    [[ "$output" != *"Removed .claude/agents/"* ]]
+}
+
+@test "cut agents: upgrade removes nothing through a linked agents directory" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.claude" "$SANDBOX/shared-agents"
+    fixture="$REAL_FRAMEWORK_DIR/tests/fixtures/cut-agents/financial-agent.md"
+    cp "$fixture" "$SANDBOX/shared-agents/"
+    ln -s "$SANDBOX/prp-framework/adapters/claude-code-agents/outreach-agent.md" \
+        "$SANDBOX/shared-agents/outreach-agent.md"
+    ln -s "$SANDBOX/shared-agents" "$SANDBOX/.claude/agents"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    cmp "$fixture" "$SANDBOX/shared-agents/financial-agent.md"
+    [ -L "$SANDBOX/shared-agents/outreach-agent.md" ]
+    [[ "$output" == *"Kept financial-agent.md in "*"shared-agents: .claude/agents was a link"* ]]
+    [[ "$output" == *"Kept outreach-agent.md in "*"shared-agents: .claude/agents was a link"* ]]
+    [[ "$output" != *"Removed .claude/agents/"* ]]
+}
+
 # ─────────────────────────────────────────────
 # 2. Shared directory installation (per-file)
 # ─────────────────────────────────────────────
