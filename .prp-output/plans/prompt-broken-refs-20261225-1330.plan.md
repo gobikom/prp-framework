@@ -29,8 +29,8 @@ As a user of any PRP adapter, I want every command's instructions to render as w
 
 ## 4. Invariant
 
-Invariant: in every prompt this PR touches, each opening code fence is closed by a fence of exactly the same length before any fence of that length opens again; and the verdict strings `done` searches for are a subset of the strings `qa` is told to post.
-Verified by: the two new bats tests in Task 6 (fence pairing; qa/done verdict strings).
+Invariant: in every prompt under prompts/ except flow.md, integration.md and intent.md, each opening code fence is closed by a fence of exactly the same length, and a fence nested inside an open block is shorter than that block.
+Verified by: the bats test `#454: fences pair by length in every prompt` in `tests/commands/structure.bats`.
 
 | Arm | Expected | Test | Mutation that turns it red |
 |---|---|---|---|
@@ -172,3 +172,11 @@ At `d3c72f9`: CI on main is the baseline (the Mac cannot run bats). `grep -c '^`
 ## 18. Confidence
 
 8/10 (Patterns 2, Gotchas 2, Integration 2, Validation 1, Testing 1) — validation runs off-host.
+
+## Amendment 2026-12-25 (after review round 1)
+
+Scope cut to fences and globs:
+
+- The qa/verify items P3 and P4 (Tasks 3 and 4, the T-verdict test and the pin changes) leave this PR and move to a follow-up issue.
+- The fence fix extends to `prompts/design.md` and `prompts/feature-review.md`.
+- The fence test covers every prompt except three listed ones: `flow.md`, `integration.md` and `intent.md`.
