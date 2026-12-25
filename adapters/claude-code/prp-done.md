@@ -19,7 +19,7 @@ Verify that all completion gates have passed before closing a GitHub issue. Prev
 1. PR merged (linked via `Fixes #N` or `Closes #N` in PR body)
 2. Multi-agent review artifact exists (`.prp-output/reviews/pr-{PR}-agents-review*.md`)
 3. Verify artifact exists (`.prp-output/reviews/pr-{PR}-verify.md`)
-4. Vera QA pass (comment on issue containing "QA PASSED" or "QA PASSED (with warnings)")
+4. Vera QA pass (newest QA comment on the issue starts with the line `## QA Verdict: QA PASSED` or `## QA Verdict: QA PASSED (with warnings)`)
 
 ---
 
@@ -119,23 +119,28 @@ ls .prp-output/reviews/pr-${PR_NUMBER}-verify.md 2>/dev/null
 
 **Skip if** `SKIP_VERA = true` (proceed to 1.5 audit log).
 
-Search issue comments for Vera QA verdict (most recent comment wins):
+Read the newest QA verdict from the issue comments. Only the exact verdict line that `/prp-core:prp-qa` posts can pass, and only from an owner, member or collaborator:
 
 ```bash
-gh issue view {ISSUE_NUMBER} -R {REPO} --json comments -q '.comments[].body'
+VERDICT=$(gh issue view {ISSUE_NUMBER} -R {REPO} --json comments -q '
+  [ .comments[]
+    | ((.body | split("\n")[0]) // "" | sub("[[:space:]]+$"; "")) as $line
+    | if $line == "## QA Verdict: QA PASSED" or $line == "## QA Verdict: QA PASSED (with warnings)"
+      then (if (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) then "PASS" else empty end)
+      elif $line == "## QA Verdict: QA FAILED" then "FAIL"
+      elif (.body | test("QA FAIL"; "i")) or ($line | test("^#+ *QA([^A-Za-z0-9]|$)"; "i")) then "UNCLEAR"
+      else empty end
+  ] | last // "NONE"') || VERDICT=ERROR
+echo "QA verdict: ${VERDICT:-ERROR}"
 ```
-
-Search for QA verdict patterns (case-insensitive):
-- Contains `QA PASSED (with warnings)` → PASS
-- Contains `QA PASSED` → PASS
-- Contains `QA FAILED` → FAIL
-- No matching comment → PENDING
 
 | Result | Gate 4 |
 |--------|--------|
-| "QA PASSED" or "QA PASSED (with warnings)" found (last match) | ✅ PASS |
-| "QA FAILED" found (last match) | ❌ FAIL — "Vera QA failed. Fix and re-delegate: /prp-core:prp-qa --delegate=vera --issue #{N}" |
-| No QA comment | ⏳ PENDING — "Vera QA not completed. Delegate: /prp-core:prp-qa --delegate=vera --issue #{N}" |
+| `PASS` | ✅ PASS |
+| `FAIL` | ❌ FAIL — "Vera QA failed. Fix and re-delegate: /prp-core:prp-qa --delegate=vera --issue #{N}" |
+| `UNCLEAR` | ⏳ PENDING — "The newest QA comment has no canonical verdict line. Re-run: /prp-core:prp-qa … --issue #{N}" |
+| `NONE` | ⏳ PENDING — "Vera QA not completed. Delegate: /prp-core:prp-qa --delegate=vera --issue #{N}" |
+| `ERROR` or anything else | ⏳ PENDING — "Could not read the comments of issue #{N}". Never treat this as no comment. |
 
 ### 1.5 Skip-Vera Audit Log
 
@@ -202,7 +207,7 @@ DONE GATE REPORT: Issue #{N}
 Gate 1 (PR merged):        ✅ PASS — PR #M merged
 Gate 2 (Review artifact):  ✅ PASS — pr-M-agents-review.md found
 Gate 3 (Verify artifact):  ✅ PASS — pr-M-verify.md found
-Gate 4 (Vera QA):          ✅ PASS — QA PASSED comment found
+Gate 4 (Vera QA):          ✅ PASS — `## QA Verdict: QA PASSED` line found
 
 Issue #{N} CLOSED ✅
 ```
