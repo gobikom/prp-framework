@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 runner: bats (goko) — none on the Mac
 mode: fast-track
 ---
