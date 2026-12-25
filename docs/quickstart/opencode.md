@@ -41,7 +41,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Command | Description |
 |---------|-------------|
-| `/prp:review` | PR code review |
+| `/prp:review` | Deprecated alias for `review-agents --single` |
 | `/prp:review-agents` | Multi-agent PR review |
 | `/prp:review-fix` | Auto-fix all review issues |
 | `/prp:feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
@@ -93,7 +93,7 @@ cd .prp && ./scripts/install.sh && cd ..
 ### Review -> Fix
 
 ```bash
-/prp:review 25
+/prp:review-agents 25 --single
 /prp:review-fix 25
 ```
 
@@ -102,7 +102,7 @@ cd .prp && ./scripts/install.sh && cd ..
 - **Command Storage** -- markdown files ใน `.opencode/commands/prp/`
 - **File Format** -- `.md` files (e.g., `plan.md`, `implement.md`)
 - **Sequential Execution** -- ไม่มี parallel agents
-- **No Multi-Agent Review** -- ใช้ `/prp:review` (single pass)
+- **No Multi-Agent Review** -- ใช้ `/prp:review-agents --single` (session เดียว)
 - **Full Prompt Parity** -- canonical prompts เหมือนกันทุก tool
 - **Artifact Naming** -- ใช้ `-opencode` suffix (e.g., `jwt-prd-opencode.md`)
 

@@ -99,7 +99,7 @@ cp -r prp-framework/* my-project/
 | **Design** | Technical design doc (optional) | Complex features needing architecture blueprint |
 | **Plan** | Implementation plan with validation | Starting a new feature |
 | **Implement** | Execute plan with validation loops | Have a plan, ready to code |
-| **Review** | Multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify); the R1 advisory interrogate pass is retired (agent-devops#1467) | PR created, need review |
+| **Review** | `review-agents`: multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify), with `--single` for one session; the R1 advisory interrogate pass is retired (agent-devops#1467). `review` is a deprecated alias for `review-agents --single` | PR created, need review |
 | **Review Fix** | Auto-fix all review issues to PR branch | After review, fix critical/high/medium/suggestions |
 | **Commit** | Smart staging + conventional commit | Code ready to commit |
 | **PR** | Create pull request | Ready to push |
@@ -172,7 +172,7 @@ $prp-prd Add usage metrics
 $prp-design .prp-output/prds/metrics-prd.md
 $prp-plan Add JWT authentication
 $prp-implement plan.md
-$prp-review 25
+$prp-review-agents 25 --single
 $prp-review-fix 25
 $prp-commit
 $prp-pr
@@ -184,7 +184,7 @@ $prp-pr
 /prp:design .prp-output/prds/metrics-prd.md
 /prp:plan Add JWT authentication
 /prp:implement plan.md
-/prp:review 25
+/prp:review-agents 25 --single
 /prp:review-fix 25
 /prp:commit
 /prp:pr
@@ -197,7 +197,7 @@ prp-prd Add usage metrics
 prp-design .prp-output/prds/metrics-prd.md
 prp-plan Add JWT authentication
 prp-implement plan.md
-prp-review 25
+prp-review-agents 25 --single
 prp-review-fix 25
 prp-commit
 prp-pr
@@ -222,7 +222,7 @@ prp-framework/
 │   ├── design.md
 │   ├── plan.md
 │   ├── implement.md
-│   ├── review.md
+│   ├── review-agents.md
 │   ├── review-fix.md
 │   ├── commit.md
 │   ├── pr.md

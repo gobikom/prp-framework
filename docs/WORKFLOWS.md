@@ -272,7 +272,7 @@ Results (pass/fail, error/warning counts) are included in the review report and 
 
 ### Output
 
-- Review report: `.prp-output/reviews/pr-{N}-{tool}-review.md` (with YAML frontmatter: pr, title, author, reviewed, verdict)
+- Review report: `.prp-output/reviews/pr-{N}-agents-review.md`, or `pr-{N}-review-{tool}.md` with `--single` (with YAML frontmatter: pr, title, author, reviewed, verdict)
 - Posted to GitHub as comment
 - Implementation report updated with "Review Outcome" section
 - PRD phase status updated if applicable (READY TO MERGE → `reviewed`, NEEDS FIXES → note added, CRITICAL ISSUES → blocked note)
@@ -290,8 +290,8 @@ Results (pass/fail, error/warning counts) are included in the review report and 
 /prp-review-agents 42 --single
 
 # Codex/OpenCode/Gemini
-$prp-review 42 tests errors
-/prp:review 42 tests errors
+$prp-review-agents 42 tests errors --single
+/prp:review-agents 42 tests errors --single
 ```
 
 ---
@@ -846,7 +846,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M)
 | Implement | `reports/auth-report-20260210-1430.md` |
 | Debug | `debug/rca-login-error-20260210-1430.md` |
 | Issue Investigate | `issues/issue-123-20260210-1430.md` |
-| Review | `reviews/pr-42-review.md` (ใช้ PR number) |
+| Review | `reviews/pr-42-agents-review.md` (`--single`: `reviews/pr-42-review-{tool}.md`) |
 | Review Fix | `reviews/pr-42-fix-summary-20260210-1430.md` (timestamp prevents overwrite) |
 | Feature Review | `reviews/feature-review-auth-20260210.md` (ใช้ date) |
 

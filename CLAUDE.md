@@ -90,7 +90,7 @@ Include in handoff context:
 - `implement` - Execute plan
 - `commit` - Smart commit
 - `pr` - Create PR
-- `review` - PR review
+- `review` - Deprecated alias for `review-agents --single`
 - `review-fix` - Fix all issues from PR review (critical, high, medium, suggestion)
 - `review-agents` - Multi-agent PR review
 - `feature-review` - Feature & code review (parallel agents by default, `--single` for one session)
@@ -183,7 +183,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M)
 | `implement` | `.prp-output/reports/{name}-report-{TIMESTAMP}.md` |
 | `debug` | `.prp-output/debug/rca-{slug}-{TIMESTAMP}.md` |
 | `issue-investigate` | `.prp-output/issues/issue-{number}-{TIMESTAMP}.md` |
-| `review` | `.prp-output/reviews/pr-{NUMBER}-review.md` (ใช้ PR number แทน) |
+| `review-agents --single` | `.prp-output/reviews/pr-{NUMBER}-review-{tool}.md` (ใช้ PR number แทน) |
 | `review-fix` | `.prp-output/reviews/pr-{NUMBER}-fix-summary-{TIMESTAMP}.md` (อ่านจาก review artifact) |
 | `feature-review` | `.prp-output/reviews/feature-review-{pkg}-{date}.md` (ใช้ date แทน) |
 

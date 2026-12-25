@@ -43,7 +43,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:review` | Single-agent PR review |
+| `/prp-core:review` | Deprecated alias for `review-agents --single` |
 | `/prp-core:review-agents` | Multi-agent parallel PR review |
 | `/prp-core:review-fix` | Auto-fix all review issues |
 | `/prp-core:feature-review` | Feature & code review (parallel agents; `--single` for one session) |

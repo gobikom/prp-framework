@@ -47,7 +47,7 @@ prp-{command} args     # พร้อม arguments
 
 | Skill | Description |
 |-------|-------------|
-| `prp-review` | PR code review |
+| `prp-review` | Deprecated alias for `review-agents --single` |
 | `prp-review-agents` | Multi-agent PR review |
 | `prp-review-fix` | Auto-fix all review issues |
 | `prp-feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
@@ -104,7 +104,7 @@ prp-issue-fix .prp-output/issues/issue-42-20260316-1400.md
 ### Review -> Fix
 
 ```bash
-prp-review 25
+prp-review-agents 25 --single
 prp-review-fix 25
 ```
 
@@ -112,7 +112,7 @@ prp-review-fix 25
 
 - **Skill Storage** -- `.agents/skills/` directory (ใช้ร่วมกับ Codex)
 - **File Format** -- `SKILL.md` ในโฟลเดอร์ของแต่ละ skill (เช่น `.agents/skills/prp-plan/SKILL.md`)
-- **Skill Size** -- ยังไม่ได้ทดสอบ skill ขนาดใหญ่บน Antigravity (`prp-review-agents` ใหญ่ที่สุด ประมาณ 160 KB) ถ้าโหลดไม่ได้ให้ใช้ `prp-review`
+- **Skill Size** -- ยังไม่ได้ทดสอบ skill ขนาดใหญ่บน Antigravity (`prp-review-agents` ใหญ่ที่สุด ประมาณ 160 KB) `--single` อยู่ในไฟล์เดียวกัน จึงยังไม่มีทางเลือกที่เล็กกว่า (`prp-review` เป็นแค่ alias)
 - **Full Prompt Parity** -- canonical prompts เหมือนกันทุก tool
 - **Artifact Naming** -- ใช้ timestamp-based naming
 
