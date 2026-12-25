@@ -213,7 +213,7 @@ Create directory: `mkdir -p .prp-output/designs`
 
 ### Design Doc Template
 
-```markdown
+````markdown
 ---
 source-prd: .prp-output/prds/{feature}-prd.md
 created: {timestamp}
@@ -441,7 +441,7 @@ tool: agents
 
 *Generated: {timestamp}*
 *Tool: Claude Code (multi-agent)*
-```
+````
 
 ---
 
