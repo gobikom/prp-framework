@@ -58,7 +58,7 @@ no_match() {
 
 # ── {agent_*} placeholder namespace (re-cut of #158, #151 AC1) ─────────────
 
-@test "correct tree: exit 0; claude-code 10/10 params + claim; other 5 have 0 params + the neutral sentence" {
+@test "correct tree: exit 0; claude-code 10/10 params + claim; other 4 have 0 params + the neutral sentence" {
   make_tree
   gen
   [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
@@ -69,10 +69,9 @@ no_match() {
   [ "$dispatches" -eq 10 ] || { echo "claude-code dispatches: $dispatches (want 10)" >&2; return 1; }
   [ "$params" -eq 10 ] || { echo "claude-code run_in_background params: $params (want 10)" >&2; return 1; }
   grep -qF 'therefore passes' "$d"  # the scoped claim
-  # the other five: zero params, neutral sentence present, no claim
+  # the other four: zero params, neutral sentence present, no claim
   local f
   for f in \
-    adapters/antigravity/prp-review-agents.md \
     adapters/codex/prp-review-agents/SKILL.md \
     adapters/gemini/review-agents.toml \
     adapters/opencode/review-agents.md \
@@ -201,7 +200,7 @@ no_match() {
   done
 }
 
-@test "canary: changing the top-level neutral prose value appears in all 5 non-claude adapters" {
+@test "canary: changing the top-level neutral prose value appears in all 4 non-claude adapters" {
   make_tree
   sed -i 's/^agent_blocking_prose_other: " In the/agent_blocking_prose_other: " CANARYPROSE In the/' "$TREE/adapters.yml"
   grep -q 'CANARYPROSE' "$TREE/adapters.yml" || { echo "canary mutation did not take" >&2; return 1; }
@@ -209,7 +208,6 @@ no_match() {
   [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
   local f
   for f in \
-    adapters/antigravity/prp-review-agents.md \
     adapters/codex/prp-review-agents/SKILL.md \
     adapters/gemini/review-agents.toml \
     adapters/opencode/review-agents.md \
@@ -227,7 +225,6 @@ no_match() {
   [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
   local n=0 f
   for f in \
-    adapters/antigravity/prp-review-agents.md \
     adapters/claude-code/prp-review-agents.md \
     adapters/codex/prp-review-agents/SKILL.md \
     adapters/gemini/review-agents.toml \
@@ -237,7 +234,7 @@ no_match() {
     grep -qF 'waiting on {agent}' "$TREE/$f" || { echo "{agent} missing from $f" >&2; return 1; }
     n=$((n + 1))
   done
-  [ "$n" -eq 6 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "adapters.yml not a mapping (list / scalar): exit 1 with a named error (round 6 input table)" {
@@ -962,4 +959,102 @@ PY
   grep -F 'left in generated output' <<< "$err"
   grep -F 'self-referential' <<< "$err"
   [ ! -e "$TREE/adapters/gemini/review-agents.toml" ]
+}
+
+# ── args_note (v4.0.0 shared skill set) ────────────────────────────────────
+# An adapter without the key generates what it did before; a valid note lands
+# once between frontmatter and body; an invalid one stops at config load.
+
+# set_codex_note <yaml value> — replace the codex adapter's args_note value.
+set_codex_note() {
+  NOTE_VALUE="$1" python3 - "$TREE/adapters.yml" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+text, n = re.subn(r"(?m)^( +args_note:).*$",
+                  lambda m: m.group(1) + " " + os.environ["NOTE_VALUE"], text)
+assert n == 1, f"args_note lines: {n}"
+open(path, "w", encoding="utf-8").write(text)
+PY
+}
+
+# assert_note_rejected <yaml value> <expected stderr line>: exit 1, one line, tree unchanged
+assert_note_rejected() {
+  gen
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  # Make a would-be write visible even if generation would otherwise be unchanged.
+  printf 'stale\n' > "$TREE/adapters/codex/prp-plan/SKILL.md"
+  (cd "$TREE" && set -o pipefail && find adapters -type f -print0 | sort -z | xargs -0 sha256sum) > "$BATS_TEST_TMPDIR/before"
+  set_codex_note "$1"
+  gen
+  [ "$rc" -eq 1 ] || { echo "value $1: expected exit 1, got $rc" >&2; return 1; }
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/err")" -eq 1 ] || { echo "stderr: $err" >&2; return 1; }
+  grep -Fx "$2" <<< "$err" || { echo "value $1: unexpected error: $err" >&2; return 1; }
+  (cd "$TREE" && set -o pipefail && find adapters -type f -print0 | sort -z | xargs -0 sha256sum) > "$BATS_TEST_TMPDIR/after"
+  cmp "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/after"
+}
+
+@test "args_note G1: an adapter without the key generates the committed output" {
+  make_tree
+  gen --adapter opencode
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  diff -r "$ROOT/adapters/opencode" "$TREE/adapters/opencode"
+}
+
+@test "args_note G2: the note sits once between the frontmatter and an unchanged body" {
+  make_tree
+  gen --adapter codex
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  local f="$TREE/adapters/codex/prp-plan/SKILL.md" end
+  [ "$(head -1 "$f")" = "---" ]
+  end=$(awk 'NR > 1 && $0 == "---" {print NR; exit}' "$f")
+  [ -n "$end" ]
+  [ -z "$(sed -n "$((end + 1))p" "$f")" ]
+  [[ "$(sed -n "$((end + 2))p" "$f")" == '> **Arguments:**'* ]]
+  [ -z "$(sed -n "$((end + 3))p" "$f")" ]
+  [ -n "$(sed -n "$((end + 4))p" "$f")" ]
+  [ "$(grep -c 'this tool does not fill in' "$f")" -eq 1 ]
+  cp "$f" "$BATS_TEST_TMPDIR/with-note"
+  sed -i '/^ *args_note:/d' "$TREE/adapters.yml"
+  gen --adapter codex
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  # Dropping the note line and the blank line after it gives the note-free file back.
+  awk 'index($0, "> **Arguments:**") == 1 {getline; next} 1' "$BATS_TEST_TMPDIR/with-note" | cmp - "$f"
+}
+
+@test "args_note G3: a non-string note fails at config load, nothing written" {
+  local value type n=0
+  for value in '[a]:list' '7:int' 'null:NoneType'; do
+    type=${value##*:}
+    n=$((n + 1))
+    make_tree "g3-$n"
+    assert_note_rejected "${value%:*}" "Error: adapters.yml adapter 'codex' key 'args_note' must be str, got $type"
+  done
+}
+
+@test "args_note G4: a blank note fails at config load, nothing written" {
+  local value n=0
+  for value in '""' '"   "'; do
+    n=$((n + 1))
+    make_tree "g4-$n"
+    assert_note_rejected "$value" "Error: adapters.yml adapter 'codex' key 'args_note' must not be blank"
+  done
+}
+
+@test "args_note G5: a note on a toml adapter fails at config load, nothing written" {
+  make_tree
+  sed -i 's/^\(    format: toml\)$/\1\n    args_note: "probe"/' "$TREE/adapters.yml"
+  grep -q 'args_note: "probe"' "$TREE/adapters.yml" || { echo "mutation did not take" >&2; return 1; }
+  gen
+  [ "$rc" -eq 1 ] || { echo "expected exit 1, got $rc" >&2; return 1; }
+  grep -Fx "Error: adapters.yml adapter 'gemini' key 'args_note' is supported for md adapters only" <<< "$err"
+  [ ! -e "$TREE/adapters" ]
+}
+
+@test "args_note G6: placeholder-like text in the note is emitted verbatim" {
+  make_tree
+  set_codex_note '"probe {ARGS} and {TOOL}:plan and {TOOL} end"'
+  gen --adapter codex
+  [ "$rc" -eq 0 ] || { echo "generator failed: $err" >&2; return 1; }
+  grep -qFx 'probe {ARGS} and {TOOL}:plan and {TOOL} end' "$TREE/adapters/codex/prp-plan/SKILL.md"
 }

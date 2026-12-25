@@ -35,11 +35,10 @@ yml_adapter_count() { yml_eval "len(c['adapters'])"; }
     [ "$(ls "$FRAMEWORK_DIR/adapters/claude-code"/prp-*.md | wc -l)" -eq "$(yml_core_count)" ]
 }
 
-@test "codex/opencode/gemini/antigravity each carry every adapters.yml command" {
+@test "codex/opencode/gemini each carry every adapters.yml command" {
     N=$(yml_cmd_count)
     [ "$(ls -d "$FRAMEWORK_DIR/adapters/codex"/prp-*/ | wc -l)" -eq "$N" ]
     [ "$(ls "$FRAMEWORK_DIR/adapters/opencode"/*.md | wc -l)" -eq "$N" ]
-    [ "$(ls "$FRAMEWORK_DIR/adapters/antigravity"/prp-*.md | wc -l)" -eq "$N" ]
     [ "$(ls "$FRAMEWORK_DIR/adapters/gemini"/*.toml | wc -l)" -eq "$N" ]
 }
 
@@ -64,8 +63,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 @test "all non-CC adapters have review-agents and feature-review-agents commands" {
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/opencode/review-agents.md"
     grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/opencode/feature-review-agents.md"
-    grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/antigravity/prp-review-agents.md"
-    grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/antigravity/prp-feature-review-agents.md"
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/gemini/review-agents.toml"
     grep -qxF "# $FEATURE_REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/gemini/feature-review-agents.toml"
     grep -qxF "# $REVIEW_AGENTS_TITLE" "$FRAMEWORK_DIR/adapters/thclaws/prp-review-agents/SKILL.md"
@@ -101,18 +98,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     [ -f "$FRAMEWORK_DIR/adapters/gemini/run-all.toml" ]
 }
 
-@test "antigravity has all 9 core commands" {
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-prd.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-design.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-plan.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-commit.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-pr.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-review.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-review-fix.md" ]
-    [ -f "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md" ]
-}
-
 @test "generic AGENTS.md exists" {
     [ -f "$FRAMEWORK_DIR/adapters/generic/AGENTS.md" ]
 }
@@ -140,7 +125,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "coverage" "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md"
     grep -qi "coverage" "$FRAMEWORK_DIR/adapters/opencode/implement.md"
     grep -qi "coverage" "$FRAMEWORK_DIR/adapters/gemini/implement.toml"
-    grep -qi "coverage" "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md"
     grep -qi "coverage" "$FRAMEWORK_DIR/prompts/implement.md"
 }
 
@@ -149,7 +133,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -q "\-\-resume" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -q "\-\-resume" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -q "\-\-resume" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -q "\-\-resume" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -q "\-\-resume" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -158,7 +141,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -q "\-\-fix-severity" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -q "\-\-fix-severity" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -q "\-\-fix-severity" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -q "\-\-fix-severity" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -q "\-\-fix-severity" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -167,7 +149,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "state" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -qi "state" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -qi "state" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -qi "state" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -qi "state" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -176,7 +157,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "pr-context\|review.context\|review context" "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md"
     grep -qi "pr-context\|review.context\|review context" "$FRAMEWORK_DIR/adapters/opencode/implement.md"
     grep -qi "pr-context\|review.context\|review context" "$FRAMEWORK_DIR/adapters/gemini/implement.toml"
-    grep -qi "pr-context\|review.context\|review context" "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md"
     grep -qi "pr-context\|review.context\|review context" "$FRAMEWORK_DIR/prompts/implement.md"
 }
 
@@ -188,7 +168,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "Technical Design" "$FRAMEWORK_DIR/adapters/codex/prp-plan/SKILL.md"
     grep -qi "Technical Design" "$FRAMEWORK_DIR/adapters/opencode/plan.md"
     grep -qi "Technical Design" "$FRAMEWORK_DIR/adapters/gemini/plan.toml"
-    grep -qi "Technical Design" "$FRAMEWORK_DIR/adapters/antigravity/prp-plan.md"
     grep -qi "Technical Design" "$FRAMEWORK_DIR/prompts/plan.md"
 }
 
@@ -197,7 +176,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "TDD\|test first\|Write Test First\|RED.*GREEN" "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md"
     grep -qi "TDD\|test first\|Write test first\|RED.*GREEN" "$FRAMEWORK_DIR/adapters/opencode/implement.md"
     grep -qi "TDD\|test first\|Write test first\|RED.*GREEN" "$FRAMEWORK_DIR/adapters/gemini/implement.toml"
-    grep -qi "TDD\|test first\|Write test first\|RED.*GREEN" "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md"
     grep -qi "TDD\|test first\|Write Test First\|RED.*GREEN" "$FRAMEWORK_DIR/prompts/implement.md"
 }
 
@@ -206,7 +184,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "security check\|SAST\|hardcoded secret" "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md"
     grep -qi "security check\|SAST\|hardcoded secret" "$FRAMEWORK_DIR/adapters/opencode/implement.md"
     grep -qi "security check\|SAST\|hardcoded secret" "$FRAMEWORK_DIR/adapters/gemini/implement.toml"
-    grep -qi "security check\|SAST\|hardcoded secret" "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md"
     grep -qi "security check\|SAST\|hardcoded secret" "$FRAMEWORK_DIR/prompts/implement.md"
 }
 
@@ -215,7 +192,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "Backward Compatibility" "$FRAMEWORK_DIR/adapters/codex/prp-prd/SKILL.md"
     grep -qi "Backward Compatibility" "$FRAMEWORK_DIR/adapters/opencode/prd.md"
     grep -qi "Backward Compatibility" "$FRAMEWORK_DIR/adapters/gemini/prd.toml"
-    grep -qi "Backward Compatibility" "$FRAMEWORK_DIR/adapters/antigravity/prp-prd.md"
     grep -qi "Backward Compatibility" "$FRAMEWORK_DIR/prompts/prd.md"
 }
 
@@ -224,7 +200,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "pre-commit\|PRE-COMMIT\|Phase 0\|quality check" "$FRAMEWORK_DIR/adapters/codex/prp-commit/SKILL.md"
     grep -qi "pre-commit\|PRE-COMMIT\|Phase 0\|quality check" "$FRAMEWORK_DIR/adapters/opencode/commit.md"
     grep -qi "pre-commit\|PRE-COMMIT\|Phase 0\|quality check" "$FRAMEWORK_DIR/adapters/gemini/commit.toml"
-    grep -qi "pre-commit\|PRE-COMMIT\|Phase 0\|quality check" "$FRAMEWORK_DIR/adapters/antigravity/prp-commit.md"
     grep -qi "pre-commit\|PRE-COMMIT\|Phase 0\|quality check" "$FRAMEWORK_DIR/prompts/commit.md"
 }
 
@@ -236,7 +211,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -q "\-\-no-interact" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -q "\-\-no-interact" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -q "\-\-no-interact" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -q "\-\-no-interact" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -q "\-\-no-interact" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -248,7 +222,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -q "\-\-severity" "$FRAMEWORK_DIR/adapters/codex/prp-review-fix/SKILL.md"
     grep -q "\-\-severity" "$FRAMEWORK_DIR/adapters/opencode/review-fix.md"
     grep -q "\-\-severity" "$FRAMEWORK_DIR/adapters/gemini/review-fix.toml"
-    grep -q "\-\-severity" "$FRAMEWORK_DIR/adapters/antigravity/prp-review-fix.md"
     grep -q "\-\-severity" "$FRAMEWORK_DIR/prompts/review-fix.md"
 }
 
@@ -260,7 +233,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/codex/prp-review/SKILL.md"
     grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/opencode/review.md"
     grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/gemini/review.toml"
-    grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/adapters/antigravity/prp-review.md"
     grep -qi "pr-context\|context.*detect" "$FRAMEWORK_DIR/prompts/review.md"
 }
 
@@ -272,7 +244,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/codex/"
     refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/opencode/"
     refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/gemini/"
-    refute_match -rF -- ".ai-workflows/" "$FRAMEWORK_DIR/adapters/antigravity/"
 }
 
 # ─────────────────────────────────────────────
@@ -283,14 +254,12 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/codex/prp-review/SKILL.md"
     grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/opencode/review.md"
     grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/gemini/review.toml"
-    grep -qi "report\*\|report.*md" "$FRAMEWORK_DIR/adapters/antigravity/prp-review.md"
 }
 
 @test "all run-all files pass --context to review" {
     grep -qi "context" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -qi "context" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -qi "context" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -qi "context" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -qi "context" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -302,7 +271,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "Success Criteria" "$FRAMEWORK_DIR/adapters/codex/prp-commit/SKILL.md"
     grep -qi "Success Criteria" "$FRAMEWORK_DIR/adapters/opencode/commit.md"
     grep -qi "Success Criteria" "$FRAMEWORK_DIR/adapters/gemini/commit.toml"
-    grep -qi "Success Criteria" "$FRAMEWORK_DIR/adapters/antigravity/prp-commit.md"
     grep -qi "Success Criteria" "$FRAMEWORK_DIR/prompts/commit.md"
 }
 
@@ -311,7 +279,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "Edge Case" "$FRAMEWORK_DIR/adapters/codex/prp-commit/SKILL.md"
     grep -qi "Edge Case" "$FRAMEWORK_DIR/adapters/opencode/commit.md"
     grep -qi "Edge Case" "$FRAMEWORK_DIR/adapters/gemini/commit.toml"
-    grep -qi "Edge Case" "$FRAMEWORK_DIR/adapters/antigravity/prp-commit.md"
     grep -qi "Edge Case" "$FRAMEWORK_DIR/prompts/commit.md"
 }
 
@@ -324,7 +291,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    refute_match -F -- '--plan-path' "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
 }
 
 # ─────────────────────────────────────────────
@@ -336,7 +302,6 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
     grep -qi "TRANSITION\|proceed.*Step 5\|immediately proceed\|IGNORE.*suggestion" "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
     grep -qi "TRANSITION\|proceed.*Step 5\|immediately proceed\|IGNORE.*suggestion" "$FRAMEWORK_DIR/adapters/opencode/run-all.md"
     grep -qi "TRANSITION\|proceed.*Step 5\|immediately proceed\|IGNORE.*suggestion" "$FRAMEWORK_DIR/adapters/gemini/run-all.toml"
-    grep -qi "TRANSITION\|proceed.*Step 5\|immediately proceed\|IGNORE.*suggestion" "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md"
     grep -qi "TRANSITION\|proceed.*Step 5\|immediately proceed" "$FRAMEWORK_DIR/prompts/run-all.md"
 }
 
@@ -344,14 +309,13 @@ FEATURE_REVIEW_AGENTS_TITLE="Feature Review Agents — Parallel Multi-Agent Feat
 # 13. v2.1.0 Content Parity — Phase Checkpoints
 # ─────────────────────────────────────────────
 
-# Helper: check section exists in all 6 locations (5 adapters + prompts)
+# Helper: check section exists in all 5 locations (4 adapters + prompts)
 check_all_6() {
     local pattern="$1" cmd="$2"
     grep -qi "$pattern" "$FRAMEWORK_DIR/adapters/claude-code/prp-${cmd}.md" || { echo "FAIL: claude-code/prp-${cmd}.md missing '${pattern}'"; return 1; }
     grep -qi "$pattern" "$FRAMEWORK_DIR/adapters/codex/prp-${cmd}/SKILL.md" || { echo "FAIL: codex/prp-${cmd}/SKILL.md missing '${pattern}'"; return 1; }
     grep -qi "$pattern" "$FRAMEWORK_DIR/adapters/opencode/${cmd}.md" || { echo "FAIL: opencode/${cmd}.md missing '${pattern}'"; return 1; }
     grep -qi "$pattern" "$FRAMEWORK_DIR/adapters/gemini/${cmd}.toml" || { echo "FAIL: gemini/${cmd}.toml missing '${pattern}'"; return 1; }
-    grep -qi "$pattern" "$FRAMEWORK_DIR/adapters/antigravity/prp-${cmd}.md" || { echo "FAIL: antigravity/prp-${cmd}.md missing '${pattern}'"; return 1; }
     grep -qi "$pattern" "$FRAMEWORK_DIR/prompts/${cmd}.md" || { echo "FAIL: prompts/${cmd}.md missing '${pattern}'"; return 1; }
 }
 
@@ -430,7 +394,6 @@ check_all_6() {
     for cmd in review implement review-fix pr commit cleanup run-all plan; do
         refute_match -F -- '-codex' "$FRAMEWORK_DIR/prompts/${cmd}.md"
         refute_match -F -- '-opencode' "$FRAMEWORK_DIR/prompts/${cmd}.md"
-        refute_match -F -- '-antigravity' "$FRAMEWORK_DIR/prompts/${cmd}.md"
         refute_match -F -- '-gemini' "$FRAMEWORK_DIR/prompts/${cmd}.md"
     done
 }
@@ -505,10 +468,6 @@ check_all_6() {
 
 @test "opencode review uses -opencode suffix" {
     grep -q "\-opencode" "$FRAMEWORK_DIR/adapters/opencode/review.md"
-}
-
-@test "antigravity review uses -antigravity suffix" {
-    grep -q "\-antigravity" "$FRAMEWORK_DIR/adapters/antigravity/prp-review.md"
 }
 
 @test "gemini review uses -gemini suffix" {
@@ -621,8 +580,29 @@ print(len(c['adapters']) * len(c['commands']))
     grep -q '/prp-core:prp-' "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md"
 }
 
-@test "codex uses \$prp- tool prefix" {
-    grep -q '\$prp-' "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
+@test "shared skills refer to commands by plain skill name" {
+    # A few prompts name Claude Code's own /prp-core: and /prp- commands literally; only what the
+    # generator writes for {TOOL}:cmd is checked here.
+    refute_match -rF -- '$prp-' "$FRAMEWORK_DIR/adapters/codex/"
+    diff <(grep -hF '`/prp-' "$FRAMEWORK_DIR"/prompts/*.md | sort) \
+         <(grep -rhF '`/prp-' "$FRAMEWORK_DIR/adapters/codex" | sort)
+    grep -q 'prp-review' "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md"
+}
+
+@test "no antigravity adapter remains" {
+    [ ! -e "$FRAMEWORK_DIR/adapters/antigravity" ]
+    refute_match -E -- '^  antigravity:' "$FRAMEWORK_DIR/adapters.yml"
+}
+
+@test "shared skills keep the \$ARGUMENTS token and explain it" {
+    local f n=0
+    for f in "$FRAMEWORK_DIR"/adapters/codex/prp-*/SKILL.md; do
+        n=$((n + 1))
+        [ "$(grep -c 'this tool does not fill in `\$ARGUMENTS`' "$f")" -eq 1 ] \
+            || { echo "note not exactly once in $f" >&2; return 1; }
+    done
+    [ "$n" -eq "$(yml_cmd_count)" ]
+    grep -qx 'cat \$ARGUMENTS' "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md"
 }
 
 @test "opencode uses /prp: tool prefix" {
@@ -710,7 +690,7 @@ with open('$f', 'rb') as fh:
 }
 
 @test "all adapters have monorepo detection in plan" {
-    for adapter in claude-code codex opencode antigravity; do
+    for adapter in claude-code codex opencode; do
         case "$adapter" in
             codex) file="$FRAMEWORK_DIR/adapters/$adapter/prp-plan/SKILL.md" ;;
             opencode) file="$FRAMEWORK_DIR/adapters/$adapter/plan.md" ;;
@@ -725,7 +705,7 @@ with open('$f', 'rb') as fh:
 }
 
 @test "all adapters have monorepo detection in implement" {
-    for adapter in claude-code codex opencode antigravity; do
+    for adapter in claude-code codex opencode; do
         case "$adapter" in
             codex) file="$FRAMEWORK_DIR/adapters/$adapter/prp-implement/SKILL.md" ;;
             opencode) file="$FRAMEWORK_DIR/adapters/$adapter/implement.md" ;;
@@ -756,7 +736,6 @@ with open('$f', 'rb') as fh:
 @test "all plan files carry Phase 4.1 and all run-all files handle blocked-design" {
     for f in \
         "$FRAMEWORK_DIR/prompts/plan.md" \
-        "$FRAMEWORK_DIR/adapters/antigravity/prp-plan.md" \
         "$FRAMEWORK_DIR/adapters/claude-code/prp-plan.md" \
         "$FRAMEWORK_DIR/adapters/codex/prp-plan/SKILL.md" \
         "$FRAMEWORK_DIR/adapters/gemini/plan.toml" \
@@ -767,7 +746,6 @@ with open('$f', 'rb') as fh:
     done
     for f in \
         "$FRAMEWORK_DIR/prompts/run-all.md" \
-        "$FRAMEWORK_DIR/adapters/antigravity/prp-run-all.md" \
         "$FRAMEWORK_DIR/adapters/claude-code/prp-run-all.md" \
         "$FRAMEWORK_DIR/adapters/codex/prp-run-all/SKILL.md" \
         "$FRAMEWORK_DIR/adapters/gemini/run-all.toml" \
@@ -780,12 +758,11 @@ with open('$f', 'rb') as fh:
 
 @test "all implement adapters refuse blocked-design plans" {
     count=$(grep -rl "STOPPED: blocked-design" \
-        "$FRAMEWORK_DIR/adapters/antigravity/prp-implement.md" \
         "$FRAMEWORK_DIR/adapters/claude-code/prp-implement.md" \
         "$FRAMEWORK_DIR/adapters/codex/prp-implement/SKILL.md" \
         "$FRAMEWORK_DIR/adapters/gemini/implement.toml" \
         "$FRAMEWORK_DIR/adapters/opencode/implement.md" \
         "$FRAMEWORK_DIR/adapters/thclaws/prp-implement/SKILL.md" 2>/dev/null | wc -l)
-    [ "$count" -eq 6 ]
+    [ "$count" -eq 5 ]
 }
 

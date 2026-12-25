@@ -917,7 +917,6 @@ p3_all() {
     root="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
     printf '%s\n' \
         "$root/prompts/$n.md" \
-        "$root/adapters/antigravity/prp-$n.md" \
         "$root/adapters/claude-code/prp-$n.md" \
         "$root/adapters/codex/prp-$n/SKILL.md" \
         "$root/adapters/gemini/$n.toml" \
@@ -925,7 +924,7 @@ p3_all() {
         "$root/adapters/thclaws/prp-$n/SKILL.md"
 }
 
-# p3_pin <prompt-name> <fixed string>: present in the prompt and all 6 adapters
+# p3_pin <prompt-name> <fixed string>: present in the prompt and all 5 adapters
 p3_pin() {
     local n="$1" s="$2" f
     while IFS= read -r f; do
@@ -1086,7 +1085,7 @@ p3_pin() {
 }
 
 # pf#433: harnesses that ignore tools: still get the instruction proven on clienta#2432 — once in
-# each of the three core dispatch prompts (and in no other block), in the prompt and all 6 adapters.
+# each of the three core dispatch prompts (and in no other block), in the prompt and all 5 adapters.
 @test "pf#433: every core dispatch prompt forbids the task tools and requires the report as final message" {
     local f text got
     local s='Do NOT call set_task_goal, task_phase, update_task_ac or done. End your turn by writing the COMPLETE structured report as your final assistant message; a one-line summary is not a report.'
@@ -1183,7 +1182,7 @@ one_block() {
     [ -f "$repo/adapters.yml" ] || { echo "adapters.yml missing" >&2; failed=1; }
     for n in landing demo pitch competitor intent flow prompt-eng voice-ux integration; do
         ! grep -qE "^  $n:" "$repo/adapters.yml" || { echo "adapters.yml still declares $n" >&2; failed=1; }
-        for p in "prompts/$n.md" "adapters/claude-code/prp-$n.md" "adapters/antigravity/prp-$n.md" \
+        for p in "prompts/$n.md" "adapters/claude-code/prp-$n.md" \
             "adapters/codex/prp-$n" "adapters/thclaws/prp-$n" "adapters/gemini/$n.toml" "adapters/opencode/$n.md"; do
             [ ! -e "$repo/$p" ] || { echo "still present: $p" >&2; failed=1; }
         done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-devops#1467 PR2: Phase 2.0c is retired. Review is static-only. In the prompt and its 6 adapters,
+# agent-devops#1467 PR2: Phase 2.0c is retired. Review is static-only. In the prompt and its 5 adapters,
 # 2.0c is one constant fence that prints a fixed disabled line. It takes no placeholder, so no flag text
 # (raw or normalized) reaches shell source, and it names no scripts/review/interrogate/ path.
 # Executable checks run each file's 2.0c fence under /bin/bash in a scratch dir. PATH holds only logging
@@ -13,8 +13,7 @@ ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 load ../helpers/refute-match
 source "$ROOT/tests/helpers/fence.bash"
 
-EXPECTED_FILES="adapters/antigravity/prp-review-agents.md
-adapters/claude-code/prp-review-agents.md
+EXPECTED_FILES="adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
 adapters/opencode/review-agents.md
@@ -92,7 +91,7 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
   done
 }
 
-@test 'S2 the retired 2.0c heading is in exactly the 7 files, once, after the round-file write and before 2.0a' {
+@test 'S2 the retired 2.0c heading is in exactly the 6 files, once, after the round-file write and before 2.0a' {
   got=$(cd "$ROOT" && grep -rlF "$HEADING" prompts adapters | sort)
   [ "$got" = "$EXPECTED_FILES" ] || { echo "got: $got" >&2; return 1; }
   refute_match -rF '### 2.0c Advisory Interrogate' "$ROOT/prompts" "$ROOT/adapters" || { echo "old heading is back" >&2; return 1; }

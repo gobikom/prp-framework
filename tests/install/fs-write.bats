@@ -6,7 +6,7 @@ setup() {
     project="$BATS_TEST_TMPDIR/project"
     dead="$BATS_TEST_TMPDIR/missing/target"
     mkdir -p "$project" "$BATS_TEST_TMPDIR/home"
-    export HOME="$BATS_TEST_TMPDIR/home"   # no host codex plugin cache: Codex skills always install
+    export HOME="$BATS_TEST_TMPDIR/home"   # no host codex plugin cache: shared skills always install
     version=$(grep -oP '## \[\K[0-9]+\.[0-9]+\.[0-9]+' "$framework/CHANGELOG.md" | head -1)
 }
 
@@ -40,8 +40,8 @@ assert_ledger() {
     run install_prp
     [ "$status" -eq 0 ]
     [[ "$output" != *'not installed'* ]]
-    for d in .claude/agents .claude/skills .claude-plugin .codex/skills .opencode/commands \
-             .gemini/commands .agents/workflows .thclaws/skills scripts .prp-output/prds/drafts \
+    for d in .claude/agents .claude/skills .claude-plugin .agents/skills .opencode/commands \
+             .gemini/commands .thclaws/skills scripts .prp-output/prds/drafts \
              .prp-output/plans/completed .prp-output/issues/completed .prp/scripts; do
         [ -d "$project/$d" ] || return 1
         [ ! -L "$project/$d" ] || return 1
@@ -84,18 +84,18 @@ assert_ledger() {
 }
 
 @test "B3-mk a dangling dir link is named and never mkdir'ed through" {
-    mkdir -p "$project/.codex"; ln -s "$dead" "$project/.codex/skills"
+    mkdir -p "$project/.agents"; ln -s "$dead" "$project/.agents/skills"
     run install_prp
-    assert_ledger "$project/.codex/skills"
-    [[ "$output" == *"$project/.codex/skills: dangling symlink → $dead — Codex skills not installed"* ]]
-    [ "$(readlink "$project/.codex/skills")" = "$dead" ]
+    assert_ledger "$project/.agents/skills"
+    [[ "$output" == *"$project/.agents/skills: dangling symlink → $dead — shared skills not installed"* ]]
+    [ "$(readlink "$project/.agents/skills")" = "$dead" ]
     [ ! -e "$BATS_TEST_TMPDIR/missing" ]
     [ -L "$project/.opencode/commands/prp" ]
 }
 
 @test "B3-mk-all a dangling link at EACH mkdir parent: exit 1, path named, later steps ran, stamp unchanged" {
-    local blocked=(.claude/agents .claude/skills .claude-plugin .codex/skills .opencode/commands
-        .gemini/commands .agents/workflows .thclaws/skills scripts .prp-output/prds/drafts .prp-output/designs
+    local blocked=(.claude/agents .claude/skills .claude-plugin .agents/skills .opencode/commands
+        .gemini/commands .thclaws/skills scripts .prp-output/prds/drafts .prp-output/designs
         .prp-output/plans/completed .prp-output/reports .prp-output/reviews .prp-output/debug
         .prp-output/issues/completed .prp/scripts .claude)
     local p stamp
@@ -323,13 +323,13 @@ assert_content_ledger() {
 }
 
 @test "B14 a destructive directory removal never crosses a parent link that leaves the project" {
-    mkdir -p "$BATS_TEST_TMPDIR/outside/codex/skills/prp-plan"
-    echo keep > "$BATS_TEST_TMPDIR/outside/codex/skills/prp-plan/f"
-    ln -s "$BATS_TEST_TMPDIR/outside/codex" "$project/.codex"
+    mkdir -p "$BATS_TEST_TMPDIR/outside/agents/skills/prp-plan"
+    echo keep > "$BATS_TEST_TMPDIR/outside/agents/skills/prp-plan/f"
+    ln -s "$BATS_TEST_TMPDIR/outside/agents" "$project/.agents"
     run install_prp
-    assert_content_ledger "$project/.codex/skills"
-    [ "$(cat "$BATS_TEST_TMPDIR/outside/codex/skills/prp-plan/f")" = keep ]
-    [[ "$output" == *"$project/.codex/skills: parent resolves outside the project — Codex skills not installed"* ]]
+    assert_content_ledger "$project/.agents/skills"
+    [ "$(cat "$BATS_TEST_TMPDIR/outside/agents/skills/prp-plan/f")" = keep ]
+    [[ "$output" == *"$project/.agents/skills: parent resolves outside the project — shared skills not installed"* ]]
 }
 
 # ---- LINT1: no raw mkdir/rm/ln/cp/mv outside the helpers ---------------------

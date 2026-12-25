@@ -1641,7 +1641,7 @@ REGEX
 @test "B4A3: no standalone jq command in Step C for any adapter" {
   local file rc
   for file in "$ROOT/prompts/review-agents.md" \
-    "$ROOT"/adapters/{antigravity,claude-code}/prp-review-agents.md \
+    "$ROOT"/adapters/claude-code/prp-review-agents.md \
     "$ROOT"/adapters/{codex,thclaws}/prp-review-agents/SKILL.md \
     "$ROOT"/adapters/gemini/review-agents.toml "$ROOT"/adapters/opencode/review-agents.md; do
     fence "$file" '**Step C' > "$WORK/fence.sh"
