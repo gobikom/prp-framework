@@ -993,10 +993,10 @@ p3_pin() {
 }
 
 @test "P3-216: verify.md runs the helper against the checkout map (no head-map export)" {
-    p3_pin verify 'scripts/prp-verify-map.sh validate .prp-verify/feature-map.yaml'
-    p3_pin verify 'scripts/prp-verify-map.sh stale .prp-verify/feature-map.yaml'
-    p3_pin verify 'scripts/prp-verify-map.sh sync .prp-verify/feature-map.yaml <id> --write'
-    p3_pin verify 'scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
+    p3_pin verify '.prp/scripts/prp-verify-map.sh validate .prp-verify/feature-map.yaml'
+    p3_pin verify '.prp/scripts/prp-verify-map.sh stale .prp-verify/feature-map.yaml'
+    p3_pin verify '.prp/scripts/prp-verify-map.sh sync .prp-verify/feature-map.yaml <id> --write'
+    p3_pin verify '.prp/scripts/prp-verify-map.sh run .prp-verify/feature-map.yaml <id>'
     local f
     while IFS= read -r f; do
         refute_match -E -- 'HEAD_MAP|git show .*feature-map' "$f"
@@ -1005,10 +1005,10 @@ p3_pin() {
 
 @test "P3-216: verify.md and qa.md write AC text with the file-write tool (no heredoc) and read it back for match" {
     p3_pin verify 'with your own file-write tool (no shell, no heredoc for AC text)'
-    p3_pin verify 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    p3_pin verify '.prp/scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
     p3_pin verify 'rm -f "$AC_FILE"'
     p3_pin qa 'written with your own file-write tool (no shell, no heredoc for AC text)'
-    p3_pin qa 'scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
+    p3_pin qa '.prp/scripts/prp-verify-map.sh match .prp-verify/feature-map.yaml "$(cat "$AC_FILE")"'
     local n f
     for n in verify qa; do
         while IFS= read -r f; do
@@ -1104,4 +1104,34 @@ p3_pin() {
         [ "$got" = "code-reviewer=1 security-reviewer=1 silent-failure-hunter=1 " ] \
             || { echo "$f: sentence placement is '$got'" >&2; return 1; }
     done < <(p3_all review-agents)
+}
+
+@test "#454: fences pair by length in issue-investigate.md and issue-fix.md" {
+    local f
+    for f in issue-investigate issue-fix; do
+        # len[] is the stack of open fence lengths, d its depth
+        awk '
+            /^```/ {
+                match($0, /^`+/); n = RLENGTH
+                bare = ($0 ~ /^`+[[:space:]]*$/)
+                if (bare && d && len[d] == n) { d--; next }    # closes the open block
+                # a nested fence must be shorter than the block around it
+                if (d && n >= len[d]) { print "mispaired fence at line " NR; bad = 1; exit }
+                len[++d] = n
+            }
+            END { if (d && !bad) { print d " block(s) left open"; bad = 1 } exit bad }
+        ' "$PROMPTS_DIR/$f.md" || { echo "in $f.md" >&2; return 1; }
+    done
+}
+
+@test "#454: the failure comment qa posts carries the verdict string done searches for" {
+    local body
+    # body = the heredoc qa writes to the comment file
+    body="$(awk -v start="cat > /tmp/qa-comment-\${RUN_ID}.md << 'EOF'" '
+        f && /^EOF$/ { exit }
+        f { print }
+        $0 == start { f = 1 }
+    ' "$PROMPTS_DIR/qa.md")"
+    grep -qF 'QA FAILED' <<< "$body" || { echo "qa.md failure comment lacks QA FAILED" >&2; return 1; }
+    grep -qF 'Contains `QA FAILED`' "$PROMPTS_DIR/done.md" || { echo "done.md no longer searches QA FAILED" >&2; return 1; }
 }
