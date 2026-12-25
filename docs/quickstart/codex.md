@@ -1,6 +1,6 @@
 # Quick Start: PRP Framework with Codex
 
-Codex adapter ใช้ skills system -- commands ทั้งหมดอยู่ใน `.codex/skills/prp-*/SKILL.md` และเรียกผ่าน `$prp-{command}` syntax
+Codex adapter ใช้ skills system -- commands ทั้งหมดอยู่ใน `.agents/skills/prp-*/SKILL.md` และเรียกผ่าน `$prp-{command}` syntax
 
 ## Setup
 
@@ -14,7 +14,7 @@ git clone https://github.com/gobikom/prp-framework .prp
 cd .prp && ./scripts/install.sh && cd ..
 ```
 
-> `install.sh` สร้าง skills ใน `.codex/skills/prp-*/SKILL.md` อัตโนมัติ
+> `install.sh` สร้าง skills ใน `.agents/skills/prp-*/SKILL.md` อัตโนมัติ
 
 ## Command Format
 
@@ -94,7 +94,7 @@ $prp-review-fix 25
 
 ## Codex-Specific Notes
 
-- **Skills Storage** -- commands อยู่ใน `.codex/skills/prp-*/SKILL.md`
+- **Skills Storage** -- commands อยู่ใน `.agents/skills/prp-*/SKILL.md`
 - **Sequential Execution** -- ไม่มี parallel agents (ต่างจาก Claude Code)
 - **Multi-Pass Review** -- ใช้ `$prp-review` (11 passes, feature-equivalent กับ `review-agents`) แทน multi-agent dispatch
 - **No Feature Review Agents** -- ใช้ `$prp-feature-review` (single pass)
@@ -105,21 +105,21 @@ $prp-review-fix 25
 
 | Feature | Claude Code | Codex |
 |---------|------------|-------|
-| Commands | 17 | 15 |
+| Commands | 21 | 21 |
 | Review architecture | Multi-agent (dispatch via Task tool) | Multi-pass (sequential, same quality) |
 | Command format | `/prp-core:command` | `$prp-command` |
-| Storage | `.claude/commands/` | `.codex/skills/` |
+| Storage | `.claude/commands/` | `.agents/skills/` |
 | Namespaces | 3 (core, mkt, bot) | 1 (prp) |
 
 ## Cross-Adapter Comparison
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | 19 | `.claude/commands/` |
-| **Codex** | **`SKILL.md`** | **`$prp-cmd`** | **17** | **`.codex/skills/`** |
-| OpenCode | `.md` | `/prp:cmd` | 17 | `.opencode/commands/prp/` |
-| Gemini | `.toml` | `/prp:cmd` | 17 | `.gemini/commands/prp/` |
-| Antigravity | `.md` | `/prp-cmd` | 17 | `.agents/workflows/prp/` |
+| Claude Code | `.md` | `/prp-core:cmd` | 21 | `.claude/commands/` |
+| **Codex** | **`SKILL.md`** | **`$prp-cmd`** | **21** | **`.agents/skills/`** |
+| OpenCode | `.md` | `/prp:cmd` | 21 | `.opencode/commands/prp/` |
+| Gemini | `.toml` | `/prp:cmd` | 21 | `.gemini/commands/prp/` |
+| Antigravity | `SKILL.md` | `prp-cmd` | 21 | `.agents/skills/` |
 
 ## Tips
 

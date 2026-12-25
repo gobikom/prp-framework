@@ -4,6 +4,9 @@ description: "Post-merge cleanup — verify PR merged, archive artifacts, delete
 metadata:
   short-description: Post-merge cleanup
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -380,11 +383,11 @@ Tip: To see all branches: git branch -a
 ## Usage Examples
 
 ```
-$prp-cleanup                           # Current branch
-$prp-cleanup feat/auth                 # Specific branch
-$prp-cleanup --all                     # All merged branches
-$prp-cleanup --all --dry-run           # Preview batch cleanup
-$prp-cleanup feat/login --dry-run      # Preview single branch
+prp-cleanup                           # Current branch
+prp-cleanup feat/auth                 # Specific branch
+prp-cleanup --all                     # All merged branches
+prp-cleanup --all --dry-run           # Preview batch cleanup
+prp-cleanup feat/login --dry-run      # Preview single branch
 ```
 
 ---

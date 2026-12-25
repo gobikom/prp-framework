@@ -5,7 +5,7 @@
 # exercises the claude-code default. This file is the harness that actually
 # EXECUTES the full l2-comments.bats suite once per EXPECTED_FILES entry, via a
 # nested bats invocation -- so round-cap/pass-budget/FATAL-guard behaviour is
-# genuinely run against every one of the 7 files, not merely grepped.
+# genuinely run against every one of the 6 files, not merely grepped.
 #
 # Nested bats works on this host; BATS_* env vars are cleared before the
 # nested call so the inner run doesn't inherit the outer run's test-numbering
@@ -18,7 +18,6 @@ source "$ROOT/tests/helpers/fence.bash"
 
 EXPECTED_FILES="
 prompts/review-agents.md
-adapters/antigravity/prp-review-agents.md
 adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
@@ -26,11 +25,10 @@ adapters/opencode/review-agents.md
 adapters/thclaws/prp-review-agents/SKILL.md
 "
 
-# The 7 files this matrix actually exercises below, as a plain string -- the
+# The 6 files this matrix actually exercises below, as a plain string -- the
 # set-equality test asserts this equals EXPECTED_FILES, so a renamed/added/
 # removed adapter fails loudly instead of silently skipping coverage.
 MATRIX_FILES="prompts/review-agents.md
-adapters/antigravity/prp-review-agents.md
 adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
@@ -67,10 +65,6 @@ run_matrix() {
   run_matrix "prompts/review-agents.md"
 }
 
-@test "l2-comments.bats passes in full against adapters/antigravity/prp-review-agents.md" {
-  run_matrix "adapters/antigravity/prp-review-agents.md"
-}
-
 @test "l2-comments.bats passes in full against adapters/claude-code/prp-review-agents.md" {
   run_matrix "adapters/claude-code/prp-review-agents.md"
 }
@@ -96,7 +90,7 @@ run_matrix() {
        <(printf '%s\n' "$MATRIX_FILES" | sort)
 }
 
-@test "Phase 2.0 / Step A / Step C / pass-deadline fences are byte-identical across all 7 files" {
+@test "Phase 2.0 / Step A / Step C / pass-deadline fences are byte-identical across all 6 files" {
   local sections=("### 2.0 Capture the Reviewed Head" "**Step A" "**Step C" "### 2.2.0 Pass Budget")
   local section f cur prev prev_file
   for section in "${sections[@]}"; do

@@ -4,7 +4,7 @@
 # (pass timebox) and 2.2 (round cap) came back as STATELESS scripts (scripts/review/
 # pass-budget.sh, round-guard.sh; plan 151-timebox-round-cap): the ledger / run-state / completion-
 # proof machinery of the scope-cut attempt (#152 -> #154) must still not exist in any file, and the
-# script references must be present in the prompt and all six adapters.
+# script references must be present in the prompt and all five adapters.
 #
 # Invariant (round-8 re-plan): every test here FAILS whenever the property it
 # names does not hold — including when an input file is missing, unreadable,
@@ -26,12 +26,11 @@ ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 ADAPTER="$ROOT/adapters/claude-code/prp-review-agents.md"
 source "$ROOT/tests/helpers/fence.bash"   # prompt_text: B31 must count the guard in gemini's TOML-decoded text, not the escaped raw file
 
-# The ONE explicit expected file set: the prompt + all 6 adapters (7 files).
+# The ONE explicit expected file set: the prompt + all 5 adapters (6 files).
 # A moved/renamed/deleted adapter changes this list's membership and fails
 # the set test; every structure check below runs over this FULL list.
 EXPECTED_FILES="
 prompts/review-agents.md
-adapters/antigravity/prp-review-agents.md
 adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
@@ -39,21 +38,19 @@ adapters/opencode/review-agents.md
 adapters/thclaws/prp-review-agents/SKILL.md
 "
 
-# The six adapter paths (EXPECTED_FILES minus the prompt) and the five
+# The five adapter paths (EXPECTED_FILES minus the prompt) and the four
 # non-claude-code adapters, as plain strings — bats' preprocessor accepts
 # multi-line quoted strings (EXPECTED_FILES above) but not multi-line command
 # substitution at top level. The list test below ("the adapter lists ...")
 # asserts set-equality of these lists against EXPECTED_FILES, so adding or
 # removing an adapter fails the tests until every list is updated (round-6
 # Important B: the comment used to claim a cross-check that did not exist).
-ADAPTER_FILES="adapters/antigravity/prp-review-agents.md
-adapters/claude-code/prp-review-agents.md
+ADAPTER_FILES="adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
 adapters/opencode/review-agents.md
 adapters/thclaws/prp-review-agents/SKILL.md"
-OTHER_ADAPTERS="adapters/antigravity/prp-review-agents.md
-adapters/codex/prp-review-agents/SKILL.md
+OTHER_ADAPTERS="adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml
 adapters/opencode/review-agents.md
 adapters/thclaws/prp-review-agents/SKILL.md"
@@ -176,7 +173,7 @@ all_pos() { # <ERE>
 @test "no other-runtime adapter carries the Claude-Code-only blocking kwarg (#151 AC1)" {
   # The kwarg is claude-code-only (adapters.yml: agent_blocking_param); the
   # generator's substitute_placeholders maps {AGENT_BLOCKING_PARAM} to "" for
-  # every other runtime. No dispatch block in the other five adapters may
+  # every other runtime. No dispatch block in the other four adapters may
   # contain run_in_background — their Agent tools would reject the parameter.
   # Round-1 fix 2: neg() — a missing/renamed adapter or a grep error (exit 2)
   # now fails this test; the old `if grep -q` shape treated exit 2 as
@@ -228,20 +225,20 @@ all_pos() { # <ERE>
   }
 }
 
-@test "the expected file set is exactly the prompt plus the 6 adapters, all present and readable" {
+@test "the expected file set is exactly the prompt plus the 5 adapters, all present and readable" {
   n=0
   for f in $EXPECTED_FILES; do
     n=$((n + 1))
     check_file "$ROOT/$f" || return 1
   done
-  # exactly 7 entries — an edited list (added/removed adapter) fails loudly
-  [ "$n" -eq 7 ]
+  # exactly 6 entries — an edited list (added/removed adapter) fails loudly
+  [ "$n" -eq 6 ]
   # and no adapter file of the set was renamed on disk: each expected adapter
   # must exist (check_file above), and no OTHER file may sit at a renamed
   # variant of these paths (e.g. prp-review-agents.md -> review-agents-v2.md
   # in the same dir). The *feature*-review-agents files are a different
   # command's set and are excluded.
-  for d in adapters/antigravity adapters/claude-code adapters/gemini adapters/opencode; do
+  for d in adapters/claude-code adapters/gemini adapters/opencode; do
     extra="$(find "$ROOT/$d" -maxdepth 1 -name '*review-agents*' ! -name '*feature*' -type f | sort)"
     want="$(for f in $EXPECTED_FILES; do case "$f" in "$d"/*) echo "$ROOT/$f";; esac; done | sort)"
     if [ "$extra" != "$want" ]; then
@@ -256,7 +253,7 @@ all_pos() { # <ERE>
   done
 }
 
-@test "the One Wake Per Round section is present in the prompt and all 6 adapters" {
+@test "the One Wake Per Round section is present in the prompt and all 5 adapters" {
   # anchored to the heading, not any mention of the phrase
   all_pos '^## One Wake Per Round'
   pos "$ADAPTER" "Dispatch all passes of the round in ONE message"
@@ -268,7 +265,7 @@ all_pos() { # <ERE>
 
 @test "the One Wake wait text never prescribes a pattern that hides a failed pass" {
   # ANY wait with two or more $-arguments (quoted or unquoted, any variable
-  # names) hides every status but the last — over ALL 7 files. A wait with one
+  # names) hides every status but the last — over ALL 6 files. A wait with one
   # $-argument (the prescribed `wait "$pid1"` form) does not match.
   all_neg 'wait[[:space:]]+[^[:space:]]*\$[^[:space:]]*[[:space:]]+[^[:space:]]*\$'
   # waiting for ALL passes as ONE blocking unit is the prescribed shape
@@ -332,20 +329,20 @@ all_pos() { # <ERE>
   neg "$stepA" 'od -An -N4'
 }
 
-@test "the FATAL guard and its pass-deadline echo line are pinned in the prompt and all 6 adapters, not just claude-code (round-7 Important)" {
+@test "the FATAL guard and its pass-deadline echo line are pinned in the prompt and all 5 adapters, not just claude-code (round-7 Important)" {
   # The executable test above only extracts and runs the guard from the
-  # claude-code adapter — it proves the fix works, but gives the other 6
+  # claude-code adapter — it proves the fix works, but gives the other 5
   # files (which carry the byte-identical block per generate-adapters.py)
   # no regression net at all: any of them could silently lose the FATAL
   # guard or the echo line and CI would stay green. all_pos runs over the
-  # FULL EXPECTED_FILES set (prompt + all 6 adapters), so a future edit
-  # that drops either line from ANY one of the 7 files fails this test.
+  # FULL EXPECTED_FILES set (prompt + all 5 adapters), so a future edit
+  # that drops either line from ANY one of the 6 files fails this test.
   all_pos 'FATAL: cannot mint the pass deadline'
   all_pos 'echo "PASS_DEADLINE=\$PASS_DEADLINE"'
   all_pos 'echo "PRP_DIR=\$PRP_DIR SAVED_HEAD=\$SAVED_HEAD"'   # 2.1.1 prints {PRP_DIR} since #252 PR-B
 }
 
-@test "B31: the tracked-.prp guard line appears exactly 4 times in each of the 7 files (plan v2 drift pin)" {
+@test "B31: the tracked-.prp guard line appears exactly 4 times in each of the 6 files (plan v2 drift pin)" {
   # M8 pins the drop case: deleting the guard at any ONE of the 4 PRP_DIR resolution sites in the prompt (and
   # regenerating, or not) leaves some file at 3 and this goes red. (A fifth site, 2.0c-pre, was retired by
   # agent-devops#1467.) prompt_text decodes gemini's TOML, so the count is over the text an
@@ -360,7 +357,7 @@ all_pos() { # <ERE>
 @test "B33: the tracked-.prp guard precedes the first PRP_DIR script call in every fence (R4 ordering pin)" {
   # R3's Important: at the 2.2.0 site the guard sat AFTER the PASS_DEADLINE mint, so a
   # tracked .prp ran pass-budget.sh once before the FATAL. The count pin (B31) cannot see
-  # ORDER — this walks every ```bash fence of each of the 7 files and fails the moment any
+  # ORDER — this walks every ```bash fence of each of the 6 files and fails the moment any
   # fence runs a $PRP_DIR script before the guard has appeared IN THAT FENCE. M10 pins the
   # R3 order itself: re-fusing the 2.2.0 mint turns this red while B31 stays green.
   local f bad=0
@@ -394,19 +391,19 @@ all_pos() { # <ERE>
     diff <(printf '%s\n' $OTHER_ADAPTERS | sort) <(printf '%s\n' "$expected_others") >&2
     return 1
   }
-  # and exactly 6 / 5 entries
-  [ "$(printf '%s\n' $ADAPTER_FILES | wc -l)" -eq 6 ]
-  [ "$(printf '%s\n' $OTHER_ADAPTERS | wc -l)" -eq 5 ]
+  # and exactly 5 / 4 entries
+  [ "$(printf '%s\n' $ADAPTER_FILES | wc -l)" -eq 5 ]
+  [ "$(printf '%s\n' $OTHER_ADAPTERS | wc -l)" -eq 4 ]
 }
 
-@test "the round-cap and pass-budget scripts are referenced in the prompt and all 6 adapters" {
+@test "the round-cap and pass-budget scripts are referenced in the prompt and all 5 adapters" {
   all_pos "scripts/review/round-guard\\.sh"
   all_pos "scripts/review/pass-budget\\.sh"
   all_pos "ROUND_CAP_ENFORCED"
   all_pos "PASS_TIMEBOXED_PARTIAL"
 }
 
-@test "reviewer dispatches carry the no caller timeout rule in the prompt and all 6 adapters" {
+@test "reviewer dispatches carry the no caller timeout rule in the prompt and all 5 adapters" {
   all_pos "No caller timeout on a reviewer dispatch"
   all_pos "pass budget plus 300 s"
   all_pos "1500 s at the 1200 s default"
@@ -507,7 +504,7 @@ region_equal() {
 }
 
 @test "B11f: every prompt and adapter carries the exact pass-handling region" {
-  [ "$(printf '%s\n' $EXPECTED_FILES | wc -l)" -eq 7 ]
+  [ "$(printf '%s\n' $EXPECTED_FILES | wc -l)" -eq 6 ]
   for f in $EXPECTED_FILES; do
     region_equal "$ROOT/prompts/review-agents.md" "$ROOT/$f" || return 1
   done
@@ -564,12 +561,12 @@ b11_copy() { cp "$ROOT/prompts/review-agents.md" "$BATS_TEST_TMPDIR/p.md"; cp "$
   run region_of "$BATS_TEST_TMPDIR/a.md"; [ "$status" -ne 0 ]
 }
 
-@test "every agent prompt carries the pass budget line, in the prompt and all 6 adapters (round-9 Important)" {
+@test "every agent prompt carries the pass budget line, in the prompt and all 5 adapters (round-9 Important)" {
   # The prior version of this test hardcoded $ADAPTER (claude-code only), the
   # same single-adapter coverage gap round 7 found and fixed for the
   # FATAL-guard/echo-line checks via all_pos. This test checking a DIFFERENT
   # line (the per-agent pass-budget line) reintroduced that exact gap in new
-  # code: a future edit dropping the line from any of the other 6 files would
+  # code: a future edit dropping the line from any of the other 5 files would
   # ship green. Looping EXPECTED_FILES via count() closes it the same way.
   for f in $EXPECTED_FILES; do
     n=$(count "$ROOT/$f" 'Read the PR context file at:') || return 1

@@ -16,7 +16,6 @@ source "$ROOT/tests/helpers/refute-match.bash"
 
 FILES="
 prompts/review-agents.md
-adapters/antigravity/prp-review-agents.md
 adapters/claude-code/prp-review-agents.md
 adapters/codex/prp-review-agents/SKILL.md
 adapters/gemini/review-agents.toml

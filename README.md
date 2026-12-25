@@ -191,15 +191,16 @@ $prp-pr
 ```
 
 ### Google Antigravity
+Antigravity reads the same skills as Codex from `.agents/skills/`. Invoke a skill by its name:
 ```bash
-/prp-prd Add usage metrics
-/prp-design .prp-output/prds/metrics-prd.md
-/prp-plan Add JWT authentication
-/prp-implement plan.md
-/prp-review 25
-/prp-review-fix 25
-/prp-commit
-/prp-pr
+prp-prd Add usage metrics
+prp-design .prp-output/prds/metrics-prd.md
+prp-plan Add JWT authentication
+prp-implement plan.md
+prp-review 25
+prp-review-fix 25
+prp-commit
+prp-pr
 ```
 
 ### Kimi / Other Tools
@@ -240,10 +241,9 @@ prp-framework/
 │   ├── claude-code-agents/     # Claude Code agents (30 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
-│   ├── codex/                  # Codex skills (21 skills)
+│   ├── codex/                  # Skills for Codex and Antigravity (21 skills)
 │   ├── opencode/               # OpenCode commands (21 commands)
 │   ├── gemini/                 # Gemini commands (21 commands)
-│   ├── antigravity/            # Antigravity workflows (21 workflows)
 │   ├── thclaws/                # thClaws skills (21 skills)
 │   └── generic/                # AGENTS.md for Kimi and other AI tools (natural language)
 ├── docs/                       # Documentation

@@ -650,8 +650,30 @@ if _ensure_dir "$PROJECT_DIR/.claude-plugin" "Plugin metadata not installed"; th
     _deliver install_file "$FRAMEWORK_DIR/adapters/claude-code-plugin/marketplace.json" "$PROJECT_DIR/.claude-plugin/marketplace.json" "Plugin metadata"
 fi
 
-# Install Codex (directory structure)
-# Skip if prp-core plugin is already installed — avoids duplicate skills (agent-devops#237)
+# _remove_old_target <path relative to the project> <reason> [dir]: remove one target an earlier
+# install left behind, when it exists. A target whose parent is a symlink, or resolves into the
+# framework's adapters, is kept and named: removing through it could delete files in the framework
+# checkout. _remove_path refuses a parent that resolves outside the project.
+_remove_old_target() {
+    local rel=$1 reason=$2 p parent real adapters_real
+    p="$PROJECT_DIR/$rel"
+    if [ ! -e "$p" ] && [ ! -L "$p" ]; then return 0; fi
+    adapters_real=$(cd -P -- "$FRAMEWORK_DIR/adapters" 2>/dev/null && pwd -P) || adapters_real="$FRAMEWORK_DIR/adapters"
+    parent=$(dirname -- "$p")
+    real=$(cd -P -- "$parent" 2>/dev/null && pwd -P) || real=""
+    if [ -L "$parent" ] || [[ "$real/" == "$adapters_real"/* ]]; then
+        printf '%b  ⚠️  Kept %s: its parent directory is a link — remove it by hand (%s)%b\n' "$YELLOW" "$rel" "$reason" "$NC" >&2
+        return 0
+    fi
+    if _remove_path "$p" "stale $rel not removed" "${3:-}"; then
+        echo -e "${YELLOW}  ⏭ Removed $rel ($reason)${NC}"
+    fi
+}
+
+# Install the shared skill set (Codex + Antigravity) into .agents/skills/
+# Skip if the Codex prp-core plugin is already installed — avoids duplicate skills
+# (agent-devops#237). PRP_AGENTS_SKILLS=1 installs them anyway: Antigravity does not read
+# Codex plugins. .agents/plugins/ belongs to the Codex plugin package: never touched here.
 _codex_plugin_installed=false
 if [ -d "$HOME/.codex/plugins/cache/prp-marketplace/prp-core" ]; then
     _codex_plugin_installed=true
@@ -659,24 +681,22 @@ elif codex plugin list 2>/dev/null | grep -q 'prp-core.*installed'; then
     _codex_plugin_installed=true
 fi
 
-if $_codex_plugin_installed; then
-    echo "→ Codex (.codex/skills/) — skipped: prp-core plugin already installed"
-    # Clean up stale per-project skills left by previous installs
-    for stale in "$PROJECT_DIR/.codex/skills"/prp-*; do
-        [ -e "$stale" ] || continue
-        if _remove_path "$stale" "stale $(basename "$stale") not removed" dir; then
-            echo -e "${YELLOW}  🧹 Removed stale: $(basename "$stale") (now via plugin)${NC}"
-        fi
+if $_codex_plugin_installed && [ "${PRP_AGENTS_SKILLS:-}" != "1" ]; then
+    echo "→ Codex + Antigravity (.agents/skills/) — skipped: Codex prp-core plugin already installed (set PRP_AGENTS_SKILLS=1 to install them for Antigravity as well; Codex will then list each skill twice)"
+    # Clean up per-project skills left by previous installs: exact framework names only
+    for skill_dir in "$FRAMEWORK_DIR/adapters/codex"/prp-*; do
+        [ -d "$skill_dir" ] || continue
+        _remove_old_target ".agents/skills/$(basename "$skill_dir")" "now via plugin" dir
     done
 else
-    echo "→ Codex (.codex/skills/)"
+    echo "→ Codex + Antigravity (.agents/skills/)"
     _dir_ok=true
-    _ensure_dir "$PROJECT_DIR/.codex/skills" "Codex skills not installed" || _dir_ok=false
+    _ensure_dir "$PROJECT_DIR/.agents/skills" "shared skills not installed" || _dir_ok=false
     for skill_dir in "$FRAMEWORK_DIR/adapters/codex"/prp-*; do
         $_dir_ok || break
         if [ -d "$skill_dir" ]; then
             skill_name=$(basename "$skill_dir")
-            _deliver install_directory "$skill_dir" "$PROJECT_DIR/.codex/skills/$skill_name" "Codex: $skill_name"
+            _deliver install_directory "$skill_dir" "$PROJECT_DIR/.agents/skills/$skill_name" "Skill: $skill_name"
         fi
     done
 fi
@@ -691,12 +711,6 @@ fi
 echo "→ Gemini (.gemini/commands/prp/)"
 if _ensure_dir "$PROJECT_DIR/.gemini/commands" "Gemini not installed"; then
     _deliver install_directory "$FRAMEWORK_DIR/adapters/gemini" "$PROJECT_DIR/.gemini/commands/prp" "Gemini"
-fi
-
-# Install Antigravity
-echo "→ Antigravity (.agents/workflows/)"
-if _ensure_dir "$PROJECT_DIR/.agents/workflows" "Antigravity not installed"; then
-    _deliver install_directory "$FRAMEWORK_DIR/adapters/antigravity" "$PROJECT_DIR/.agents/workflows/prp" "Antigravity"
 fi
 
 # Install thClaws (directory structure, same as codex)
@@ -738,6 +752,42 @@ _remove_v4_commands() {
     done
 }
 _remove_v4_commands
+
+# v4.0.0 moved the Codex and Antigravity skills to .agents/skills/: remove the framework's own
+# names (only those) from the two old targets. The user's other files stay, and so do
+# .codex/skills and .agents/workflows themselves.
+_remove_v4_layout() {
+    local moved="moved to .agents/skills in v4.0.0" prp="$PROJECT_DIR/.agents/workflows/prp"
+    local skill_dir n err=""
+    # A v3 link install: .agents/workflows/prp is itself a link to the removed adapter. Remove the
+    # link only, and before the per-name pass, which would otherwise report every name under it.
+    if [ -L "$prp" ]; then
+        if _remove_path "$prp" "stale .agents/workflows/prp link not removed"; then
+            echo -e "${YELLOW}  ⏭ Removed .agents/workflows/prp ($moved)${NC}"
+        fi
+    fi
+    for skill_dir in "$FRAMEWORK_DIR/adapters/codex"/prp-*; do
+        [ -d "$skill_dir" ] || continue
+        n=$(basename "$skill_dir")
+        # .codex/skills can be the same directory as .agents/skills through a link: removing
+        # there would delete what was just installed.
+        # The old Codex copy goes only once its replacement is in place (the new skill file, or
+        # the Codex plugin): a failed install must not leave Codex without the skill.
+        if ! [ "$PROJECT_DIR/.codex/skills" -ef "$PROJECT_DIR/.agents/skills" ] &&
+            { [ -e "$PROJECT_DIR/.agents/skills/$n/SKILL.md" ] ||
+                { $_codex_plugin_installed && [ "${PRP_AGENTS_SKILLS:-}" != "1" ]; }; }; then
+            _remove_old_target ".codex/skills/$n" "$moved" dir
+        fi
+        if [ ! -L "$prp" ]; then
+            _remove_old_target ".agents/workflows/prp/$n.md" "$moved"
+        fi
+    done
+    # Drop the prp/ directory once empty; a user's own workflows keep it.
+    if [ -d "$prp" ] && [ ! -L "$prp" ] && _contained "$prp" && [ -z "$(ls -A -- "$prp" 2>/dev/null)" ]; then
+        err=$(rmdir -- "$prp" 2>&1) || _ledger_add "$prp" "still present${err:+ ($err)}" "empty directory not removed"
+    fi
+}
+_remove_v4_layout
 
 # Install Generic (single file)
 # Exception: soul-orchestra-generated agent homes own root AGENTS.md
@@ -1247,7 +1297,7 @@ echo "  Other tools:"
 printf "    %-14s %s\n" "Codex:" "\$prp-plan, \$prp-implement, \$prp-debug, etc."
 printf "    %-14s %s\n" "OpenCode:" "/prp:plan, /prp:implement, /prp:debug, etc."
 printf "    %-14s %s\n" "Gemini:" "/prp:plan, /prp:implement, /prp:debug, etc."
-printf "    %-14s %s\n" "Antigravity:" "/prp-plan, /prp-implement, /prp-debug, etc."
+printf "    %-14s %s\n" "Antigravity:" "prp-plan, prp-implement, prp-debug skills, etc."
 printf "    %-14s %s\n" "Kimi/Generic:" "Use natural language (see AGENTS.md)"
 echo ""
 echo "Documentation: $FRAMEWORK_DIR/docs/"

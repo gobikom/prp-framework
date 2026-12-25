@@ -133,11 +133,11 @@ content = "..."   # Canonical prompt content
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | 19 | `.claude/commands/` |
-| Codex | `SKILL.md` | `$prp-cmd` | 17 | `.codex/skills/` |
-| OpenCode | `.md` | `/prp:cmd` | 17 | `.opencode/commands/prp/` |
-| **Gemini** | **`.toml`** | **`/prp:cmd`** | **17** | **`.gemini/commands/prp/`** |
-| Antigravity | `.md` | `/prp-cmd` | 17 | `.agents/workflows/prp/` |
+| Claude Code | `.md` | `/prp-core:cmd` | 21 | `.claude/commands/` |
+| Codex | `SKILL.md` | `$prp-cmd` | 21 | `.agents/skills/` |
+| OpenCode | `.md` | `/prp:cmd` | 21 | `.opencode/commands/prp/` |
+| **Gemini** | **`.toml`** | **`/prp:cmd`** | **21** | **`.gemini/commands/prp/`** |
+| Antigravity | `SKILL.md` | `prp-cmd` | 21 | `.agents/skills/` |
 
 ## Tips
 

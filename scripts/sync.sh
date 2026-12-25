@@ -78,11 +78,11 @@ done
 # Sync Claude Code Plugin
 sync_file "$FRAMEWORK_DIR/adapters/claude-code-plugin/marketplace.json" "$PROJECT_DIR/.claude-plugin/marketplace.json" "Plugin metadata"
 
-# Sync Codex
+# Sync shared skills (Codex + Antigravity)
 for skill_dir in "$FRAMEWORK_DIR/adapters/codex"/prp-*; do
     if [ -d "$skill_dir" ]; then
         skill_name=$(basename "$skill_dir")
-        sync_directory "$skill_dir" "$PROJECT_DIR/.codex/skills/$skill_name" "Codex: $skill_name"
+        sync_directory "$skill_dir" "$PROJECT_DIR/.agents/skills/$skill_name" "Skill: $skill_name"
     fi
 done
 

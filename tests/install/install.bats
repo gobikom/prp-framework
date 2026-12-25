@@ -69,8 +69,8 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     [ -d "$FRAMEWORK_DIR/adapters/gemini" ]
 }
 
-@test "antigravity adapter directory exists" {
-    [ -d "$FRAMEWORK_DIR/adapters/antigravity" ]
+@test "shared skill source directory exists" {
+    [ -f "$FRAMEWORK_DIR/adapters/codex/prp-plan/SKILL.md" ]
 }
 
 @test "generic adapter AGENTS.md exists" {
@@ -96,8 +96,8 @@ INSTALL_SCRIPT="$FRAMEWORK_DIR/scripts/install.sh"
     grep -qi "gemini" "$INSTALL_SCRIPT"
 }
 
-@test "install.sh references antigravity target" {
-    grep -qi "antigravity" "$INSTALL_SCRIPT"
+@test "install.sh installs shared skills to .agents/skills" {
+    grep -q '\.agents/skills' "$INSTALL_SCRIPT"
 }
 
 # ─────────────────────────────────────────────

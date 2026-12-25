@@ -4,6 +4,9 @@ description: Generate technical design document from PRD as optional reference (
 metadata:
   short-description: design
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ---
 
 ## Mission
@@ -486,7 +489,7 @@ Report:
 This is a **reference document**. Workflow continues as:
 
 1. Use this design doc as reference (optional)
-2. Create Plan from PRD: `$prp-plan .prp-output/prds/{name}-prd.md`
+2. Create Plan from PRD: `prp-plan .prp-output/prds/{name}-prd.md`
 3. Implement from Plan
 
 **Design Doc does NOT block workflow** - implementer can reference it for architecture guidance.

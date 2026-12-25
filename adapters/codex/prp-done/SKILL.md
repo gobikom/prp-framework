@@ -4,6 +4,9 @@ description: "Issue closure gate — verifies PR merged, review artifact exists,
 metadata:
   short-description: Close issue after all gates pass
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 # PRP Done — Issue Closure Gate
 
 ## Input
@@ -28,7 +31,7 @@ Verify that all completion gates have passed before closing a GitHub issue. Prev
 
 ### 0.1 Resolve Issue Number
 
-Extract issue number from `$ARGUMENTS`. If not provided: STOP — "Issue number required. Usage: `$prp-done <issue-number>`"
+Extract issue number from `$ARGUMENTS`. If not provided: STOP — "Issue number required. Usage: `prp-done <issue-number>`"
 
 ### 0.2 Parse Flags
 
@@ -101,7 +104,7 @@ ls .prp-output/reviews/pr-${PR_NUMBER}-agents-review*.md 2>/dev/null
 | Result | Gate 2 |
 |--------|--------|
 | File found | ✅ PASS |
-| No file | ❌ FAIL — "No review artifact for PR #${PR_NUMBER}. Run: $prp-review-agents ${PR_NUMBER}" |
+| No file | ❌ FAIL — "No review artifact for PR #${PR_NUMBER}. Run: prp-review-agents ${PR_NUMBER}" |
 
 ### Gate 3: Verify Artifact
 
@@ -114,7 +117,7 @@ ls .prp-output/reviews/pr-${PR_NUMBER}-verify.md 2>/dev/null
 | Result | Gate 3 |
 |--------|--------|
 | File found | ✅ PASS |
-| No file | ❌ FAIL — "No verify artifact for PR #${PR_NUMBER}. Run: $prp-verify ${PR_NUMBER} --issue ${ISSUE_NUMBER}" |
+| No file | ❌ FAIL — "No verify artifact for PR #${PR_NUMBER}. Run: prp-verify ${PR_NUMBER} --issue ${ISSUE_NUMBER}" |
 
 ### Gate 4: Vera QA
 
@@ -135,8 +138,8 @@ Search for QA verdict patterns (case-insensitive):
 | Result | Gate 4 |
 |--------|--------|
 | "QA PASSED" or "QA PASSED (with warnings)" found (last match) | ✅ PASS |
-| "QA FAILED" found (last match) | ❌ FAIL — "Vera QA failed. Fix and re-delegate: $prp-qa --delegate=vera --issue #{N}" |
-| No QA comment | ⏳ PENDING — "Vera QA not completed. Delegate: $prp-qa --delegate=vera --issue #{N}" |
+| "QA FAILED" found (last match) | ❌ FAIL — "Vera QA failed. Fix and re-delegate: prp-qa --delegate=vera --issue #{N}" |
+| No QA comment | ⏳ PENDING — "Vera QA not completed. Delegate: prp-qa --delegate=vera --issue #{N}" |
 
 ### 1.5 Skip-Vera Audit Log
 
@@ -186,7 +189,7 @@ gh issue comment {ISSUE_NUMBER} -R {REPO} --body "## All Gates Passed ✅
 Closing issue — all completion criteria verified.
 {If SKIP_VERA: \"\\n⚠️ Gate 4 (Vera QA) skipped — reason: {SKIP_REASON}\"}
 
-Closed by: $prp-done"
+Closed by: prp-done"
 
 gh issue close {ISSUE_NUMBER} -R {REPO}
 ```
@@ -221,8 +224,8 @@ Gate 4 (Vera QA):          ⏳ PENDING
 BLOCKED: 2 gates failed. Issue NOT closed.
 
 To fix:
-  $prp-verify M --issue N
-  $prp-qa --delegate=vera --issue N
+  prp-verify M --issue N
+  prp-qa --delegate=vera --issue N
 ```
 
 ---
@@ -230,9 +233,9 @@ To fix:
 ## Usage Examples
 
 ```
-$prp-done 166
-$prp-done 166 --repo gobikom/agent-devops
-$prp-done 166 --skip-vera --reason="no UI changes — API-only fix"
+prp-done 166
+prp-done 166 --repo gobikom/agent-devops
+prp-done 166 --skip-vera --reason="no UI changes — API-only fix"
 ```
 
 ---

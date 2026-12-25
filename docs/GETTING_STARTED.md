@@ -95,7 +95,7 @@ git init
 # Verify directory structure
 ls -la .prp-output/         # Runtime artifacts directory
 ls -la .claude/commands/    # Should have prp-core/
-ls -la .codex/skills/       # Should have prp-*/
+ls -la .agents/skills/      # Should have prp-*/ (skipped when the Codex prp-core plugin is installed)
 ```
 
 ### Configure Permissions (Claude Code — แนะนำ)
@@ -313,8 +313,8 @@ claude
 **Codex:**
 ```bash
 # Verify installation
-ls -la .codex/skills/
-# Should show prp-*/ directories
+ls -la .agents/skills/
+# Should show prp-*/ directories (skipped when the Codex prp-core plugin is installed)
 ```
 
 ### Update Issues

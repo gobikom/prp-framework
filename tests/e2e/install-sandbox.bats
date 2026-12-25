@@ -87,7 +87,7 @@ teardown() {
     [[ "$output" == *"Removed prp-bot (removed in v4.0.0)"* ]]
     [[ "$output" == *"Removed .codex/skills/prp-landing (removed in v4.0.0)"* ]]
     [[ "$output" == *"Removed .thclaws/skills/prp-intent (removed in v4.0.0)"* ]]
-    [ -e "$SANDBOX/.codex/skills/prp-plan" ]
+    [ -e "$SANDBOX/.agents/skills/prp-plan" ]
 }
 
 @test "upgrade leaves a user's own files" {
@@ -112,6 +112,100 @@ teardown() {
     [ -L "$SANDBOX/.opencode/commands/prp" ]
     [ "$(cat "$SANDBOX/prp-framework/adapters/opencode/flow.md")" = keep ]
     [[ "$output" == *"Kept .opencode/commands/prp/flow.md"* ]]
+}
+
+# v4.0.0: Codex and Antigravity share .agents/skills (I1-I6). Empty HOME, as above.
+@test "I1 fresh install writes .agents/skills and neither old target" {
+    mkdir -p "$SANDBOX/home"
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$SANDBOX/.agents/skills/prp-plan/SKILL.md" ]
+    [ ! -e "$SANDBOX/.codex/skills/prp-plan" ]
+    [ ! -e "$SANDBOX/.agents/workflows" ]
+}
+
+@test "I2 upgrade from a copy install removes both old targets" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.codex/skills/prp-plan" "$SANDBOX/.agents/workflows/prp"
+    echo old > "$SANDBOX/.codex/skills/prp-plan/SKILL.md"
+    echo old > "$SANDBOX/.agents/workflows/prp/prp-plan.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SANDBOX/.codex/skills/prp-plan" ]
+    [ ! -e "$SANDBOX/.agents/workflows/prp" ]
+    [[ "$output" == *"Removed .codex/skills/prp-plan (moved to .agents/skills in v4.0.0)"* ]]
+    [[ "$output" == *"Removed .agents/workflows/prp/prp-plan.md (moved to .agents/skills in v4.0.0)"* ]]
+}
+
+@test "I3 upgrade keeps the user's own skills and workflows" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.codex/skills/my-skill" "$SANDBOX/.agents/workflows/prp" \
+        "$SANDBOX/.agents/skills/my-skill"
+    echo mine > "$SANDBOX/.codex/skills/my-skill/SKILL.md"
+    echo mine > "$SANDBOX/.agents/workflows/prp/mine.md"
+    echo mine > "$SANDBOX/.agents/skills/my-skill/SKILL.md"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SANDBOX/.codex/skills/my-skill/SKILL.md")" = mine ]
+    [ "$(cat "$SANDBOX/.agents/workflows/prp/mine.md")" = mine ]
+    [ "$(cat "$SANDBOX/.agents/skills/my-skill/SKILL.md")" = mine ]
+}
+
+@test "I4 a v3 linked workflows directory loses the link only" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.agents/workflows"
+    ln -s "$SANDBOX/prp-framework/adapters/antigravity" "$SANDBOX/.agents/workflows/prp"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -L "$SANDBOX/.agents/workflows/prp" ]
+    [ -d "$SANDBOX/.agents/workflows" ]
+    [[ "$output" == *"Removed .agents/workflows/prp (moved to .agents/skills in v4.0.0)"* ]]
+    [[ "$output" != *"Kept .agents/workflows"* ]]
+}
+
+@test "I5 a linked .codex/skills is kept and named" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.codex" "$SANDBOX.outside/prp-plan"
+    echo keep > "$SANDBOX.outside/prp-plan/SKILL.md"
+    ln -s "$SANDBOX.outside" "$SANDBOX/.codex/skills"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    local kept
+    kept="$(cat "$SANDBOX.outside/prp-plan/SKILL.md")"
+    rm -rf "$SANDBOX.outside"
+    [ "$status" -eq 0 ]
+    [ "$kept" = keep ]
+    [[ "$output" == *"Kept .codex/skills/prp-plan: its parent directory is a link"* ]]
+}
+
+@test "I6 with the Codex plugin, shared skills need PRP_AGENTS_SKILLS=1" {
+    mkdir -p "$SANDBOX/home/.codex/plugins/cache/prp-marketplace/prp-core"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SANDBOX/.agents/skills/prp-plan" ]
+    [[ "$output" == *"skipped: Codex prp-core plugin already installed"* ]]
+
+    run env HOME="$SANDBOX/home" PRP_AGENTS_SKILLS=1 bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$SANDBOX/.agents/skills/prp-plan/SKILL.md" ]
+
+    # A later run without the opt-in removes them again, and keeps the user's own skill.
+    mkdir -p "$SANDBOX/.agents/skills/my-skill"
+    echo mine > "$SANDBOX/.agents/skills/my-skill/SKILL.md"
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SANDBOX/.agents/skills/prp-plan" ]
+    [ "$(cat "$SANDBOX/.agents/skills/my-skill/SKILL.md")" = mine ]
+}
+
+@test "upgrade never deletes the new skills through .codex linked to .agents" {
+    mkdir -p "$SANDBOX/home" "$SANDBOX/.agents/skills"
+    ln -s .agents "$SANDBOX/.codex"
+
+    run env HOME="$SANDBOX/home" bash "$INSTALL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$SANDBOX/.agents/skills/prp-plan/SKILL.md" ]
+    [[ "$output" != *"Removed .codex/skills/"* ]]
 }
 
 # ─────────────────────────────────────────────

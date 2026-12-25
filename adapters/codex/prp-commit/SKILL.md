@@ -4,6 +4,9 @@ description: "Stage files with natural language targeting, pre-commit quality sc
 metadata:
   short-description: Smart git commit
 ---
+
+> **Arguments:** this tool does not fill in `$ARGUMENTS`. Wherever this skill says `$ARGUMENTS`, use the text given when the skill was invoked; if none was given, use the request in the conversation, or ask. A reference such as `prp-plan <arguments>` means: run the `prp-plan` skill with those arguments.
+
 ## Agent Mode Detection
 
 If your input context contains `[WORKSPACE CONTEXT]` (injected by a multi-agents framework),
@@ -188,7 +191,7 @@ Tasks: {N} completed
 {If plan context used:}
 **Plan**: {plan-filename}
 
-Next: `git push` or `$prp-pr`
+Next: `git push` or `prp-pr`
 ```
 
 > **Note for orchestrators**: The "Next" suggestion is for standalone usage only. If this command was invoked as part of run-all, the orchestrator should ignore it and proceed to its next step.
@@ -198,11 +201,11 @@ Next: `git push` or `$prp-pr`
 ## Examples
 
 ```
-$prp-commit                          # All changes
-$prp-commit typescript files         # *.ts only
-$prp-commit except package-lock      # Exclude specific
-$prp-commit only the new files       # Untracked only
-$prp-commit staged                   # Already-staged only
+prp-commit                          # All changes
+prp-commit typescript files         # *.ts only
+prp-commit except package-lock      # Exclude specific
+prp-commit only the new files       # Untracked only
+prp-commit staged                   # Already-staged only
 ```
 
 ---
