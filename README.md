@@ -4,7 +4,7 @@
 
 > **Prompt** your intent. **Run** it with any AI tool. **Perfect** the results through automated review loops.
 
-**Latest release:** v3.0.6 — see [CHANGELOG](CHANGELOG.md)
+**Latest release:** v4.0.0 — see [CHANGELOG](CHANGELOG.md)
 
 ## Overview
 
@@ -238,7 +238,7 @@ prp-framework/
 │   └── qa.md
 ├── adapters/                   # Tool-specific adapters
 │   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
-│   ├── claude-code-agents/     # Claude Code agents (30 agents)
+│   ├── claude-code-agents/     # Claude Code agents (31 agents)
 │   ├── claude-code-skills/     # Claude Code skills (1 skill)
 │   ├── claude-code-plugin/     # Claude Code plugin metadata
 │   ├── codex/                  # Skills for Codex and Antigravity (20 skills)
@@ -340,8 +340,8 @@ cd .prp && git config pull.rebase true && cd ..
 ## Documentation
 
 - [Getting Started Guide](docs/GETTING_STARTED.md) - Step-by-step setup
-- [User Guide](docs/USER-GUIDE.md) - Complete command reference (29 commands)
-- [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 30 specialized agents with strategy workflows
+- [User Guide](docs/USER-GUIDE.md) - Complete command reference (20 commands)
+- [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 31 specialized agents with strategy workflows
 - [Workflows Documentation](docs/WORKFLOWS.md) - Detailed workflow descriptions
 - [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
 - [Changelog](CHANGELOG.md) - Version history
