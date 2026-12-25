@@ -29,7 +29,7 @@ As a user of any PRP adapter, I want every command's instructions to render as w
 
 ## 4. Invariant
 
-Invariant: in every prompt under prompts/ except flow.md, integration.md and intent.md, each opening code fence is closed by a fence of exactly the same length, and a fence nested inside an open block is shorter than that block.
+Invariant: in every prompt under prompts/ except flow.md, integration.md and intent.md, each opening backtick fence that starts in column 0 is closed by a fence of exactly the same length, and a fence nested inside an open block is shorter than that block.
 Verified by: the bats test `#454: fences pair by length in every prompt` in `tests/commands/structure.bats`.
 
 | Arm | Expected | Test | Mutation that turns it red |
