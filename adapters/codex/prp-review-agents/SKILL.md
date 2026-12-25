@@ -48,7 +48,7 @@ Flags set shell variables used below: `--no-commit` → `NO_COMMIT=1`; `--l2-com
 
 Perform a deep, comprehensive PR code review by **spawning specialized Agent subprocesses in parallel**. Each agent runs in its own isolated context window with fresh memory, enabling deep file exploration beyond the diff.
 
-**This command differs from `prp-review`** (single-session sequential passes) by spawning actual Agent subprocesses via the Agent tool. Each agent gets:
+**The default mode differs from `prp-review-agents --single`** (single-session sequential passes) by spawning actual Agent subprocesses via the Agent tool. Each agent gets:
 - **Fresh context window** — no context pollution from other review aspects
 - **Deep exploration** — agents can Read files outside the diff (.env, scripts, config, related code)
 - **Specialized focus** — each agent type has purpose-built instructions (OWASP for security, error tracing for silent-failure-hunter, etc.)
@@ -508,7 +508,7 @@ Auto-dispatching: performance-analyzer (DB query patterns in 2 files)
 
 ## Phase 2: Spawn Parallel Agent Subprocesses
 
-**CRITICAL**: You MUST use the `Agent` tool to spawn these as separate subprocesses. Each agent runs in its own context window with fresh memory. Do NOT attempt to run these as sequential passes in this session — that defeats the purpose of this command. If you want single-session sequential passes, use `prp-review` instead.
+**CRITICAL**: You MUST use the `Agent` tool to spawn these as separate subprocesses. Each agent runs in its own context window with fresh memory. Do NOT attempt to run these as sequential passes in this session — that defeats the purpose of this command. If you want single-session sequential passes, use `prp-review-agents --single` instead.
 
 ### 2.0 Capture the Reviewed Head (every run, every path)
 
@@ -1214,12 +1214,12 @@ Use severity levels: Critical, High, Medium, Low"
 
 **If the Agent tool is NOT available** (e.g., running in a tool that doesn't support subagent spawning):
 
-Run **Clone cleanup** (Phase 3) first — the sequential review does not use the clone — then fall back to `prp-review` which performs all 11 review passes sequentially in a single session. Display:
+Run **Clone cleanup** (Phase 3) first — the sequential review does not use the clone — then fall back to `prp-review-agents --single`, which performs all 11 review passes sequentially in a single session. Keep the PR number, the aspects, `--since-last-review` and `--context`; never pass `--l2-comments` to it (a single-session review posts no per-pass comments and no marker, so say that when this run was given the flag). Display:
 
 ```
 Agent tool not available — falling back to single-session sequential review.
 For parallel agent review, use Claude Code or another tool that supports the Agent tool.
-Running: prp-review {NUMBER}
+Running: prp-review-agents --single {NUMBER}
 ```
 
 ---
@@ -1363,7 +1363,7 @@ After all agents complete, collect their outputs. Each agent returns a markdown 
 **If an agent fails or times out**: classify it by **Pass outcome** (2.2.0); a non-`ok` pass is never aggregated. A conditional pass with a spent allowance is listed as not reviewed (WARNING below), and a core pass ends the round as **Allowance spent** (2.2.0) says. Display:
 ```
 WARNING: {agent-type} agent failed/timed out. {aspect} review incomplete.
-Consider running prp-review {NUMBER} {aspect} for a single-session {aspect} review.
+Consider running prp-review-agents --single {NUMBER} {aspect} for a single-session {aspect} review.
 ```
 
 **CRITICAL**: If any **core agent** (code-reviewer, security-reviewer, silent-failure-hunter) fails, the final verdict MUST be at minimum NEEDS FIXES with caveat: "Review incomplete — {agent-type} did not complete. Verdict may be optimistic." A READY TO MERGE verdict is never valid when a core agent is missing. A core pass that is not `ok` after its **Re-run allowance** (**Allowance spent**, 2.2.0) counts as a missing core agent, with or without `--l2-comments`. (At `TIER=trivial` the one core agent is `code-reviewer`.)
@@ -1632,7 +1632,7 @@ agents: [{list of agents that ran}]
 
 Save aggregated review to `.prp-output/reviews/pr-{NUMBER}-agents-review.md` before posting to GitHub.
 
-> **Note**: Uses `-agents-review` suffix (distinct from `-review-claude-code.md` used by single-session `prp-review`) to prevent overwriting.
+> **Note**: Uses `-agents-review` suffix (distinct from `-review-codex.md` used by `prp-review-agents --single`) to prevent overwriting.
 
 Run this before the Write tool, which follows a symlink (D-NO-FOLLOW, #373). A regular `pr-{NUMBER}-agents-review.md` may be a tracked file and is kept; only a symlink is removed.
 
@@ -2195,7 +2195,7 @@ prp-review-agents 163 --l2-comments          # One L2-format comment per core pa
 | Review artifact already exists | Overwrite with new review (timestamp in frontmatter tracks versions) |
 | `--metrics` with no metrics file | Display "No review metrics found" and EXIT |
 | `--metrics` with PR number | Display metrics first, then proceed with review |
-| Agent tool not available | Fall back to `prp-review` (single-session sequential) |
+| Agent tool not available | Fall back to `prp-review-agents --single` (single-session sequential) |
 | `--single` provided | Single-session mode, with or without an Agent tool; see "Single-session mode (--single)" |
 | `--single` with `--l2-comments` | Refused before any work, with the one line given under Input |
 | Agent times out or fails | Classify by **Pass outcome** (2.2.0); core pass spent → **Allowance spent** (round incomplete); conditional pass spent → aspect not reviewed |
@@ -2234,7 +2234,7 @@ prp-review-agents 163 --l2-comments          # One L2-format comment per core pa
 - PR_UPDATED: Formal review posted to GitHub (approve/request-changes)
 - METRICS_COLLECTED: Review metrics appended to JSONL with review_type="agents"
 - RECOMMENDATION_CLEAR: Verdict with rationale
-- FALLBACK_AVAILABLE: Graceful fallback to prp-review when Agent tool unavailable
+- FALLBACK_AVAILABLE: Graceful fallback to prp-review-agents --single when Agent tool unavailable
 - ROUND_CAP_ENFORCED: Phase 2.0 counts the PR's review runs with `round-guard.sh` and starts no agent at the cap of 2; Step C rechecks the same final-line count before posting
 - PASS_TIMEBOXED_PARTIAL: probes run under one round deadline; a timeboxed pass is the `void` row of **Pass outcome** (2.2.0): never posted; its one re-run is the **Re-run allowance** (prp-framework#151, SO#1508)
 - ONE_WAKE_PER_ROUND: All passes dispatched in one message; no caller turn between dispatch and completion; no idle status pings (prp-framework#151)

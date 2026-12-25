@@ -158,10 +158,10 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
 }
 
 # ─────────────────────────────────────────────
-# 9. review.md structure
+# 9. review structure (review-agents.md; `review` is an alias for its --single mode)
 # ─────────────────────────────────────────────
-@test "review.md contains aspect selection" {
-    grep -qi "Code Quality\|aspect\|review pass" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains aspect selection" {
+    grep -qi "Code Quality\|aspect\|review pass" "$PROMPTS_DIR/review-agents.md"
 }
 
 # ─────────────────────────────────────────────
@@ -265,28 +265,28 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
 }
 
 # ─────────────────────────────────────────────
-# 13. Expanded review.md structure (P3)
+# 13. Expanded review structure (P3)
 # ─────────────────────────────────────────────
 
-@test "review.md contains Review Aspects table" {
-    grep -qi "Review Aspects\|Aspect.*Focus" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains Review Aspects table" {
+    grep -qi "Review Aspects\|Aspect.*Focus" "$PROMPTS_DIR/review-agents.md"
 }
 
-@test "review.md contains severity categories" {
-    grep -qi "Critical" "$PROMPTS_DIR/review.md"
-    grep -qi "Important\|High" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains severity categories" {
+    grep -qi "Critical" "$PROMPTS_DIR/review-agents.md"
+    grep -qi "Important\|High" "$PROMPTS_DIR/review-agents.md"
 }
 
-@test "review.md contains multi-pass review" {
-    grep -qi "Pass 1\|multi.pass\|Review Passes" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains multi-pass review" {
+    grep -qi "Pass 1\|multi.pass\|Review Passes" "$PROMPTS_DIR/review-agents.md"
 }
 
-@test "review.md contains pr-context detection" {
-    grep -qi "pr-context\|context.*detect\|Phase 0.*Context" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains pr-context detection" {
+    grep -qi "pr-context\|context.*detect\|Phase 0.*Context" "$PROMPTS_DIR/review-agents.md"
 }
 
-@test "review.md contains Success Criteria" {
-    grep -qi "Success Criteria" "$PROMPTS_DIR/review.md"
+@test "review-agents.md contains Success Criteria" {
+    grep -qi "Success Criteria" "$PROMPTS_DIR/review-agents.md"
 }
 
 # ─────────────────────────────────────────────
@@ -349,8 +349,8 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
 # 17. Cross-reference integrity (AI-user gaps)
 # ─────────────────────────────────────────────
 
-@test "review.md report glob matches tool-suffixed reports" {
-    grep -q "\*-report\*" "$PROMPTS_DIR/review.md"
+@test "review-agents.md report glob matches tool-suffixed reports" {
+    grep -q "\*-report\*" "$PROMPTS_DIR/review-agents.md"
 }
 
 @test "run-all.md passes --context to review step" {
@@ -372,7 +372,7 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
     grep -qi "Success Criteria" "$PROMPTS_DIR/implement.md"
     grep -qi "Success Criteria" "$PROMPTS_DIR/commit.md"
     grep -qi "Success Criteria" "$PROMPTS_DIR/pr.md"
-    grep -qi "Success Criteria" "$PROMPTS_DIR/review.md"
+    grep -qi "Success Criteria" "$PROMPTS_DIR/review-agents.md"
     grep -qi "Success Criteria" "$PROMPTS_DIR/review-fix.md"
     grep -qi "Success Criteria" "$PROMPTS_DIR/run-all.md"
 }
@@ -387,7 +387,7 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
     grep -qi "Edge Case\|Handling Failure" "$PROMPTS_DIR/implement.md"
     grep -qi "Edge Case" "$PROMPTS_DIR/commit.md"
     grep -qi "Edge Case" "$PROMPTS_DIR/pr.md"
-    grep -qi "Edge Case" "$PROMPTS_DIR/review.md"
+    grep -qi "Edge Case" "$PROMPTS_DIR/review-agents.md"
     grep -qi "Edge Case" "$PROMPTS_DIR/review-fix.md"
     grep -qi "Edge Case" "$PROMPTS_DIR/run-all.md"
 }
@@ -460,7 +460,7 @@ load ../helpers/fence   # prompt_text: pf#433 reads gemini's TOML-decoded text
 # ─────────────────────────────────────────────
 
 @test "review-fix.md maps Important to High severity" {
-    # review.md uses "Important" as category, review-fix needs to map it
+    # review-agents.md uses "Important" as category, review-fix needs to map it
     grep -qi "Important.*High\|High.*Important" "$PROMPTS_DIR/review-fix.md"
 }
 

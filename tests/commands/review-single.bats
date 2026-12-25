@@ -75,8 +75,33 @@ line_of() { grep -nF -- "$1" "$RA" | head -1 | cut -d: -f1; }
     fb="$(fallback)"
     grep -qF '**If the Agent tool is NOT available**' <<< "$fb"
     grep -qxF 'Agent tool not available — falling back to single-session sequential review.' <<< "$fb"
-    grep -qxF 'Running: {TOOL}:review {NUMBER}' <<< "$fb"
-    refute_match -F -- '--single' <<< "$fb"
+    grep -qxF 'Running: {TOOL}:review-agents --single {NUMBER}' <<< "$fb"
+    # --single refuses --l2-comments, so the fallback must not forward it
+    grep -qF 'never pass `--l2-comments` to it' <<< "$fb"
+}
+
+@test "review-single T6: every generated review stub runs review-agents --single and carries no review body" {
+    local root="${PROMPTS_DIR%/prompts}" f
+    [ ! -e "$PROMPTS_DIR/review.md" ]
+    for f in claude-code/prp-review.md codex/prp-review/SKILL.md opencode/review.md \
+             gemini/review.toml thclaws/prp-review/SKILL.md; do
+        grep -qF 'This is an alias for `prp-review-agents --single`.' "$root/adapters/$f" \
+            || { echo "not an alias stub: $f" >&2; return 1; }
+        refute_match -E -- '^## ' "$root/adapters/$f"
+    done
+}
+
+# loop guard: a prompt that told the reader to run `review` would reach
+# review-agents again through the alias, so every reference names --single itself
+@test "review-single T6b: no prompt names the deprecated review command" {
+    refute_match -E -- '\{TOOL\}:review([^-a-z]|$)' "$PROMPTS_DIR"/*.md
+}
+
+@test "review-single T6c: the minimal preset installs the alias together with its target" {
+    local row
+    row="$(grep -F 'MINIMAL_CMDS="' "${PROMPTS_DIR%/prompts}/scripts/install.sh" | head -1)"
+    grep -qE '[" ]prp-review[" ]' <<< "$row"
+    grep -qE '[" ]prp-review-agents[" ]' <<< "$row"
 }
 
 @test "review-single: run-all uses review-agents --single and names no separate review command" {
