@@ -54,9 +54,9 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Namespace | หมวด | Commands | จำนวน |
 |-----------|------|----------|-------|
-| `/prp-core:` | Development | prd, design, plan, implement, commit, pr, review, review-fix, run-all | 9 |
+| `/prp-core:` | Development | prd, design, plan, implement, commit, pr, review, review-fix, run-all, project-context | 10 |
 | `/prp-core:` | Debug/Issue | debug, issue-investigate, issue-fix | 3 |
-| `/prp-core:` | Review | feature-review, review-agents | 2 |
+| `/prp-core:` | Review | feature-review, review-agents, verify, qa, done | 5 |
 | `/prp-core:` | Automation | rollback, cleanup | 2 |
 
 ### Artifact Naming Convention

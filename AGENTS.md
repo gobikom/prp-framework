@@ -421,8 +421,6 @@ Not all features are available in all AI coding tools. The 9 core commands work 
 | Feature Review (single/multi) | Yes | - | - | - | - | - |
 | Debug (root cause analysis) | Yes | - | - | - | - | - |
 | Issue Investigate / Fix | Yes | - | - | - | - | - |
-| Marketing (4 commands) | Yes | - | - | - | - | - |
-| AI Bot (5 commands) | Yes | - | - | - | - | - |
 | 31 Specialized Agents | Yes | - | - | - | - | - |
 | **Run-All Flags** | | | | | | |
 | --prp-path | Yes | Yes | Yes | Yes | Yes | - |

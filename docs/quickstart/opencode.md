@@ -23,7 +23,7 @@ cd .prp && ./scripts/install.sh && cd ..
 /prp:{command} args    # พร้อม arguments
 ```
 
-## Available Commands (17)
+## Available Commands (20)
 
 ### Development
 
@@ -35,14 +35,19 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp:implement` | Execute plan (one-shot) |
 | `/prp:commit` | Smart staging + conventional commit |
 | `/prp:pr` | Create pull request |
+| `/prp:project-context` | Generate `PROJECT.md` |
 
 ### Review
 
 | Command | Description |
 |---------|-------------|
 | `/prp:review` | PR code review |
+| `/prp:review-agents` | Multi-agent PR review |
 | `/prp:review-fix` | Auto-fix all review issues |
 | `/prp:feature-review` | Feature & code review (`--focus`, `--quick`, `--single`) |
+| `/prp:verify` | Check a PR against acceptance criteria |
+| `/prp:qa` | QA verification |
+| `/prp:done` | Issue closure gate |
 
 ### Debug & Issue
 
@@ -105,12 +110,12 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Feature | Claude Code | OpenCode |
 |---------|------------|----------|
-| Commands | 17 | 15 |
+| Commands | 20 | 20 |
 | Parallel agents | review-agents, feature-review | review-agents, feature-review (if Agent tool supported) |
 | Command format | `/prp-core:command` | `/prp:command` |
 | Storage | `.claude/commands/` | `.opencode/commands/prp/` |
 | File format | `.md` | `.md` |
-| Namespaces | 3 (core, mkt, bot) | 1 (prp) |
+| Namespaces | 1 (core) | 1 (prp) |
 
 ## Cross-Adapter Comparison
 

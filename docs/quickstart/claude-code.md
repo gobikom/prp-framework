@@ -1,6 +1,6 @@
 # Quick Start: PRP Framework with Claude Code
 
-Claude Code เป็น primary tool ของ PRP (Prompt-Run-Perfect) Framework -- รองรับครบทุก feature: 19 core commands, 31 agents, hooks, skills, และ multi-agent parallel execution
+Claude Code เป็น primary tool ของ PRP (Prompt-Run-Perfect) Framework -- รองรับครบทุก feature: 20 commands, 31 agents, hooks, skills, และ multi-agent parallel execution
 
 ## Setup
 
@@ -37,6 +37,7 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-core:implement` | Execute plan (one-shot) |
 | `/prp-core:commit` | Smart staging + conventional commit |
 | `/prp-core:pr` | Create pull request |
+| `/prp-core:project-context` | Generate `PROJECT.md` |
 
 ### Review
 
@@ -46,6 +47,9 @@ cd .prp && ./scripts/install.sh && cd ..
 | `/prp-core:review-agents` | Multi-agent parallel PR review |
 | `/prp-core:review-fix` | Auto-fix all review issues |
 | `/prp-core:feature-review` | Feature & code review (parallel agents; `--single` for one session) |
+| `/prp-core:verify` | Check a PR against acceptance criteria |
+| `/prp-core:qa` | QA verification |
+| `/prp-core:done` | Issue closure gate |
 
 ### Debug & Issue
 
@@ -98,7 +102,7 @@ cd .prp && ./scripts/install.sh && cd ..
 
 ## Claude Code Exclusive Features
 
-- **30 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
+- **31 Specialized Agents** -- `.claude/agents/` directory, ใช้ได้ทั้ง development, business, และ strategy agents
 - **Skills Support** -- `.claude/skills/` for reusable prompt patterns
 - **Multi-Agent Parallel Execution** -- `review-agents` และ `feature-review` รัน agents พร้อมกัน
 - **Command Namespace** -- `/prp-core:`

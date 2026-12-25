@@ -35,6 +35,25 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-25
+
+### Changed
+- **Breaking (4.0.0)**: Codex and Antigravity share one skill set in `.agents/skills/prp-<name>/`. `scripts/install.sh` installs it there and removes the framework's names from `.codex/skills` and `.agents/workflows/prp`, keeping other files and anything behind a linked directory. With the Codex `prp-core` plugin installed, the skills are skipped unless `PRP_AGENTS_SKILLS=1`. `scripts/sync.sh` writes the new target and removes nothing. Antigravity users invoke `prp-<name>` instead of `/prp-<name>`. See `docs/migration/v3.0-to-v4.0.md`.
+- `adapters.yml` accepts an `args_note` string on a markdown adapter; the generator writes it below the frontmatter. The Codex skills use it to explain `$ARGUMENTS`, and refer to other commands by plain `prp-<name>`.
+- **Breaking (4.0.0)**: `feature-review` now runs specialized agents in parallel by default and takes over `feature-review-agents`. `--single`, or a tool without sub-agents, runs the passes one after another in the current session (the old `feature-review` behaviour). `--focus` and `--quick` work in both modes. See `docs/migration/v3.0-to-v4.0.md`.
+
+### Removed
+- **Breaking (4.0.0)** (#457): the nine marketing and bot commands `landing`, `demo`, `pitch`, `competitor`, `intent`, `flow`, `prompt-eng`, `voice-ux` and `integration` are removed from every adapter, together with the Claude Code `/prp-mkt:` and `/prp-bot:` namespaces. On upgrade, `scripts/install.sh` removes what v3 installed: `.claude/commands/prp-mkt`, `.claude/commands/prp-bot`, the Codex and thClaws `prp-<name>` skills (a skill of your own with one of those nine `prp-` names in these directories is removed too), and the OpenCode, Gemini and Antigravity files for those names. A file behind a linked directory is kept and reported so you can remove it by hand. No command replaces them; the business agents are unchanged.
+- **Breaking (4.0.0)**: the separate Antigravity adapter, `adapters/antigravity/`.
+- **Breaking (4.0.0)**: the `feature-review-agents` command and its five generated adapter files. `scripts/install.sh` removes the old installed targets.
+
+### Fixed
+- `issue-investigate`, `issue-fix`, `design` and `feature-review` (#454): code fences are paired again, so their templates render as one block each. A test in `tests/commands/structure.bats` checks the pairing in every prompt except `flow.md`, `integration.md` and `intent.md`.
+- `design` and `prd` (#454): the existing-file check now matches the file names these prompts write (`-design-*.md`, `-prd-*.md`), not only an `-agents` suffix.
+
+### Security
+- `prp-review-agents` (#441): `dlink` no longer lets a committed `.prp-output` or `.prp-output/reviews` symlink through when its name is a non-ASCII case variant (`reviewſ`, U+017F) or carries a code point HFS+ ignores (U+200C). It now reads the whole index with `core.quotepath` forced on and treats a same-depth tracked symlink whose name git quotes (a non-ASCII byte, or `"`, `\` or a control character), and whose remaining ASCII characters (possibly none) fit the component in order, as tracked ("may be a case variant of ... — treated as tracked"). ASCII names that git does not quote are judged as before. If `git ls-files` fails, the WARNING now carries only git's stderr (at most 300 bytes), never index content. Tests E6m-E6s in `tests/commands/l2-comments.bats`; E6h's git stub now fails by call count, and the adapter matrix pins the new TAP plan count.
+
 ## [3.0.6] — 2026-12-24
 
 ### Added
