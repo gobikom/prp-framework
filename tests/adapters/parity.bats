@@ -641,6 +641,19 @@ with open('$f', 'rb') as fh:
         || { echo "$output" | grep -E '\[(CHANGED|NEW)\]|WARNING|ERROR|Results:'; false; }
 }
 
+# The generator never deletes outputs and --diff only visits files it would write, so a stray
+# file beside them goes unnoticed: compare the whole file set of every generated directory.
+@test "generated adapter directories hold exactly the files adapters.yml produces" {
+    local expected actual dirs
+    expected=$(yml_eval "'\n'.join(sorted((a.get('group_dirs') or {}).get(v.get('group'), n) + '/' + a['file_pattern'].replace('{name}', k) for n, a in c['adapters'].items() for k, v in c['commands'].items()))")
+    [ -n "$expected" ]
+    dirs=$(yml_eval "' '.join(c['adapters'])")
+    [ -n "$dirs" ]
+    # $dirs is split on purpose: one find argument per adapter directory.
+    actual=$(cd "$FRAMEWORK_DIR/adapters" && find $dirs ! -type d | LC_ALL=C sort)
+    diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+}
+
 # ─────────────────────────────────────────────
 # 22. Overlay output verification (from #34 review)
 # ─────────────────────────────────────────────
