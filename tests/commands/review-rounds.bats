@@ -324,9 +324,14 @@ all_pos() { # <ERE>
   stepA="$BATS_TEST_TMPDIR/stepA.sh"
   awk -v want="**Step A" 'index($0, want) == 1 {f=1} f && /^```bash$/ {b=1; next} b && /^```$/ {exit} b' "$ADAPTER" | sed 's/{NUMBER}/7/g' > "$stepA"
   [ -s "$stepA" ]
+  # the fence calls scripts/review/post.sh, which holds Step A's logic
+  local script="$ROOT/scripts/review/post.sh"
+  pos "$stepA" 'bash "\$PRP_DIR/scripts/review/post\.sh" l2-start 7'
   neg "$stepA" 'curr-run\.env'
-  pos "$stepA" 'RUN_ID=\$\(bash "\$PRP_DIR/scripts/review/run-id\.sh" new\)'
+  neg "$script" 'curr-run\.env'
+  pos "$script" 'RUN_ID=\$\(bash "\$PRP_DIR/scripts/review/run-id\.sh" new\)'
   neg "$stepA" 'od -An -N4'
+  neg "$script" 'od -An -N4'
 }
 
 @test "the FATAL guard and its pass-deadline echo line are pinned in the prompt and all 5 adapters, not just claude-code (round-7 Important)" {

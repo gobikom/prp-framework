@@ -1,0 +1,2 @@
+### Changed
+- `prp-review-agents --l2-comments`: Step A and Step C now call `scripts/review/post.sh` (`l2-start <N>`, `l2-post <N>`) after their `.prp` checks, instead of carrying the posting bash in the prompt. Posted comments, messages and exit codes are unchanged, with one ordering difference: Step A checks `.prp` first, so a bad `.prp` is reported before any other fault and no earlier run file is removed. Covered by `tests/commands/l2-comments.bats` (K1-K5 are new).
