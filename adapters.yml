@@ -202,8 +202,8 @@ commands:
   project-context:
     description:
       claude-code: "Generate PROJECT.md — compact project context for AI + human"
-      default: "Generate PROJECT.md from code analysis, PRDs, and business context. Creates compact project documentation for AI token efficiency and human readability."
-    argument-hint: "[--from-prd <path>] [--from-business-context <path>]"
+      default: "Generate PROJECT.md from code analysis and PRDs. Creates compact project documentation for AI token efficiency and human readability."
+    argument-hint: "[--from-prd <path>]"
     codex-short-description: "Generate PROJECT.md"
     opencode-agent: "plan"
 

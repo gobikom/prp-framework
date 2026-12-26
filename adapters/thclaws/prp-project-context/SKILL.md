@@ -1,6 +1,6 @@
 ---
 name: prp-project-context
-description: "Generate PROJECT.md from code analysis, PRDs, and business context. Creates compact project documentation for AI token efficiency and human readability."
+description: Generate PROJECT.md from code analysis and PRDs. Creates compact project documentation for AI token efficiency and human readability.
 metadata:
   short-description: Generate PROJECT.md
 ---
@@ -21,7 +21,7 @@ All other phases run unchanged.
 
 Arguments: `$ARGUMENTS`
 
-Format: `[--from-prd <path>] [--from-business-context <path>]`
+Format: `[--from-prd <path>]`
 
 ## Mission
 
@@ -50,7 +50,6 @@ cat ARCHITECTURE.md 2>/dev/null
 # PRP artifacts
 ls .prp-output/prds/*.md 2>/dev/null
 ls .prp-output/prds/drafts/*.md 2>/dev/null
-cat .prp-output/BUSINESS-CONTEXT.md 2>/dev/null
 
 # Other docs
 ls docs/*.md 2>/dev/null
@@ -86,19 +85,10 @@ From PRD, extract:
 - **Key Hypothesis** → PROJECT.md "What & Why" one-liner context
 - **Decisions Log** → PROJECT.md "Key Decisions" section
 
-### 1.4 Extract from Business Context (if available)
-
-From BUSINESS-CONTEXT.md, extract:
-- **Product description** → "What & Why" section
-- **Target customer** → "Users" section
-- **Differentiation** → "Key Decisions" context
-- **Constraints** → "Constraints & Gotchas" section
-
 **PHASE_1_CHECKPOINT:**
 - [ ] CLAUDE.md read (if exists)
 - [ ] README.md read (if exists)
 - [ ] PRDs checked and extracted (if exist)
-- [ ] BUSINESS-CONTEXT checked (if exists)
 - [ ] Codebase structure analyzed
 - [ ] Tech stack identified
 
@@ -114,7 +104,7 @@ Write draft content for sections that need human review:
 |---------|---------------|
 | What & Why | PRD problem statement > README first paragraph > CLAUDE.md description |
 | Problem | PRD evidence + problem statement > README "why" section |
-| Users | PRD users & context > BUSINESS-CONTEXT target customer > CLAUDE.md |
+| Users | PRD users & context > CLAUDE.md |
 | Requirements | PRD MoSCoW > README features list > code analysis |
 | Key Decisions | CLAUDE.md architecture decisions > PRD decisions log > code patterns |
 | Constraints | PRD risks > CLAUDE.md gotchas > runtime observations |
@@ -242,7 +232,7 @@ fi
 **Project:** {name}
 **Lines:** {count}
 **Sections:** {list of sections}
-**Sources used:** {CLAUDE.md, README.md, PRD, BUSINESS-CONTEXT, code analysis}
+**Sources used:** {CLAUDE.md, README.md, PRD, code analysis}
 
 ### Human Review Needed
 

@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 mode: fast-track
 runner: python3 + bats (CI)
 ---
