@@ -127,7 +127,9 @@ post() { run bash stepC.sh; }
 
 @test "the adapter documents --l2-comments and both steps extract" {
   grep -q -- '--l2-comments' "$ADAPTER"
-  grep -q 'Generated-by: prp-review-agents v' stepC.sh
+  grep -Fq 'post.sh" l2-start 7' stepA.sh
+  grep -Fq 'post.sh" l2-post 7' stepC.sh
+  grep -q 'Generated-by: prp-review-agents v' "$ROOT/scripts/review/post.sh"
 }
 
 @test "three well-formed comments are posted, one per core pass, with one run id" {
@@ -1618,7 +1620,7 @@ SH
 }
 
 @test "B4A3: Step C requests exactly one base64 body field" {
-  grep -Fq -- "--jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | @base64'" stepC.sh
+  grep -Fq -- "--jq '.[] | select(.user.login == env.TRUSTED_LOGIN) | .body | @base64'" "$ROOT/scripts/review/post.sh"
 }
 
 jq_command_hits() {
@@ -1649,6 +1651,9 @@ REGEX
     rc=0; jq_command_hits "$WORK/fence.sh" || rc=$?
     [ "$rc" -eq 1 ] || return 1
   done
+  # the posting logic itself now lives in the script the fence calls
+  rc=0; jq_command_hits "$ROOT/scripts/review/post.sh" || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # --- prp-framework#310: BSD/macOS od pads its output; the final-byte check must not depend on spacing ---
@@ -2014,9 +2019,9 @@ nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); 
   [ -z "$(ls -A "$NF/e")" ]
 }
 
-@test "D-NO-FOLLOW E6j: every dlink definition (9 call sites) is byte-identical" {
+@test "D-NO-FOLLOW E6j: every dlink definition (8 call sites) is byte-identical" {
   n=$(grep -c 'dlink() {' "$ADAPTER")
-  [ "$n" -eq 9 ]
+  [ "$n" -eq 8 ]
   one=$(grep -o 'dlink() {.*return 1; }' "$ADAPTER" | head -n1)
   [ -n "$one" ]
   [ "$(grep -cF -- "$one" "$ADAPTER")" -eq "$n" ]
@@ -2230,4 +2235,71 @@ NF_ZWNJ=$'\xe2\x80\x8c' # U+200C ZERO WIDTH NON-JOINER: ignored by HFS+ name com
   [ "$status" -eq 0 ]
   [ ! -L .prp-output/reviews/pr-context-fix ]
   [ -L "$NF/d/x.md" ] && [ "$(ls -A "$NF/d")" = x.md ]
+}
+
+# --- review kernel A1: Step A and Step C call scripts/review/post.sh after their .prp checks ---
+plant_marker() { printf '#!/usr/bin/env bash\ntouch "$WORK/post.ran"\n' > "$1/scripts/review/post.sh"; }   # proves post.sh never started
+refused() { # refused <fence script> <message>
+  run env -u REVIEWED_HEAD_SHA bash "$1"
+  [ "$status" -eq 1 ] && [[ "$output" == *"$2"* ]] && [ ! -e "$WORK/post.ran" ]
+}
+
+@test "K1: a tracked .prp, or a failed tracked-check, FATALs in both steps and post.sh never starts" {
+  start; [ "$status" -eq 0 ]; write_all
+  plant_marker prp
+  git add -f .prp && git commit -q -m tracked
+  refused stepA.sh "FATAL: .prp is tracked by the reviewed tree"
+  refused stepC.sh "FATAL: .prp is tracked by the reviewed tree"
+  printf '#!/usr/bin/env bash\nexit 128\n' > bin/git && chmod +x bin/git
+  refused stepA.sh "FATAL: cannot check whether .prp is tracked"
+  refused stepC.sh "FATAL: cannot check whether .prp is tracked"
+  [ "$(wc -l < "$WORK_LOG")" -eq 0 ]
+}
+
+@test "K2: a missing .prp, or a .prp directory in place of the symlink, FATALs in both steps and post.sh never starts" {
+  start; [ "$status" -eq 0 ]; write_all
+  rm .prp
+  refused stepA.sh "FATAL: .prp is not a symlink to the installed prp-framework — no comments posted"
+  refused stepC.sh "FATAL: cannot find the installed prp-framework scripts via .prp — nothing posted"
+  cp -R prp .prp
+  plant_marker .prp
+  refused stepA.sh "FATAL: .prp is not a symlink to the installed prp-framework — no comments posted"
+  refused stepC.sh "FATAL: cannot find the installed prp-framework scripts via .prp — nothing posted"
+  [ "$(wc -l < "$WORK_LOG")" -eq 0 ]
+}
+
+@test "K3: post.sh refuses bad arguments with usage and exit 2, without calling gh or touching a file" {
+  start; [ "$status" -eq 0 ]; write_all
+  mv bin/gh bin/gh.real
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$WORK/gh.calls"\nexec "$WORK/bin/gh.real" "$@"\n' > bin/gh; chmod +x bin/gh
+  before="$(find .prp-output -type f -exec cksum {} + | sort)"
+  local args
+  for args in "" "l2-start" "l2-post" "7" "l2-start x" "l2-post 0" "l2-start 07" "l2-post -1" "l2-start 7;x" \
+    "l2-start 7 extra" "l2-post 7 extra" "post 7" "L2-START 7"; do
+    run bash -c 'set -f; bash prp/scripts/review/post.sh $1 > out 2> err' _ "$args"
+    [ "$status" -eq 2 ] || { echo "args '$args': status $status"; return 1; }
+    grep -q '^usage: post.sh l2-start <PR number>' err || { echo "args '$args': no usage"; return 1; }
+    [ ! -s out ]
+  done
+  [ ! -e gh.calls ]
+  [ "$(find .prp-output -type f -exec cksum {} + | sort)" = "$before" ]
+}
+
+@test "K4: post.sh carries the same dlink definition as the prompt" {
+  one=$(prompt_text "$ADAPTER" | grep -o 'dlink() {.*return 1; }' | head -n1)
+  [ -n "$one" ]
+  [ "$(grep -o 'dlink() {.*return 1; }' "$ROOT/scripts/review/post.sh")" = "$one" ]
+}
+
+@test "K5: every gh call Step C makes names the PR the step was called with" {
+  start; [ "$status" -eq 0 ]; write_all
+  mv bin/gh bin/gh.real
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$WORK/gh.calls"\nexec "$WORK/bin/gh.real" "$@"\n' > bin/gh; chmod +x bin/gh
+  post
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^pr comment 7 --body-file ' gh.calls)" -eq 3 ]
+  [ "$(grep -c '^pr comment ' gh.calls)" -eq 3 ]
+  [ "$(grep -c '^pr view 7 --json headRefOid ' gh.calls)" -eq 1 ]
+  [ "$(grep -c '^api repos/{owner}/{repo}/pulls/7/commits ' gh.calls)" -eq 1 ]
+  [ "$(grep -c '^api repos/{owner}/{repo}/issues/7/comments ' gh.calls)" -eq 1 ]
 }
