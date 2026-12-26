@@ -35,6 +35,11 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.1.1] — 2026-12-27
+
+### Removed
+- `project-context`: the `--from-business-context` flag and the reading of `BUSINESS-CONTEXT.md` are gone. The only producer of that file was removed in 4.1.0; put the same input in the PRD or in `CLAUDE.md`.
+
 ## [4.1.0] — 2026-12-26
 
 ### Added
