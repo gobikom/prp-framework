@@ -198,11 +198,14 @@ git status
 git pull --rebase origin main 2>/dev/null || git pull origin main
 ```
 
+**Re-check `.prp`:** the base may have changed. Run the Step 0.4 fence again in the current directory before Phase 4, even if the sync changed nothing or earlier phases were skipped. Same rule: on `STOP:`, stop and report it; do not implement.
+
 **PHASE_3_CHECKPOINT:**
 
 - [ ] Git state is clean and correct
 - [ ] On appropriate branch (created or existing)
 - [ ] Up to date with main
+- [ ] `.prp` re-checked after the sync (no `STOP:`)
 
 ---
 

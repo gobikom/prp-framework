@@ -197,11 +197,14 @@ git fetch origin
 git pull --rebase origin main 2>/dev/null || true
 ```
 
+**Re-check `.prp`:** the base may have changed. Run the Phase 0.0 fence again in the current directory before Phase 3, even if the sync changed nothing or earlier phases were skipped. Same rule: on `STOP:`, stop and report it; do not implement.
+
 **PHASE_2_CHECKPOINT:**
 
 - [ ] On correct branch (not main with uncommitted work)
 - [ ] Working in isolated worktree (or existing feature branch)
 - [ ] Up to date with remote
+- [ ] `.prp` re-checked after the sync (no `STOP:`)
 
 ---
 

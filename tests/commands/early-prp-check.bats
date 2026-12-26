@@ -218,6 +218,49 @@ state() {
   stopped
 }
 
+@test "E15: a rebase onto a base that tracks .prp turns the same fence to STOP" {
+  git branch -M main
+  git checkout -q -b feature
+  git commit -q --allow-empty -m work
+  git checkout -q main
+  mkdir .prp && echo a > .prp/a
+  git add .prp && git commit -q -m "track .prp"
+  git checkout -q feature
+  check
+  warned "is not installed here"
+  git rebase -q main
+  check
+  stopped
+}
+
+# rechecked <file> <implementation heading>: the re-check line and its checkpoint item
+# both sit after the base sync and before the implementation phase
+rechecked() {
+  [ -f "$1" ] || { echo "missing: $1"; return 1; }
+  awk -v h="$2" '
+    index($0, "git pull --rebase origin main") == 1 && !s { s = NR }
+    s && index($0, "**Re-check `.prp`:**") == 1 && !r { r = NR }
+    r && index($0, "- [ ] `.prp` re-checked after the sync") == 1 && !c { c = NR }
+    index($0, h) == 1 && !i { i = NR }
+    END { exit !(s && r && c && i && s < r && c < i) }
+  ' "$1" || { echo "no re-check between the sync and '$2' in $1"; return 1; }
+}
+
+@test "E16: implement and issue-fix re-check after the base sync, before implementing" {
+  local name heading f
+  for name in implement issue-fix; do
+    case "$name" in
+      implement) heading="## Phase 3:" ;;
+      issue-fix) heading="## Phase 4:" ;;
+    esac
+    for f in "prompts/$name.md" "adapters/claude-code/prp-$name.md" \
+             "adapters/codex/prp-$name/SKILL.md" "adapters/gemini/$name.toml" \
+             "adapters/opencode/$name.md" "adapters/thclaws/prp-$name/SKILL.md"; do
+      rechecked "$ROOT/$f" "$heading"
+    done
+  done
+}
+
 @test "E14: the three prompts carry one identical fence, before any work" {
   local prompt heading before want="" got
   for prompt in implement run-all issue-fix; do
