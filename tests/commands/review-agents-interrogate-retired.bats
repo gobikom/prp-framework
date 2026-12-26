@@ -98,7 +98,9 @@ assert_not_reached() { [ ! -e "$LOG" ] || { echo "runner/tool reached: $(cat "$L
   for f in $EXPECTED_FILES; do
     t=$(prompt_text "$ROOT/$f")
     [ "$(grep -cF "$HEADING" <<<"$t")" = 1 ]
-    w=$(grep -nF '> "$D/pr-{NUMBER}-round"' <<<"$t" | head -1 | cut -d: -f1)
+    # the round-file write is in scripts/review/prepare.sh, run by the 2.0 fence's call
+    grep -qF '> "$D/pr-$PR-round"' "$ROOT/scripts/review/prepare.sh"
+    w=$(grep -nF 'bash "$PRP_DIR/scripts/review/prepare.sh" head ' <<<"$t" | head -1 | cut -d: -f1)
     c=$(grep -nF "$HEADING" <<<"$t" | cut -d: -f1); a=$(grep -nF '### 2.0a Review Mode Decision' <<<"$t" | cut -d: -f1)
     [ -n "$w" ] && [ "$w" -lt "$c" ] && [ "$c" -lt "$a" ] || { echo "$f: $w $c $a" >&2; return 1; }
     grep -qF '[--interrogate|--no-interrogate]' <<<"$t"   # still accepted by the grammar
