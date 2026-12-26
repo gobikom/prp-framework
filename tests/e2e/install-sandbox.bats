@@ -426,7 +426,7 @@ v3_status_after_files() {  # creates the files under $SANDBOX/.prp-output/review
 }
 
 # Drift guard, Invariant A of the PR #253 re-plan: the per-round file set is DERIVED from the
-# prompt, so a new `pr-{NUMBER}-<x>` or `pr-context-<branch>` file written by prp-review-agents
+# prompt and the review scripts it calls, so a new `pr-{NUMBER}-<x>` or `pr-context-<branch>` file written by prp-review-agents
 # fails here until install.sh's v3 block covers it. Placeholders: {NUMBER}/${NUMBER}/$NUMBER ->
 # 12, $PASS and * -> a pass name, a trailing '-' (`pr-{NUMBER}-l2-<pass>.md` cut at '<') -> a
 # pass body name. Branch placeholders take every boundary case: no '/', one '/', several '/'
@@ -434,9 +434,11 @@ v3_status_after_files() {  # creates the files under $SANDBOX/.prp-output/review
 @test "v3: every per-round file named in prompts/review-agents.md is ignored, for every branch shape" {
     bash "$INSTALL_SCRIPT" >/dev/null 2>&1
     prompt="$REAL_FRAMEWORK_DIR/prompts/review-agents.md"
-    names=$(grep -oE 'pr-(\{NUMBER\}|\$\{NUMBER\}|\$NUMBER)-[A-Za-z0-9_.$*-]*' "$prompt" | sort -u \
-        | sed -E 's/\{NUMBER\}|\$\{NUMBER\}|\$NUMBER/12/; s/\$PASS|\*/code-reviewer/g; s/-$/-code-reviewer.md/')
-    ctx=$(grep -oE 'pr-context-(\{BRANCH\}|\$\{BRANCH[A-Z_]*\}|\*)\.md' "$prompt" | sort -u)
+    # the prompt's bash moves into scripts/review/ (which spells the number $PR): read both
+    sources=("$prompt" "$REAL_FRAMEWORK_DIR"/scripts/review/*.sh)
+    names=$(grep -ohE 'pr-(\{NUMBER\}|\$\{NUMBER\}|\$NUMBER|\$\{PR\}|\$PR)-[A-Za-z0-9_.$*-]*' "${sources[@]}" | sort -u \
+        | sed -E 's/\{NUMBER\}|\$\{NUMBER\}|\$NUMBER|\$\{PR\}|\$PR/12/; s/\$PASS|\*/code-reviewer/g; s/-$/-code-reviewer.md/')
+    ctx=$(grep -ohE 'pr-context-(\{BRANCH\}|\$\{BRANCH[A-Z_]*\}|\*)\.md' "${sources[@]}" | sort -u)
     # `--single` writes pr-{NUMBER}-review-{TOOL}.md: the single-session artifact that `review`
     # has always written. It is a kept review record, not a per-round scratch file, and the v3
     # block has never ignored it. It is the one name left out, by exact match; it must be present
