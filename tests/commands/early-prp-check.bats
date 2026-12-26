@@ -261,6 +261,63 @@ rechecked() {
   done
 }
 
+@test "E17: a worktree made from a main that tracks .prp is refused after the outer check passed" {
+  git branch -M main
+  git checkout -q -b outer
+  git checkout -q main
+  mkdir .prp && echo a > .prp/a
+  git add .prp && git commit -q -m "track .prp"
+  git checkout -q outer
+  check
+  warned "is not installed here"
+  git worktree add -q "$BATS_TEST_TMPDIR/wt" -b feature/x main
+  cd "$BATS_TEST_TMPDIR/wt"
+  check
+  stopped
+}
+
+# refusal_is_terminal <implement file>: each of its two refusal sites, taken on its own,
+# tells the child to end with STOPPED: tracked-prp and to write nothing
+refusal_is_terminal() {
+  [ -f "$1" ] || { echo "missing: $1"; return 1; }
+  local first recheck site
+  first="$(awk 'index($0, "## Phase 0.0:") == 1 {f=1} f && /^```bash$/ {exit} f' "$1")"
+  recheck="$(awk 'index($0, "**Re-check `.prp`:**") == 1' "$1")"
+  for site in first recheck; do
+    [[ "${!site}" == *'`STOPPED: tracked-prp — '* && "${!site}" == *"write no report and no review context"* ]] ||
+      { echo "the $site refusal is not terminal in $1"; return 1; }
+  done
+}
+
+# parent_stops <run-all file>: Step 3's STOPPED: rule skips 3.1 and 3.2 and comes before them
+parent_stops() {
+  [ -f "$1" ] || { echo "missing: $1"; return 1; }
+  awk '
+    index($0, "### Step 3: IMPLEMENT") == 1 { s = NR }
+    s && index($0, "**Hard STOP — `STOPPED:` output**") == 1 && !r {
+      if (index($0, "do NOT proceed to Step 3.1") && index($0, "do NOT run the Step 3.2")) r = NR
+    }
+    index($0, "**TRANSITION**: Implement succeeded") == 1 && !t { t = NR }
+    index($0, "#### 3.1 ") == 1 && !a { a = NR }
+    index($0, "#### 3.2 ") == 1 && !b { b = NR }
+    END { exit !(s && r && t && a && b && r < t && r < a && r < b) }
+  ' "$1" || { echo "run-all does not stop before 3.1/3.2 in $1"; return 1; }
+}
+
+@test "E18: implement's refusal is the STOPPED: result run-all treats as terminal" {
+  local pair
+  for pair in \
+    "prompts/implement.md prompts/run-all.md" \
+    "adapters/claude-code/prp-implement.md adapters/claude-code/prp-run-all.md" \
+    "adapters/codex/prp-implement/SKILL.md adapters/codex/prp-run-all/SKILL.md" \
+    "adapters/gemini/implement.toml adapters/gemini/run-all.toml" \
+    "adapters/opencode/implement.md adapters/opencode/run-all.md" \
+    "adapters/thclaws/prp-implement/SKILL.md adapters/thclaws/prp-run-all/SKILL.md"; do
+    refusal_is_terminal "$ROOT/${pair% *}"
+    parent_stops "$ROOT/${pair#* }"
+  done
+}
+
 @test "E14: the three prompts carry one identical fence, before any work" {
   local prompt heading before want="" got
   for prompt in implement run-all issue-fix; do

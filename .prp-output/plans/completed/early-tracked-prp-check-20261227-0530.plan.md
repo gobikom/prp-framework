@@ -140,3 +140,25 @@ Docs: one line in `docs/` only if a page lists implement's phases by number (`gr
 ## Confidence Score
 
 9/10 (P2 G2 I2 V1 T2)
+
+## Amendment 2 (after the second change request on #470): the refusal must end the whole run
+
+Invariant: when the `.prp` check refuses, no later step of that run happens, whichever prompt ran the check.
+Verified by: E15, E16 (existing), E17, E18 (new).
+
+Callers, from `grep -nE '(\{TOOL\}|prp-core):(prp-)?(implement|issue-fix|run-all)' prompts/*.md`: `run-all` Step 3 is the only
+prompt that delegates to a checked prompt. `issue-fix` and `run-all` itself have no parent prompt.
+
+| Arm | Where the refusal happens | Required result | Test | Mutation that turns it red |
+|---|---|---|---|---|
+| A | `run-all` Step 0.4, top level | the run stops there, before Step 0.5 | E14 (existing order check) | move Step 0.4 after Step 0.5 |
+| B | `implement` Phase 0.0, called by `run-all` after it made a worktree from a `main` that tracks `.prp` | `implement` ends with a `STOPPED: tracked-prp` line, which `run-all` Step 3 treats as terminal | E17, E18 | drop the `STOPPED:` wording from Phase 0.0 |
+| C | `implement` re-check after the Phase 2 sync, called by `run-all` | same as B | E18 | drop the `STOPPED:` wording from the re-check |
+| D | `issue-fix` Step 0.4 and its re-check | the run stops; there is no parent to tell | E16 (existing) | existing |
+
+Design: change the child, not the parent. `run-all` already has one terminal protocol (`STOPPED:`); a second token there would
+give it two. The shell line stays `STOP:` (a diagnostic, shared byte for byte by three prompts); only the two reporting
+sentences in `prompts/implement.md` change.
+
+Not in scope: the older `STOP:` lines in `implement` (worktree creation errors) that have the same reporting gap. They
+predate this PR.

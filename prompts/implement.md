@@ -36,7 +36,7 @@ Execute the plan end-to-end with rigorous self-validation. You are autonomous.
 
 ## Phase 0.0: CHECK - Tracked .prp
 
-Run this first. If it prints `STOP:`, stop and report it; do not implement, and do not untrack or delete anything yourself. A `WARNING:` line goes in your report and work continues.
+Run this first. If it prints `STOP:`, end this command here: do not implement, do not untrack or delete anything yourself, write no report and no review context (this overrides Early Abort), and make your final result line `STOPPED: tracked-prp — <the fence's STOP: text>`, because `run-all` treats only `STOPPED:` as terminal. A `WARNING:` line goes in your report and work continues.
 
 ```bash
 # Early tracked-.prp check (agent-devops#1413). Reads the index only: runs nothing under .prp, changes nothing.
@@ -193,7 +193,7 @@ git fetch origin
 git pull --rebase origin main 2>/dev/null || true
 ```
 
-**Re-check `.prp`:** the base may have changed. Run the Phase 0.0 fence again in the current directory before Phase 3, even if the sync changed nothing or earlier phases were skipped. Same rule: on `STOP:`, stop and report it; do not implement.
+**Re-check `.prp`:** the base may have changed. Run the Phase 0.0 fence again in the current directory before Phase 3, even if the sync changed nothing or earlier phases were skipped. Same rule: on `STOP:`, end this command here: do not implement, do not untrack or delete anything yourself, write no report and no review context (this overrides Early Abort), and make your final result line `STOPPED: tracked-prp — <the fence's STOP: text>`, because `run-all` treats only `STOPPED:` as terminal.
 
 **PHASE_2_CHECKPOINT:**
 
