@@ -22,6 +22,27 @@ Execute the implementation plan from `{TOOL}:issue-investigate`:
 
 ---
 
+## Step 0.4: CHECK TRACKED .prp
+
+Run this first. If it prints `STOP:`, stop and report it; do not implement, and do not untrack or delete anything yourself. A `WARNING:` line goes in your report and work continues.
+
+```bash
+# Early tracked-.prp check (agent-devops#1413). Reads the index only: runs nothing under .prp, changes nothing.
+PRP_TOP=$(git rev-parse --show-toplevel) || { echo "STOP: not inside a git work tree (git error above)" >&2; exit 1; }
+PRP_IDX=$(git -C "$PRP_TOP" ls-files -s -- ':(icase).prp') || { echo "STOP: cannot check whether .prp is tracked (git error above)" >&2; exit 1; }
+if [ -n "$PRP_IDX" ] && [ -n "$(printf '%s\n' "$PRP_IDX" | grep -v '^160000 ')" ]; then
+  echo "STOP: .prp is tracked by git in $PRP_TOP. PR review refuses a tracked .prp, so untrack it in its own commit first: git rm -r --cached .prp (keeps your local copy), then ignore /.prp" >&2; exit 1
+elif [ -n "$PRP_IDX" ]; then echo "WARNING: .prp is a git submodule; prp-review-agents refuses a tracked .prp at review time" >&2
+elif [ -L "$PRP_TOP/.prp" ] && [ ! -e "$PRP_TOP/.prp" ]; then echo "WARNING: .prp is a dangling link; re-run the framework's scripts/install.sh before review" >&2
+elif [ ! -e "$PRP_TOP/.prp" ]; then echo "WARNING: .prp is not installed here; the PR review needs it (framework scripts/install.sh)" >&2
+else
+  PRP_RC=0; git -C "$PRP_TOP" check-ignore -q -- .prp || PRP_RC=$?
+  case "$PRP_RC" in 0) echo "OK: .prp is local and ignored" ;; 1) echo "WARNING: .prp is untracked but not ignored; git add -A would commit it. Ignore /.prp (a .prp/ rule does not match a symlink)" >&2 ;; *) echo "WARNING: cannot check whether .prp is ignored (git exit $PRP_RC)" >&2 ;; esac
+fi
+```
+
+---
+
 ## Phase 1: LOAD - Get the Artifact
 
 ### 1.1 Determine Input Type
@@ -172,11 +193,14 @@ git status
 git pull --rebase origin main 2>/dev/null || git pull origin main
 ```
 
+**Re-check `.prp`:** the base may have changed. Run the Step 0.4 fence again in the current directory before Phase 4, even if the sync changed nothing or earlier phases were skipped. Same rule: on `STOP:`, stop and report it; do not implement.
+
 **PHASE_3_CHECKPOINT:**
 
 - [ ] Git state is clean and correct
 - [ ] On appropriate branch (created or existing)
 - [ ] Up to date with main
+- [ ] `.prp` re-checked after the sync (no `STOP:`)
 
 ---
 
