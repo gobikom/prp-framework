@@ -35,6 +35,26 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-26
+
+### Added
+- `review-agents --single`: run the review passes one after another in the current session (no sub-agents, no L2 comments, no marker). The artifact is `pr-<N>-review-<tool>.md` and it is not multi-agent evidence; `--single` with `--l2-comments` is refused. `run-all --review-single-agent` and its re-verify rounds now use it.
+
+### Changed
+- `review` is now a deprecated alias for `review-agents --single` and will be removed in a later release; `prompts/review.md` is deleted. The no-Agent-tool fallback of `review-agents` and the hints in `review-fix` name `review-agents --single`. `adapters.yml` alias entries accept an optional `alias-args` key. See `docs/migration/v4.0-to-v4.1.md`.
+
+### Removed
+- The 15 business agents that no prompt referenced: `automation-agent`, `business-context-agent`, `case-study-agent`, `content-marketing-agent`, `customer-discovery-agent`, `customer-success-agent`, `financial-agent`, `outreach-agent`, `partnership-agent`, `personal-brand-agent`, `positioning-strategy-agent`, `pricing-strategy-agent`, `proposal-agent`, `sales-enablement-agent` and `seo-sem-agent`. 16 agents remain. On upgrade `scripts/install.sh` removes the installed copies the framework itself delivered (a link into its agents directory, or an unmodified copy of the last shipped version). Edited copies, copies of an older version, other links and everything behind a linked `.claude/agents` are kept, with a warning.
+
+### Fixed
+- `qa` and `done` (#456): `qa --issue` now posts a comment for every verdict, starting with `## QA Verdict: …`, and `done` Gate 4 passes only on that exact line from an owner, member or collaborator. A failed post or issue creation exits non-zero and keeps the body file.
+- `verify` and `qa` (#456): the feature-map helper is run only from the untracked `.prp` symlink, not from a `scripts/` path that consumer projects do not have.
+- `scripts/prp-verify-map.sh stale` (#456): an error no longer follows a partial list of stale ids, and `verify` treats any non-zero `stale` exit as UNVERIFIED.
+- Review round cap texts (`prompts/run-all.md`, `docs/WORKFLOWS.md`, `docs/USER-GUIDE.md`, `README.md`, the `prp-core-runner` skill) now say 2, matching the round guard, which clamps a higher value; `scripts/prp-state.sh` stores and displays 2 by default.
+- The feature table in `AGENTS.md` and `adapters/generic/AGENTS.md` now lists the advanced commands as available in Codex, OpenCode, Gemini and Antigravity, and `README.md` counts 5 generated adapters.
+- Removed the stray `adapters/codex/prp-plan.md`; a test in `tests/adapters/parity.bats` keeps files the generator does not produce out of generated adapter directories.
+- `scripts/generate-adapters.py` runs on Python 3.9.
+
 ## [4.0.0] — 2026-12-25
 
 ### Changed

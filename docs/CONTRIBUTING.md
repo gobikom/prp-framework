@@ -386,10 +386,11 @@ Every **major** version MUST ship with `docs/migration/vX.0-to-vY.0.md` covering
 ## Release Process
 
 1. Update `CHANGELOG.md`: run `scripts/changelog-assemble.py X.Y.Z` (preview with `--dry-run`). It moves the `[Unreleased]` entries and every `changelog.d/` fragment into a new `## [X.Y.Z] — <date>` section and removes the folded fragments
-2. Update version in `README.md`
+2. Update the version in `README.md` and in `adapters/claude-code-plugin/plugins/prp-core/.codex-plugin/plugin.json` (`tests/scripts/release-versions.bats` checks that both match `CHANGELOG.md`)
 3. Create git tag: `git tag -a v1.1.0 -m "Release v1.1.0"`
 4. Push tag: `git push origin v1.1.0`
 5. Create GitHub Release with changelog
+6. On each host that uses the Codex plugin, after the release is merged and pulled, run `python3 scripts/package-codex-plugin.py` first and then `codex plugin add prp-core@prp-marketplace`
 
 ## Getting Help
 
