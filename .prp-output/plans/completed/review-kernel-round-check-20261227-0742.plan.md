@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: completed
 runner: bats
 mode: fast-track
 ---
