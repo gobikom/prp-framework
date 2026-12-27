@@ -308,7 +308,7 @@ Agents ถูกเรียกเป็นส่วนหนึ่งของ 
 
 ```bash
 # Full workflow: Plan → Implement → Review → PR
-/prp-core:prp-core-run-all
+/prp-core:prp-run-all
 ```
 
 **เหมาะกับ**: ต้องการให้ AI ทำตั้งแต่ต้นจนจบ

@@ -112,7 +112,7 @@ cd .prp && ./scripts/install.sh && cd ..
 |---------|------------|----------|
 | Commands | 20 | 20 |
 | Parallel agents | review-agents, feature-review | review-agents, feature-review (if Agent tool supported) |
-| Command format | `/prp-core:command` | `/prp:command` |
+| Command format | `/prp-core:prp-<command>` | `/prp:<command>` |
 | Storage | `.claude/commands/` | `.opencode/commands/prp/` |
 | File format | `.md` | `.md` |
 | Namespaces | 1 (core) | 1 (prp) |
@@ -121,11 +121,11 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | 20 | `.claude/commands/` |
-| Codex | `SKILL.md` | `$prp-cmd` | 20 | `.agents/skills/` |
-| **OpenCode** | **`.md`** | **`/prp:cmd`** | **20** | **`.opencode/commands/prp/`** |
-| Gemini | `.toml` | `/prp:cmd` | 20 | `.gemini/commands/prp/` |
-| Antigravity | `SKILL.md` | `prp-cmd` | 20 | `.agents/skills/` |
+| Claude Code | `.md` | `/prp-core:prp-<command>` | 20 | `.claude/commands/` |
+| Codex | `SKILL.md` | `$prp-<command>` | 20 | `.agents/skills/` |
+| **OpenCode** | **`.md`** | **`/prp:<command>`** | **20** | **`.opencode/commands/prp/`** |
+| Gemini | `.toml` | `/prp:<command>` | 20 | `.gemini/commands/prp/` |
+| Antigravity | `SKILL.md` | `prp-<command>` | 20 | `.agents/skills/` |
 
 ## Tips
 
