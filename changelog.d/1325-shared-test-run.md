@@ -1,0 +1,2 @@
+### Changed
+- `prp-review-agents` (agent-devops#1325): the tests the three core passes would each run are now run once per round, in the review clone at the reviewed head, by `scripts/review/shared-tests.sh`; each pass gets the one-line result and runs a command itself only when a finding needs a different one. Every per-pass comment starts its `Could not verify` section with `Shared tests: ...`. A saving, not a gate: a failing, unfinished or impossible run is shown and does not stop the round. Covered by `tests/scripts/shared-tests.bats` and `tests/commands/structure.bats`.
