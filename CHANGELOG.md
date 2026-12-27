@@ -35,6 +35,17 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-12-27
+
+### Added
+- `implement`, `run-all` and `issue-fix` (agent-devops#1413): a tracked `.prp` is now reported before any work starts, not first by the PR review after implementation and CI. A missing, dangling or not-ignored `.prp` prints a warning and the work continues. Tests: `tests/commands/early-prp-check.bats`.
+
+### Changed
+- `prp-review-agents` (agent-devops#1325): the tests the three core passes would each run are now run once per round, in the review clone at the reviewed head, by `scripts/review/shared-tests.sh`; each pass gets the one-line result and runs a command itself only when a finding needs a different one. Every per-pass comment starts its `Could not verify` section with `Shared tests: ...`. A saving, not a gate: a failing, unfinished or impossible run is shown and does not stop the round. Covered by `tests/scripts/shared-tests.bats` and `tests/commands/structure.bats`.
+- `prp-review-agents --l2-comments`: Step A and Step C now call `scripts/review/post.sh` (`l2-start <N>`, `l2-post <N>`) after their `.prp` checks, instead of carrying the posting bash in the prompt. Posted comments, messages and exit codes are unchanged, with one ordering difference: Step A checks `.prp` first, so a bad `.prp` is reported before any other fault and no earlier run file is removed. Covered by `tests/commands/l2-comments.bats` (K1-K5 are new).
+- `prp-review-agents`: phases 2.0, 2.0a and 2.0b now call `scripts/review/prepare.sh` (`head <N>`, `mode <N>`, `tier <N>`) after their `.prp` checks, instead of carrying the bash in the prompt. Saved files, messages and exit codes are unchanged, with two ordering differences: 2.0 checks `.prp` first, so a bad `.prp` is reported before any other fault and earlier scratch files stay; 2.0a and 2.0b now run the same `.prp` checks, which 2.0 has already passed. Covered by `tests/commands/l2-comments.bats` (`A2 K1`-`A2 K3` are new).
+- `prp-review-agents`: the Round Check now calls `scripts/review/round-check.sh <N> <important> <critical>` after the `.prp` checks, instead of carrying the bash in the prompt. Printed lines, the written file and the exit code are unchanged, with one difference: the block now needs an installed `.prp` (Phase 2.0 already refuses a run without one); if it prints FATAL, both lines are reported as "check by hand" and the verdict does not change. Covered by `tests/commands/l2-comments.bats` (`A3 R1`-`A3 R3` are new).
+
 ## [4.1.1] — 2026-12-27
 
 ### Removed
