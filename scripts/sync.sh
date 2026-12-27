@@ -95,16 +95,34 @@ sync_files_into_dir() {
     echo -e "${GREEN}  ✅ Synced: $name${NC}"
 }
 
-# Function: Sync the root AGENTS.md only if it is the framework's.
-# A project may keep its own file under that name; the framework's versions are
-# recognised by their first line.
+# Function: True only if target is, byte for byte, a version of source the framework shipped:
+# the current one, or an older one in the framework's git history. A heading is no proof,
+# because a project can add its own rules below it. Without that history the answer is no.
+# GIT_DIR and GIT_WORK_TREE are cleared so the project's own history is never read instead.
+is_shipped_version() {
+    local source=$1
+    local target=$2
+    local dir blob shipped
+
+    if cmp -s "$source" "$target"; then
+        return 0
+    fi
+    dir=$(dirname "$source")
+    blob=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$dir" hash-object --no-filters "$target" 2>/dev/null) || return 1
+    shipped=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$dir" log --format= --raw --no-abbrev -- "$(basename "$source")" 2>/dev/null) || return 1
+    [[ -n "$blob" && "$shipped" == *" $blob "* ]]
+}
+
+# Function: Sync the root AGENTS.md only if it is an unedited framework copy.
+# A project may keep its own file under that name, or its own rules inside a copy.
 sync_agents_md() {
     local source=$1
     local target=$2
     local name=$3
 
-    if [ -f "$target" ] && [ ! -L "$target" ] && [ "$(head -n 1 "$target")" != "$(head -n 1 "$source")" ]; then
-        echo -e "${YELLOW}  ⚠️  Kept (the project's own file): $name${NC}"
+    if [ -f "$target" ] && [ ! -L "$target" ] && ! is_shipped_version "$source" "$target"; then
+        echo -e "${YELLOW}  ⚠️  Kept (not an unedited framework copy): $name${NC}"
+        echo "     To replace it with the framework's: cp \"$source\" \"$target\""
         return 0
     fi
 
