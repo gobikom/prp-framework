@@ -107,7 +107,7 @@ For a submodule or a local clone:
 cd .prp && git pull --rebase origin main && ./scripts/install.sh && cd ..
 ```
 
-If your install uses copies instead of links, `./scripts/sync.sh` (run inside `.prp`) refreshes them. It replaces whole folders, including `.claude/agents/`, so move your own files out of them first.
+If your install uses copies instead of links, `./scripts/sync.sh` (run inside `.prp`) refreshes them. Your own files in `.claude/agents/` and an `AGENTS.md` you wrote or edited are kept. The other framework folders are replaced whole, so keep your own files out of them.
 
 See the [scripts reference](docs/SCRIPTS-REFERENCE.md) and the [migration guides](docs/migration/).
 

@@ -58,6 +58,77 @@ sync_file() {
     fi
 }
 
+# Function: Refresh only the shipped files inside a directory the project shares.
+# install.sh keeps the project's own agents next to the framework's, so the folder
+# must never be removed or replaced as a whole.
+sync_files_into_dir() {
+    local source=$1
+    local target=$2
+    local name=$3
+    local source_file target_file
+
+    if [ -L "$target" ]; then
+        echo -e "${GREEN}  ⏭️  Skipped (symlink): $name${NC}"
+        return 0
+    fi
+
+    if [ ! -d "$target" ]; then
+        echo -e "${YELLOW}  ⚠️  Not found: $target${NC}"
+        return 0
+    fi
+
+    for source_file in "$source"/*; do
+        if [ ! -f "$source_file" ]; then
+            continue
+        fi
+        target_file="$target/$(basename "$source_file")"
+        if [ -L "$target_file" ]; then
+            continue
+        fi
+        if [ -d "$target_file" ]; then
+            echo -e "${YELLOW}  ⚠️  Kept (a directory, not replaced): $target_file${NC}"
+            continue
+        fi
+        rm -f "$target_file"
+        cp "$source_file" "$target_file"
+    done
+    echo -e "${GREEN}  ✅ Synced: $name${NC}"
+}
+
+# Function: True only if target is, byte for byte, a version of source the framework shipped:
+# the current one, or an older one in the framework's git history. A heading is no proof,
+# because a project can add its own rules below it. Without that history the answer is no.
+# GIT_DIR and GIT_WORK_TREE are cleared so the project's own history is never read instead.
+is_shipped_version() {
+    local source=$1
+    local target=$2
+    local dir blob shipped
+
+    if cmp -s "$source" "$target"; then
+        return 0
+    fi
+    dir=$(dirname "$source")
+    blob=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$dir" hash-object --no-filters "$target" 2>/dev/null) || return 1
+    shipped=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$dir" log --format= --raw --no-abbrev -- "$(basename "$source")" 2>/dev/null) || return 1
+    [[ -n "$blob" && "$shipped" == *" $blob "* ]]
+}
+
+# Function: Sync the root AGENTS.md only if it is an unedited framework copy.
+# A project may keep its own file under that name, or its own rules inside a copy.
+sync_agents_md() {
+    local source=$1
+    local target=$2
+    local name=$3
+
+    if [ -f "$target" ] && [ ! -L "$target" ] && ! is_shipped_version "$source" "$target"; then
+        echo -e "${YELLOW}  ⚠️  Kept (not an unedited framework copy): $name${NC}"
+        echo "     To replace it with the framework's: cp \"$source\" \"$target\""
+        return 0
+    fi
+
+    sync_file "$source" "$target" "$name"
+}
+
 echo "📦 Syncing adapters..."
 echo ""
 
@@ -65,7 +136,7 @@ echo ""
 sync_directory "$FRAMEWORK_DIR/adapters/claude-code" "$PROJECT_DIR/.claude/commands/prp-core" "Claude Code Commands"
 
 # Sync Claude Code Agents
-sync_directory "$FRAMEWORK_DIR/adapters/claude-code-agents" "$PROJECT_DIR/.claude/agents" "Claude Code Agents"
+sync_files_into_dir "$FRAMEWORK_DIR/adapters/claude-code-agents" "$PROJECT_DIR/.claude/agents" "Claude Code Agents"
 
 # Sync Claude Code Skills
 for skill_dir in "$FRAMEWORK_DIR/adapters/claude-code-skills"/*; do
@@ -93,7 +164,7 @@ sync_directory "$FRAMEWORK_DIR/adapters/opencode" "$PROJECT_DIR/.opencode/comman
 sync_directory "$FRAMEWORK_DIR/adapters/gemini" "$PROJECT_DIR/.gemini/commands/prp" "Gemini"
 
 # Sync Generic
-sync_file "$FRAMEWORK_DIR/adapters/generic/AGENTS.md" "$PROJECT_DIR/AGENTS.md" "AGENTS.md"
+sync_agents_md "$FRAMEWORK_DIR/adapters/generic/AGENTS.md" "$PROJECT_DIR/AGENTS.md" "AGENTS.md"
 
 echo ""
 echo -e "${GREEN}✅ Sync complete!${NC}"
