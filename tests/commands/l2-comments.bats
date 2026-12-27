@@ -1034,9 +1034,16 @@ timeboxed() { # timeboxed <pass> [link]: rewrite one body so its Could not verif
   # grep match on gemini's raw .toml is byte-identical to the decoded prompt
   # text for both patterns below (the TOML escaping only affects embedded
   # backslash-newline continuations, not the matched substrings themselves).
-  g=$(grep -n 'round-guard.sh" --cap 2' "$ADAPTER" | head -1 | cut -d: -f1)
-  h=$(grep -n "> \"\$D/pr-{NUMBER}-reviewed-head\"" "$ADAPTER" | head -1 | cut -d: -f1)
+  # both now live in scripts/review/prepare.sh, which the 2.0 fence calls before 2.0a, 2.0b and the agents
+  local script="$ROOT/scripts/review/prepare.sh"
+  g=$(grep -n 'round-guard.sh" --cap 2' "$script" | head -1 | cut -d: -f1)
+  h=$(grep -n "> \"\$D/pr-\$PR-reviewed-head\"" "$script" | head -1 | cut -d: -f1)
   [ -n "$g" ] && [ -n "$h" ] && [ "$g" -lt "$h" ]
+  a=$(grep -nF 'prepare.sh" head {NUMBER}' "$ADAPTER" | cut -d: -f1)
+  b=$(grep -nF 'prepare.sh" mode {NUMBER}' "$ADAPTER" | cut -d: -f1)
+  c=$(grep -nF 'prepare.sh" tier {NUMBER}' "$ADAPTER" | cut -d: -f1)
+  d=$(grep -n '^### 2.1.1 ' "$ADAPTER" | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -n "$d" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ]
 }
 
 # --- 2.0a Review Mode Decision (review-diet plan PR-3 v1.3) ---
@@ -2019,9 +2026,9 @@ nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); 
   [ -z "$(ls -A "$NF/e")" ]
 }
 
-@test "D-NO-FOLLOW E6j: every dlink definition (8 call sites) is byte-identical" {
+@test "D-NO-FOLLOW E6j: every dlink definition (5 call sites) is byte-identical" {
   n=$(grep -c 'dlink() {' "$ADAPTER")
-  [ "$n" -eq 8 ]
+  [ "$n" -eq 5 ]
   one=$(grep -o 'dlink() {.*return 1; }' "$ADAPTER" | head -n1)
   [ -n "$one" ]
   [ "$(grep -cF -- "$one" "$ADAPTER")" -eq "$n" ]
@@ -2302,4 +2309,52 @@ refused() { # refused <fence script> <message>
   [ "$(grep -c '^pr view 7 --json headRefOid ' gh.calls)" -eq 1 ]
   [ "$(grep -c '^api repos/{owner}/{repo}/pulls/7/commits ' gh.calls)" -eq 1 ]
   [ "$(grep -c '^api repos/{owner}/{repo}/issues/7/comments ' gh.calls)" -eq 1 ]
+}
+
+# --- review kernel A2: 2.0, 2.0a and 2.0b call scripts/review/prepare.sh after their .prp checks ---
+prep_fences() { phase20 > p20.sh; phase20a > p20a.sh; phase20b > p20b.sh; }
+prep_marker() { printf '#!/usr/bin/env bash\ntouch "$WORK/prepare.ran"\n' > "$1/scripts/review/prepare.sh"; }   # proves prepare.sh never started
+prep_refused() { # prep_refused <message>: each of the three fences exits 1 with it and never starts prepare.sh
+  local f
+  for f in p20.sh p20a.sh p20b.sh; do
+    run env -u REVIEWED_HEAD_SHA bash "$f"
+    [ "$status" -eq 1 ] && [[ "$output" == *"$1"* ]] && [ ! -e "$WORK/prepare.ran" ] || { echo "$f: status $status: $output"; return 1; }
+  done
+}
+
+@test "A2 K1: a missing, tracked or uncheckable .prp FATALs in all three preparation fences and prepare.sh never starts" {
+  repo_here; prep_fences
+  rm .prp
+  prep_refused "FATAL: .prp is not a symlink to the installed prp-framework"
+  cp -R prp .prp; prep_marker .prp
+  prep_refused "FATAL: .prp is not a symlink to the installed prp-framework"
+  rm -rf .prp; ln -s prp .prp; prep_marker prp
+  git add -f .prp && git commit -q -m tracked
+  prep_refused "FATAL: .prp is tracked by the reviewed tree"
+  printf '#!/usr/bin/env bash\nexit 128\n' > bin/git && chmod +x bin/git
+  prep_refused "FATAL: cannot check whether .prp is tracked"
+}
+
+@test "A2 K2: prepare.sh refuses bad arguments with usage and exit 2, without calling gh or touching a file" {
+  repo_here
+  printf '#!/usr/bin/env bash\ntouch "$WORK/gh.called"\nexit 1\n' > bin/gh; chmod +x bin/gh
+  before="$(find .prp-output -type f -exec cksum {} + | sort)"
+  local args
+  for args in "" "head" "mode" "tier" "7" "head x" "mode 0" "tier 07" "head -1" "head 7;x" \
+    "head 7 extra" "mode 7 extra" "tier 7 extra" "round 7" "HEAD 7"; do
+    run bash -c 'set -f; bash prp/scripts/review/prepare.sh $1 > out 2> err' _ "$args"
+    [ "$status" -eq 2 ] || { echo "args '$args': status $status"; return 1; }
+    grep -q '^usage: prepare.sh head <PR number>' err || { echo "args '$args': no usage"; return 1; }
+    [ ! -s out ]
+  done
+  [ ! -e gh.called ]
+  [ "$(find .prp-output -type f -exec cksum {} + | sort)" = "$before" ]
+}
+
+@test "A2 K3: every dlink copy in the prompts and the review scripts is identical" {
+  one=$(grep -rhxE 'dlink\(\) \{.*' "$ROOT/scripts/review/prepare.sh" | grep -o 'dlink() {.*return 1; }')
+  [ -n "$one" ]
+  all=$(grep -rho 'dlink() {.*return 1; }' "$ROOT/prompts" "$ROOT/scripts")
+  [ "$(printf '%s\n' "$all" | grep -c .)" -ge 2 ]
+  [ "$(printf '%s\n' "$all" | sort -u)" = "$one" ]
 }

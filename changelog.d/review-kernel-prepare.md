@@ -1,0 +1,2 @@
+### Changed
+- `prp-review-agents`: phases 2.0, 2.0a and 2.0b now call `scripts/review/prepare.sh` (`head <N>`, `mode <N>`, `tier <N>`) after their `.prp` checks, instead of carrying the bash in the prompt. Saved files, messages and exit codes are unchanged, with two ordering differences: 2.0 checks `.prp` first, so a bad `.prp` is reported before any other fault and earlier scratch files stay; 2.0a and 2.0b now run the same `.prp` checks, which 2.0 has already passed. Covered by `tests/commands/l2-comments.bats` (`A2 K1`-`A2 K3` are new).

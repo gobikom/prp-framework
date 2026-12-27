@@ -869,7 +869,7 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
 @test "P2-5d: review-agents 2.0a states that every tool failure arm prints a Review-mode stays full WARNING and a legitimate no stays silent" {
     grep -qF '**Tool failures are named**' "$PROMPTS_DIR/review-agents.md"
     grep -qF 'A legitimate "no" (gate tier `2`, no `PREV`/`LAST_FULL`, not an ancestor, over 40%) stays silent.' "$PROMPTS_DIR/review-agents.md"
-    [ "$(grep -c 'Review-mode stays full" >&2' "$PROMPTS_DIR/review-agents.md")" -ge 8 ]
+    [ "$(grep -c 'Review-mode stays full" >&2' "$PROMPTS_DIR/../scripts/review/prepare.sh")" -ge 8 ]
 }
 
 @test "P2-6: pr.md Phase 3 checks the remote head with git ls-remote, not a stale origin/<branch> (#264-4)" {
