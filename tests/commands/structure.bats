@@ -1268,8 +1268,9 @@ one_block() {
             || { echo "$f: a core prompt misses the shared line or the rule" >&2; return 1; }
         step=$(grep -F 'the first line under `### Could not verify` is the shared run of 2.1.2' <<< "$text") \
             || { echo "$f: Step B misses the sentence" >&2; return 1; }
-        ! { grep -E '^(Shared tests \(|The session ran that command)' <<< "$core"; echo "$step"; } \
-            | tr -cd 'A-Za-z\n' | grep -qi 'timebox' \
-            || { echo "$f: the shared text would void a pass body" >&2; return 1; }
+        if { grep -E '^(Shared tests \(|The session ran that command)' <<< "$core"; echo "$step"; } \
+            | tr -cd 'A-Za-z\n' | grep -qi 'timebox'; then
+            echo "$f: the shared text would void a pass body" >&2; return 1
+        fi
     done
 }

@@ -6,6 +6,7 @@
 ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 SCRIPT="$ROOT/scripts/review/shared-tests.sh"
 CLONER="$ROOT/scripts/review/review-clone.sh"
+load ../helpers/refute-match
 
 setup() {
   export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
@@ -156,7 +157,7 @@ field() { # field <cmd|summary>
   local s; s=$(field summary)
   [[ $s == "a[31mbcde fg zzz"* ]]
   [ "${#s}" -eq 200 ]
-  ! printf '%s' "$output" | LC_ALL=C grep -q '[^ -~]'
+  printf '%s' "$output" | LC_ALL=C refute_match '[^ -~]'
   [[ $output != *'`'* && $output != *'"'* && $output != *'|'* ]]
 }
 
