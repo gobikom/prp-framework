@@ -22,7 +22,7 @@ cd .prp && ./scripts/install.sh && cd ..
 ## Command Format
 
 ```bash
-/prp-core:{command}    # Core development commands
+/prp-core:prp-<command>    # Core development commands
 ```
 
 ## Available Commands
@@ -31,73 +31,73 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:prd` | Interactive PRD generation |
-| `/prp-core:design` | Technical design document (optional) |
-| `/prp-core:plan` | Implementation plan (`--fast` for simple changes) |
-| `/prp-core:implement` | Execute plan (one-shot) |
-| `/prp-core:commit` | Smart staging + conventional commit |
-| `/prp-core:pr` | Create pull request |
-| `/prp-core:project-context` | Generate `PROJECT.md` |
+| `/prp-core:prp-prd` | Interactive PRD generation |
+| `/prp-core:prp-design` | Technical design document (optional) |
+| `/prp-core:prp-plan` | Implementation plan (`--fast` for simple changes) |
+| `/prp-core:prp-implement` | Execute plan (one-shot) |
+| `/prp-core:prp-commit` | Smart staging + conventional commit |
+| `/prp-core:prp-pr` | Create pull request |
+| `/prp-core:prp-project-context` | Generate `PROJECT.md` |
 
 ### Review
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:review` | Deprecated alias for `review-agents --single` |
-| `/prp-core:review-agents` | Multi-agent parallel PR review |
-| `/prp-core:review-fix` | Auto-fix all review issues |
-| `/prp-core:feature-review` | Feature & code review (parallel agents; `--single` for one session) |
-| `/prp-core:verify` | Check a PR against acceptance criteria |
-| `/prp-core:qa` | QA verification |
-| `/prp-core:done` | Issue closure gate |
+| `/prp-core:prp-review` | Deprecated alias for `review-agents --single` |
+| `/prp-core:prp-review-agents` | Multi-agent parallel PR review |
+| `/prp-core:prp-review-fix` | Auto-fix all review issues |
+| `/prp-core:prp-feature-review` | Feature & code review (parallel agents; `--single` for one session) |
+| `/prp-core:prp-verify` | Check a PR against acceptance criteria |
+| `/prp-core:prp-qa` | QA verification |
+| `/prp-core:prp-done` | Issue closure gate |
 
 ### Debug & Issue
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:debug` | Root cause analysis |
-| `/prp-core:issue-investigate` | GitHub issue investigation |
-| `/prp-core:issue-fix` | Fix from investigation report |
+| `/prp-core:prp-debug` | Root cause analysis |
+| `/prp-core:prp-issue-investigate` | GitHub issue investigation |
+| `/prp-core:prp-issue-fix` | Fix from investigation report |
 
 ### Automation
 
 | Command | Description |
 |---------|-------------|
-| `/prp-core:run-all` | Full workflow end-to-end (supports `--fast`, `--resume`, `--no-interact`, `--dry-run`) |
-| `/prp-core:rollback` | Undo changes (`--soft` / `--hard` / `--restore`) |
-| `/prp-core:cleanup` | Post-merge branch cleanup (`--all` / `--dry-run`) |
+| `/prp-core:prp-run-all` | Full workflow end-to-end (supports `--fast`, `--resume`, `--no-interact`, `--dry-run`) |
+| `/prp-core:prp-rollback` | Undo changes (`--soft` / `--hard` / `--restore`) |
+| `/prp-core:prp-cleanup` | Post-merge branch cleanup (`--all` / `--dry-run`) |
 
 ## Common Workflows
 
 ### Basic: Plan -> Implement -> PR
 
 ```bash
-/prp-core:plan Add JWT authentication
-/prp-core:implement .prp-output/plans/jwt-auth-20260316-1400.plan.md
-/prp-core:commit
-/prp-core:pr
+/prp-core:prp-plan Add JWT authentication
+/prp-core:prp-implement .prp-output/plans/jwt-auth-20260316-1400.plan.md
+/prp-core:prp-commit
+/prp-core:prp-pr
 ```
 
 ### Full Auto: run-all
 
 ```bash
 # Fully automated -- plan, implement, commit, PR, review, fix
-/prp-core:run-all Add JWT auth --no-interact
+/prp-core:prp-run-all Add JWT auth --no-interact
 ```
 
 ### Debug: Investigate -> Fix
 
 ```bash
-/prp-core:debug "Login fails with 500 error"
-/prp-core:issue-investigate 42
-/prp-core:issue-fix .prp-output/issues/issue-42-20260316-1400.md
+/prp-core:prp-debug "Login fails with 500 error"
+/prp-core:prp-issue-investigate 42
+/prp-core:prp-issue-fix .prp-output/issues/issue-42-20260316-1400.md
 ```
 
 ### Review: Multi-agent -> Fix
 
 ```bash
-/prp-core:review-agents 25       # Parallel review by multiple agents
-/prp-core:review-fix 25          # Auto-fix all found issues
+/prp-core:prp-review-agents 25       # Parallel review by multiple agents
+/prp-core:prp-review-fix 25          # Auto-fix all found issues
 ```
 
 ## Claude Code Exclusive Features
@@ -130,11 +130,11 @@ cd .prp && ./scripts/install.sh && cd ..
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| **Claude Code** | **`.md`** | **`/prp-core:cmd`** | **20** | **`.claude/commands/`** |
-| Codex | `SKILL.md` | `$prp-cmd` | 20 | `.agents/skills/` |
-| OpenCode | `.md` | `/prp:cmd` | 20 | `.opencode/commands/prp/` |
-| Gemini | `.toml` | `/prp:cmd` | 20 | `.gemini/commands/prp/` |
-| Antigravity | `SKILL.md` | `prp-cmd` | 20 | `.agents/skills/` |
+| **Claude Code** | **`.md`** | **`/prp-core:prp-<command>`** | **20** | **`.claude/commands/`** |
+| Codex | `SKILL.md` | `$prp-<command>` | 20 | `.agents/skills/` |
+| OpenCode | `.md` | `/prp:<command>` | 20 | `.opencode/commands/prp/` |
+| Gemini | `.toml` | `/prp:<command>` | 20 | `.gemini/commands/prp/` |
+| Antigravity | `SKILL.md` | `prp-<command>` | 20 | `.agents/skills/` |
 
 ## Tips
 

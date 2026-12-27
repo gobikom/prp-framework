@@ -40,10 +40,10 @@ cd .prp && ./scripts/install.sh && cd ..
 
 ```bash
 # Core Development Commands
-/prp-core:plan        → วางแผน implementation
-/prp-core:implement   → Execute plan
-/prp-core:commit      → Commit changes
-/prp-core:pr          → สร้าง Pull Request
+/prp-core:prp-plan        → วางแผน implementation
+/prp-core:prp-implement   → Execute plan
+/prp-core:prp-commit      → Commit changes
+/prp-core:prp-pr          → สร้าง Pull Request
 ```
 
 ---
@@ -85,54 +85,54 @@ ls -t .prp-output/plans/*.plan.md | head -1
 PRD → Design → Plan → Implement → Commit → PR → Review
 ```
 
-### 1. `/prp-core:prd` - สร้าง Product Requirements Document
+### 1. `/prp-core:prp-prd` - สร้าง Product Requirements Document
 
 **เมื่อไหร่ใช้**: เมื่อต้องการกำหนด requirements ก่อนเริ่มพัฒนา
 
 ```bash
 # Interactive mode
-/prp-core:prd
+/prp-core:prp-prd
 
 # With description
-/prp-core:prd "Add user authentication with JWT"
+/prp-core:prp-prd "Add user authentication with JWT"
 ```
 
-**Output**: `.prp-output/prds/drafts/{name}-prd-agents-{TIMESTAMP}.md`
+**Output**: `.prp-output/prds/drafts/{name}-prd-claude-code-{TIMESTAMP}.md`
 
 ---
 
-### 2. `/prp-core:design` - สร้าง Design Document
+### 2. `/prp-core:prp-design` - สร้าง Design Document
 
 **เมื่อไหร่ใช้**: สำหรับ features ที่ซับซ้อน ต้องการ architecture blueprint
 
 ```bash
 # From PRD
-/prp-core:design .prp-output/prds/auth-prd.md
+/prp-core:prp-design .prp-output/prds/auth-prd.md
 
 # With description
-/prp-core:design "Authentication system using JWT and refresh tokens"
+/prp-core:prp-design "Authentication system using JWT and refresh tokens"
 ```
 
-**Output**: `.prp-output/designs/{name}-design-agents-{TIMESTAMP}.md`
+**Output**: `.prp-output/designs/{name}-design-claude-code-{TIMESTAMP}.md`
 
 ---
 
-### 3. `/prp-core:plan` - สร้าง Implementation Plan
+### 3. `/prp-core:prp-plan` - สร้าง Implementation Plan
 
 **เมื่อไหร่ใช้**: ก่อนเริ่มเขียน code ทุกครั้ง
 
 ```bash
 # Simple feature
-/prp-core:plan "Add logout button to navbar"
+/prp-core:prp-plan "Add logout button to navbar"
 
 # Complex feature
-/prp-core:plan "Implement multi-tenant support"
+/prp-core:prp-plan "Implement multi-tenant support"
 
 # Fast-track mode (skip Research, Technical Design, Design UX)
-/prp-core:plan "simple bug fix" --fast
+/prp-core:prp-plan "simple bug fix" --fast
 
 # From design doc
-/prp-core:plan --design .prp-output/designs/auth-design.md
+/prp-core:prp-plan --design .prp-output/designs/auth-design.md
 ```
 
 **Output**: `.prp-output/plans/{name}-{TIMESTAMP}.plan.md`
@@ -157,13 +157,13 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 4. `/prp-core:implement` - Execute Plan
+### 4. `/prp-core:prp-implement` - Execute Plan
 
 **เมื่อไหร่ใช้**: เมื่อมี plan พร้อมแล้ว
 
 ```bash
 # Execute plan (find latest: ls -t .prp-output/plans/*.plan.md | head -1)
-/prp-core:implement .prp-output/plans/logout-button-20260210-1430.plan.md
+/prp-core:prp-implement .prp-output/plans/logout-button-20260210-1430.plan.md
 ```
 
 **กระบวนการ (TDD Approach)**:
@@ -180,19 +180,19 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 5. `/prp-core:commit` - Commit Changes
+### 5. `/prp-core:prp-commit` - Commit Changes
 
 **เมื่อไหร่ใช้**: หลัง implement เสร็จ พร้อม commit
 
 ```bash
 # Auto-detect changes
-/prp-core:commit
+/prp-core:prp-commit
 
 # With specific files
-/prp-core:commit "auth files"
+/prp-core:prp-commit "auth files"
 
 # With message hint
-/prp-core:commit --message "Add JWT authentication"
+/prp-core:prp-commit --message "Add JWT authentication"
 ```
 
 **Features**:
@@ -204,16 +204,16 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 6. `/prp-core:pr` - สร้าง Pull Request
+### 6. `/prp-core:prp-pr` - สร้าง Pull Request
 
 **เมื่อไหร่ใช้**: พร้อม push และสร้าง PR
 
 ```bash
 # Create PR
-/prp-core:pr
+/prp-core:prp-pr
 
 # With title
-/prp-core:pr --title "Add JWT authentication"
+/prp-core:prp-pr --title "Add JWT authentication"
 ```
 
 **PR ประกอบด้วย**:
@@ -224,30 +224,30 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 7. `/prp-core:review-agents --single` - Review Pull Request (single session)
+### 7. `/prp-core:prp-review-agents --single` - Review Pull Request (single session)
 
 **เมื่อไหร่ใช้**: ต้องการ review PR ใน session เดียว ไม่ spawn sub-agents (multi-agent ดูข้อ review-agents)
 
-> `/prp-core:review` เป็น alias ที่ deprecated ของ `review-agents --single` — ยังใช้ได้อีกหนึ่ง release ดู [migration guide](migration/v4.0-to-v4.1.md)
+> `/prp-core:prp-review` เป็น alias ที่ deprecated ของ `review-agents --single` — ยังใช้ได้อีกหนึ่ง release ดู [migration guide](migration/v4.0-to-v4.1.md)
 
 ```bash
 # Review specific PR
-/prp-core:review-agents 123 --single
+/prp-core:prp-review-agents 123 --single
 
 # Review current branch's PR
-/prp-core:review-agents --single
+/prp-core:prp-review-agents --single
 
 # Specific aspects only
-/prp-core:review-agents 123 security deps --single
+/prp-core:prp-review-agents 123 security deps --single
 
 # Performance + accessibility focus
-/prp-core:review-agents 123 perf a11y --single
+/prp-core:prp-review-agents 123 perf a11y --single
 
 # Incremental re-review (only changes since last review)
-/prp-core:review-agents 123 --since-last-review --single
+/prp-core:prp-review-agents 123 --since-last-review --single
 
 # View review metrics summary
-/prp-core:review-agents --metrics
+/prp-core:prp-review-agents --metrics
 ```
 
 **Output**: `.prp-output/reviews/pr-{NUMBER}-review-{tool}.md`
@@ -276,22 +276,28 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 8. `/prp-core:review-fix` - Fix Review Issues
+### 8. `/prp-core:prp-review-fix` - Fix Review Issues
 
 **เมื่อไหร่ใช้**: หลัง review แล้ว ต้องการให้ AI แก้ไข issues ทั้งหมดที่พบ
 
 ```bash
 # Fix all issues (critical → high → medium → suggestion)
-/prp-core:review-fix 123
+/prp-core:prp-review-fix 123
 
 # Fix only critical and high
-/prp-core:review-fix 123 --severity critical,high
+/prp-core:prp-review-fix 123 --severity critical,high
 
 # Fix from current branch's PR
-/prp-core:review-fix
+/prp-core:prp-review-fix
 
 # Fix from specific review artifact
-/prp-core:review-fix .prp-output/reviews/pr-123-review-codex.md
+/prp-core:prp-review-fix .prp-output/reviews/pr-123-review-codex.md
+
+# Fix once, no re-review loop
+/prp-core:prp-review-fix 123 --single-pass
+
+# Limit the review-fix rounds
+/prp-core:prp-review-fix 123 --max-rounds 1
 ```
 
 **กระบวนการ**:
@@ -318,46 +324,46 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 
 ---
 
-### 9. `/prp-core:run-all` - Full Workflow
+### 9. `/prp-core:prp-run-all` - Full Workflow
 
 **เมื่อไหร่ใช้**: ต้องการ automate ทั้ง workflow — ตั้งแต่ issue ถึง merge
 
 ```bash
 # Issue-driven: fetch issue → smart plan → implement → PR → review loop → merge → cleanup
-/prp-core:run-all --issue 87 --merge
+/prp-core:prp-run-all --issue 87 --merge
 
 # Fully autonomous issue lifecycle (no questions asked)
-/prp-core:run-all --issue 42 --merge --no-interact
+/prp-core:prp-run-all --issue 42 --merge --no-interact
 
 # Issue-driven without auto-merge
-/prp-core:run-all --issue 100
+/prp-core:prp-run-all --issue 100
 
 # Custom review-fix rounds (default: 2, max 2, target: 0 issues)
-/prp-core:run-all --issue 55 --max-review-rounds 2 --merge
+/prp-core:prp-run-all --issue 55 --max-review-rounds 2 --merge
 
 # Full workflow from feature description
-/prp-core:run-all "Add dark mode toggle"
+/prp-core:prp-run-all "Add dark mode toggle"
 
 # From existing plan
-/prp-core:run-all --prp-path .prp-output/plans/dark-mode-plan.md
+/prp-core:prp-run-all --prp-path .prp-output/plans/dark-mode-plan.md
 
 # Skip review
-/prp-core:run-all "Add dark mode" --skip-review
+/prp-core:prp-run-all "Add dark mode" --skip-review
 
 # No PR (just implement + commit)
-/prp-core:run-all "Add dark mode" --no-pr
+/prp-core:prp-run-all "Add dark mode" --no-pr
 
 # Resume from last failed step (requires state file)
-/prp-core:run-all --resume
+/prp-core:prp-run-all --resume
 
 # Override review-fix severity (default: critical,high,medium,suggestion)
-/prp-core:run-all "Add dark mode" --fix-severity critical,high
+/prp-core:prp-run-all "Add dark mode" --fix-severity critical,high
 
 # Fully unattended (no user questions, uses best judgment)
-/prp-core:run-all "Add dark mode" --no-interact
+/prp-core:prp-run-all "Add dark mode" --no-interact
 
 # Preview steps + estimated token cost (no execution)
-/prp-core:run-all "Add dark mode" --dry-run
+/prp-core:prp-run-all "Add dark mode" --dry-run
 ```
 
 **Smart Plan Detection** (เมื่อใช้ `--issue`):
@@ -381,6 +387,10 @@ PRD → Design → Plan → Implement → Commit → PR → Review
 | `--fast` | Use fast-track plan mode (lighter codebase analysis, good for simple features) |
 | `--resume` | Resume from last failed step using saved state |
 | `--skip-review` | Skip review step |
+| `--review-single-agent` | ใช้ `review-agents --single` แทน multi-agent (ประหยัด tokens) |
+| `--verify` | รัน `prp-verify` ก่อน merge (บังคับอยู่แล้วเมื่อ PR head มี feature map) |
+| `--qa-delegate=<agent>` | หลัง merge ส่ง QA ให้ agent |
+| `--done` | หลัง QA รัน `prp-done` เพื่อปิด issue (ต้องใช้คู่กับ `--issue`) |
 | `--no-pr` | Skip PR and review steps |
 | `--fix-severity <levels>` | Override review-fix severity (default: `critical,high,medium,suggestion`) |
 | `--no-interact` | ไม่ถามคำถาม — ใช้ best judgment สำหรับ requirements ที่คลุมเครือ, เลือก defaults อัตโนมัติ |
@@ -403,22 +413,22 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ## Feature Review
 
-### 1. `/prp-core:feature-review` - Feature & Code Review
+### 1. `/prp-core:prp-feature-review` - Feature & Code Review
 
 **เมื่อไหร่ใช้**: Review package/folder — default รัน agents แบบ parallel; ใช้ `--single` เมื่อต้องการให้รันทีละ pass ใน session เดียว (ประหยัด tokens)
 
 ```bash
 # Full review
-/prp-core:feature-review packages/web
+/prp-core:prp-feature-review packages/web
 
 # Quick review (code + security)
-/prp-core:feature-review src/features/auth --quick
+/prp-core:prp-feature-review src/features/auth --quick
 
 # Focus เฉพาะด้าน
-/prp-core:feature-review packages/api --focus security
+/prp-core:prp-feature-review packages/api --focus security
 
 # ไม่ใช้ sub-agents
-/prp-core:feature-review packages/small --single
+/prp-core:prp-feature-review packages/small --single
 
 # Focus options: code, product, performance (perf), security, a11y, deps, obs, all
 ```
@@ -434,22 +444,22 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ---
 
-### 2. `/prp-core:review-agents` - PR Review
+### 2. `/prp-core:prp-review-agents` - PR Review
 
 **เมื่อไหร่ใช้**: Review Pull Request ด้วยหลาย agents
 
 ```bash
 # Review specific PR
-/prp-core:review-agents 123
+/prp-core:prp-review-agents 123
 
 # Review specific aspects
-/prp-core:review-agents 123 tests errors
+/prp-core:prp-review-agents 123 tests errors
 
 # All in parallel
-/prp-core:review-agents 123 all parallel
+/prp-core:prp-review-agents 123 all parallel
 
 # Single session: passes run one after another, no sub-agents
-/prp-core:review-agents 123 --single
+/prp-core:prp-review-agents 123 --single
 ```
 
 `--single` ให้ review แบบ session เดียว (ประหยัด tokens) และเขียน artifact เป็น `pr-{NUMBER}-review-{tool}.md` — **ไม่นับ**เป็นหลักฐาน multi-agent (ไม่มี L2 comments และ marker) และใช้ร่วมกับ `--l2-comments` ไม่ได้
@@ -462,69 +472,117 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ---
 
+### 3. `/prp-core:prp-verify` - Requirements Verification
+
+**เมื่อไหร่ใช้**: ก่อน merge เพื่อยืนยันว่า PR ทำตาม acceptance criteria ครบ (จาก issue, plan หรือ `--criteria`)
+
+```bash
+/prp-core:prp-verify 25 --issue 87
+/prp-core:prp-verify 25 --plan .prp-output/plans/feature.plan.md
+
+# สร้าง feature map / re-prove entry ที่ stale
+/prp-core:prp-verify 25 --init
+/prp-core:prp-verify 25 --sync
+/prp-core:prp-verify 25 --sync <id>
+```
+
+#### Feature map
+
+project สามารถ commit ไฟล์ `.prp-verify/feature-map.yaml` ได้: หนึ่ง entry ต่อหนึ่ง feature ประกอบด้วย `match` (keywords), `paths` (ไฟล์ product), `exercise` (คำสั่งจริง) และ `expect` — schema อยู่ที่ `schemas/verify-map.schema.json` และ mechanics อยู่ที่ `scripts/prp-verify-map.sh` เมื่อมี map อยู่บน PR head:
+
+- `prp-verify` ตัดสิน criteria ที่ match ด้วยการ **รัน** exercise ไม่ใช่ grep diff; entry ที่ environment ไม่พร้อมจะรายงาน **UNVERIFIED** และไม่มีวันเป็น PASS; entry ที่ stale ต้อง re-prove ด้วย `--sync`
+- `run-all --merge` **บังคับ verify** ทุกครั้งที่ map อยู่บน PR head (ตรวจจาก commit ไม่ใช่ cwd) และไม่ merge ถ้า `criteria_unverified > 0` หรือ verify artifact ไม่ใช่ PASS/PARTIAL ของ head เดียวกัน
+- `prp-qa` ใช้ exercise ใน map เป็น hint และใช้ `env` ของแต่ละ entry เป็นข้อกำหนดด้าน environment
+
+---
+
+### 4. `/prp-core:prp-done` - Issue Closure Gate
+
+**เมื่อไหร่ใช้**: ปิด issue หลังผ่านครบทุก gate (PR merged, review artifact, verify artifact, Vera QA)
+
+```bash
+/prp-core:prp-done 87
+
+# ข้าม Vera QA ต้องระบุเหตุผล (บันทึกลง audit log)
+/prp-core:prp-done 87 --skip-vera --reason="no UI changes"
+```
+
+---
+
+### 5. `/prp-core:prp-project-context` - Generate PROJECT.md
+
+**เมื่อไหร่ใช้**: project ใหม่ หรือยังไม่มีเอกสารสรุป
+
+```bash
+/prp-core:prp-project-context
+/prp-core:prp-project-context --from-prd path/to/prd.md
+```
+
+---
+
 ## Debugging & Issues
 
-### 1. `/prp-core:debug` - Root Cause Analysis
+### 1. `/prp-core:prp-debug` - Root Cause Analysis
 
 **เมื่อไหร่ใช้**: หา root cause ของ bug
 
 ```bash
 # Debug specific issue
-/prp-core:debug "Login fails after session timeout"
+/prp-core:prp-debug "Login fails after session timeout"
 
 # With error message
-/prp-core:debug "TypeError: Cannot read property 'id' of undefined"
+/prp-core:prp-debug "TypeError: Cannot read property 'id' of undefined"
 ```
 
 **Output**: `.prp-output/debug/rca-{issue-slug}-{TIMESTAMP}.md`
 
 ---
 
-### 2. `/prp-core:issue-investigate` - Investigate Issue
+### 2. `/prp-core:prp-issue-investigate` - Investigate Issue
 
 **เมื่อไหร่ใช้**: วิเคราะห์ GitHub issue
 
 ```bash
 # Investigate issue
-/prp-core:issue-investigate 45
+/prp-core:prp-issue-investigate 45
 
 # Or with URL
-/prp-core:issue-investigate https://github.com/org/repo/issues/45
+/prp-core:prp-issue-investigate https://github.com/org/repo/issues/45
 ```
 
 **Output**: `.prp-output/issues/issue-{number}-{TIMESTAMP}.md`
 
 ---
 
-### 3. `/prp-core:issue-fix` - Fix from Investigation
+### 3. `/prp-core:prp-issue-fix` - Fix from Investigation
 
 **เมื่อไหร่ใช้**: Implement fix จาก investigation
 
 ```bash
 # Fix from investigation artifact (find latest: ls -t .prp-output/issues/issue-45*.md | head -1)
-/prp-core:issue-fix 45
+/prp-core:prp-issue-fix 45
 ```
 
 ---
 
 ## Automation
 
-### 1. `/prp-core:cleanup` - Post-Merge Cleanup
+### 1. `/prp-core:prp-cleanup` - Post-Merge Cleanup
 
 **เมื่อไหร่ใช้**: หลัง PR ถูก merge แล้ว ต้องการลบ branch ทั้ง local และ remote
 
 ```bash
 # Clean up current branch
-/prp-core:cleanup
+/prp-core:prp-cleanup
 
 # Clean up specific branch
-/prp-core:cleanup feat/user-auth
+/prp-core:prp-cleanup feat/user-auth
 
 # Clean all merged branches
-/prp-core:cleanup --all
+/prp-core:prp-cleanup --all
 
 # Preview batch cleanup (no deletion)
-/prp-core:cleanup --all --dry-run
+/prp-core:prp-cleanup --all --dry-run
 ```
 
 **กระบวนการ**:
@@ -556,8 +614,8 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ```bash
 # ✅ Good
-/prp-core:plan "Add feature X"
-/prp-core:implement plan.md
+/prp-core:prp-plan "Add feature X"
+/prp-core:prp-implement plan.md
 
 # ❌ Bad
 # เขียน code โดยไม่มี plan
@@ -567,38 +625,38 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 
 ```bash
 # Review existing code ก่อน refactor
-/prp-core:feature-review packages/legacy --focus code
+/prp-core:prp-feature-review packages/legacy --focus code
 ```
 
 ### 3. Commit บ่อย, Commit เล็ก
 
 ```bash
 # ✅ Good - commit หลังแต่ละ task
-/prp-core:commit "Add auth middleware"
-/prp-core:commit "Add login endpoint"
+/prp-core:prp-commit "Add auth middleware"
+/prp-core:prp-commit "Add login endpoint"
 
 # ❌ Bad - commit ทุกอย่างพร้อมกัน
-/prp-core:commit "Add entire auth system"
+/prp-core:prp-commit "Add entire auth system"
 ```
 
 ### 4. ใช้ --quick สำหรับ Quick Feedback
 
 ```bash
 # Quick review ระหว่างทำงาน
-/prp-core:feature-review src/feature --quick
+/prp-core:prp-feature-review src/feature --quick
 
 # Full review ก่อน PR
-/prp-core:feature-review src/feature
+/prp-core:prp-feature-review src/feature
 ```
 
 ### 5. Token Optimization
 
 ```bash
 # Single session (ประหยัด tokens)
-/prp-core:feature-review packages/small --single
+/prp-core:prp-feature-review packages/small --single
 
 # Parallel agents (default; ใช้ tokens มากกว่า)
-/prp-core:feature-review packages/critical
+/prp-core:prp-feature-review packages/critical
 ```
 
 ---
@@ -727,7 +785,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 `--no-interact` เป็น PRP flag ที่ป้องกัน orchestrator ถามคำถามผ่าน AskUserQuestion:
 
 ```bash
-/prp-core:run-all "Add feature X" --no-interact
+/prp-core:prp-run-all "Add feature X" --no-interact
 ```
 
 **ทำอะไร**: ไม่ถามเรื่อง ambiguous requirements, template selection, stale state — ใช้ best judgment แทน
@@ -739,7 +797,7 @@ run-all สร้าง state file `.prp-output/state/run-all.state.md` เพ�
 ### วิธีที่ 3: `--dangerously-skip-permissions` (CI/CD เท่านั้น)
 
 ```bash
-claude --dangerously-skip-permissions "/prp-core:run-all Add feature X --no-interact"
+claude --dangerously-skip-permissions "/prp-core:prp-run-all Add feature X --no-interact"
 ```
 
 > **คำเตือน**: Flag นี้ข้ามทุก permission prompt — ทุก tool call จะ execute โดยไม่ถาม รวมถึง destructive commands. ใช้เฉพาะใน isolated environment (CI/CD, containers, VMs) เท่านั้น
@@ -767,13 +825,13 @@ claude --dangerously-skip-permissions "/prp-core:run-all Add feature X --no-inte
 
 1. ให้ข้อมูลเพิ่มเติม:
    ```bash
-   /prp-core:plan "Add X feature with Y approach using Z library"
+   /prp-core:prp-plan "Add X feature with Y approach using Z library"
    ```
 2. ใช้ PRD ก่อน:
    ```bash
-   /prp-core:prd "Add X feature"
+   /prp-core:prp-prd "Add X feature"
    # Then use the PRD
-   /prp-core:plan --prd .prp-output/prds/x-prd.md
+   /prp-core:prp-plan --prd .prp-output/prds/x-prd.md
    ```
 
 ### Implementation Fails
@@ -781,7 +839,7 @@ claude --dangerously-skip-permissions "/prp-core:run-all Add feature X --no-inte
 1. ตรวจสอบ validation errors ใน report
 2. Fix manually และ re-run:
    ```bash
-   /prp-core:implement plan.md --continue
+   /prp-core:prp-implement plan.md --continue
    ```
 
 ### Agents ไม่ทำงาน
@@ -884,27 +942,27 @@ Script จะ copy artifacts เก่าไปยัง `.prp-output/` โด�
 
 | Task | Command |
 |------|---------|
-| สร้าง PRD | `/prp-core:prd "description"` |
-| สร้าง Design | `/prp-core:design prd-path` |
-| สร้าง Plan | `/prp-core:plan "description"` |
-| Implement | `/prp-core:implement plan-path` |
-| Commit | `/prp-core:commit` |
-| Create PR | `/prp-core:pr` |
-| Review PR | `/prp-core:review-agents 123` (`--single` = session เดียว) |
-| แก้ไข Review Issues | `/prp-core:review-fix 123` |
-| Full workflow | `/prp-core:run-all "description"` |
-| Full workflow (resume) | `/prp-core:run-all --resume` |
-| Full workflow (unattended) | `/prp-core:run-all "description" --no-interact` |
-| Post-merge cleanup | `/prp-core:cleanup` |
-| Batch cleanup (all merged) | `/prp-core:cleanup --all` |
+| สร้าง PRD | `/prp-core:prp-prd "description"` |
+| สร้าง Design | `/prp-core:prp-design prd-path` |
+| สร้าง Plan | `/prp-core:prp-plan "description"` |
+| Implement | `/prp-core:prp-implement plan-path` |
+| Commit | `/prp-core:prp-commit` |
+| Create PR | `/prp-core:prp-pr` |
+| Review PR | `/prp-core:prp-review-agents 123` (`--single` = session เดียว) |
+| แก้ไข Review Issues | `/prp-core:prp-review-fix 123` |
+| Full workflow | `/prp-core:prp-run-all "description"` |
+| Full workflow (resume) | `/prp-core:prp-run-all --resume` |
+| Full workflow (unattended) | `/prp-core:prp-run-all "description" --no-interact` |
+| Post-merge cleanup | `/prp-core:prp-cleanup` |
+| Batch cleanup (all merged) | `/prp-core:prp-cleanup --all` |
 
 ### Review (`/prp-core:`)
 
 | Task | Command |
 |------|---------|
-| Quick Review | `/prp-core:feature-review path --quick` |
-| Full Review | `/prp-core:feature-review path` |
-| PR Review | `/prp-core:review-agents 123` |
+| Quick Review | `/prp-core:prp-feature-review path --quick` |
+| Full Review | `/prp-core:prp-feature-review path` |
+| PR Review | `/prp-core:prp-review-agents 123` |
 
 ---
 

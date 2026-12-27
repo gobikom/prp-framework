@@ -1,371 +1,139 @@
 # PRP Framework
 
-**Prompt-Run-Perfect** — Cross-tool AI workflow framework for software development.
-
-> **Prompt** your intent. **Run** it with any AI tool. **Perfect** the results through automated review loops.
+PRP (Prompt-Run-Perfect) is a set of development workflows for AI coding tools. You call a command, the tool follows a written process, and the results go into files in your project. The same workflows are available in several tools.
 
 **Latest release:** v4.2.1 — see [CHANGELOG](CHANGELOG.md)
 
-## Overview
+## What it is
 
-PRP (Prompt-Run-Perfect) is a portable, tool-agnostic workflow framework that turns AI coding tools into structured, quality-driven pipelines. It works with Claude Code, Codex, OpenCode, Gemini CLI, Google Antigravity, Kimi, and any other AI tool — providing consistent workflows across platforms for software development workflows.
+The core loop is **plan → implement → review → fix**:
 
-The core philosophy: every task follows the same loop — **prompt** the AI with structured commands, **run** the workflow through automated stages, and **perfect** the output via iterative review-fix cycles until quality gates pass.
+1. **Plan**: read the codebase and write an implementation plan.
+2. **Implement**: follow the plan and run its validation commands.
+3. **Review**: review the pull request.
+4. **Fix**: fix what the review found.
 
-### Key Features
+There are 20 commands. Their source is in `prompts/`, and a script generates them for 5 adapters: Claude Code, Codex, OpenCode, Gemini CLI and thClaws. Google Antigravity reads the Codex skills. Kimi and other tools use the hand-written [adapters/generic/AGENTS.md](adapters/generic/AGENTS.md), which covers the main workflows. Claude Code also gets 16 agents, used for work such as code review and codebase analysis.
 
-✅ **Cross-Tool Compatibility** - Works with Claude Code, Codex, OpenCode, Gemini CLI, Kimi, and more
-✅ **Portable Design** - Use as Git submodule or template
-✅ **Tool-Specific Naming** - Parallel artifact creation for comparison
-✅ **Complete Workflows** - PRD → Design → Plan → Implement → Review → Commit → PR
-✅ **Iterative Perfection** - review-fix cycles, and multi-agent validation until all quality gates pass
-✅ **Static-only Review** - The advisory interrogate pass (Phase 2.0c) is retired: review never executes PR code, and Phase 2.0c only prints a fixed disabled line (agent-devops#1467)
-✅ **Quality Built-in** - TDD approach, conditional design docs, pre-commit checks, security/performance validation
-✅ **100% Workflow Parity** - 20 commands across all 5 generated adapters (19 core + 1 meta), auto-generated from canonical prompts to guarantee zero drift; Antigravity reads the Codex skills, and `generic/AGENTS.md` is a hand-written file, not a generated adapter
-✅ **Auto-Generation** - Single source of truth in `prompts/` — edit once, generate all 5 adapters with `scripts/generate-adapters.py`
-✅ **Token Optimization** - Helper scripts (prp-validate, prp-diff, prp-state) reduce ~99K tokens per run-all cycle via compact output, parallel execution, and structural diffs
-✅ **Monorepo Support** - Auto-detects pnpm workspaces, Turborepo, Nx, Lerna. `--package` flag scopes plan/implement/run-all to a specific package
-✅ **16 Specialized Agents** - Code review, analysis, security, testing, docs and research agents
+## Install
 
-## Quick Start
+Run these from the root of your project.
 
-### Installation via Git Submodule
-
-Best for team projects where everyone needs PRP workflows.
+**Git submodule.** Choose this when the whole team should get the same framework version from the repository.
 
 ```bash
-# Add PRP Framework as submodule
 git submodule add https://github.com/gobikom/prp-framework .prp
-
-# Run installation script
 cd .prp && ./scripts/install.sh && cd ..
-
-# Start using workflows
-/prp-core:plan "Add user authentication"
 ```
 
-### Configure Permissions (Claude Code)
-
-ลด permission prompts ระหว่าง workflow โดยเพิ่ม allowlist ใน `.claude/settings.json`:
-
-```json
-{
-  "permissions": {
-    "allow": [
-      "Bash(git *)", "Bash(gh *)", "Bash(ls *)", "Bash(mkdir *)",
-      "Bash(mv *)", "Bash(cp *)", "Bash(cat *)",
-      "Bash(test *)", "Bash(find *)", "Bash(date *)", "Bash(head *)",
-      "Bash(echo *)", "Bash(grep *)", "Bash(jq *)",
-      "Bash(npm *)", "Bash(npx *)", "Bash(bun *)",
-      "Bash(rm -rf .prp-output/*)",
-      "Bash(sed -i* .prp-output/*)"
-    ]
-  }
-}
-```
-
-> `Bash(rm *)` และ `Bash(sed *)` แบบ wildcard เต็มให้ AI ลบ/แก้ไขไฟล์ใดก็ได้ — ใช้ scoped version ข้างต้นสำหรับ team และดู full config + tiered options ที่ [USER-GUIDE.md — Permissions](docs/USER-GUIDE.md#permissions--unattended-mode-claude-code)
-
-### Installation via Local Clone (Recommended for Deploy)
-
-Best for projects deployed to Railway, Vercel, etc. — nothing PRP-related goes to CI/CD.
+**Local clone.** Choose this when the framework should stay out of your repository and your CI/CD, for example on projects deployed to Railway or Vercel.
 
 ```bash
-# Clone framework locally (not tracked by git)
 git clone https://github.com/gobikom/prp-framework .prp
-
-# Run installation script
 cd .prp && ./scripts/install.sh && cd ..
-
-# Start using workflows
-/prp-core:plan "Add user authentication"
 ```
 
-### Installation via Template
+The install script links the files into the folders each tool reads, and copies them if links do not work.
+
+Claude Code asks for permission often during long workflows. See [Permissions & Unattended Mode](docs/USER-GUIDE.md#permissions--unattended-mode-claude-code).
+
+## How to call a command
+
+| Tool | The `plan` command |
+|------|------|
+| Claude Code | `/prp-core:prp-plan` |
+| Codex | `$prp-plan` |
+| OpenCode | `/prp:plan` |
+| Gemini CLI | `/prp:plan` |
+| Antigravity | `prp-plan` |
+| thClaws | `/prp-plan` |
+| Kimi and others | Ask in plain language: "Create a plan for adding JWT authentication" |
+
+## Commands
+
+| Group | Command | Purpose |
+|-------|---------|---------|
+| Build | `prd` | Write a product requirements document by asking you questions |
+| Build | `design` | Write a technical design document from a PRD (optional reference) |
+| Build | `plan` | Analyze the codebase and write an implementation plan |
+| Build | `implement` | Execute a plan and validate as it goes |
+| Build | `commit` | Stage files and commit them |
+| Build | `pr` | Create a pull request from the current branch |
+| Build | `project-context` | Generate `PROJECT.md`, a short description of the project |
+| Review | `review-agents` | Review a pull request with several specialized agents (`--single`: one session) |
+| Review | `review-fix` | Fix the findings of a review |
+| Review | `review` | Deprecated alias for `review-agents --single` |
+| Review | `feature-review` | Review a package or folder, not a pull request |
+| Review | `verify` | Check that a pull request meets its acceptance criteria |
+| Review | `qa` | Test acceptance criteria against a running application |
+| Review | `done` | Check the completion gates, then close the issue |
+| Debug | `debug` | Find the root cause of a problem |
+| Debug | `issue-investigate` | Investigate a GitHub issue and write a fix plan |
+| Debug | `issue-fix` | Implement the fix from an investigation |
+| Automate | `run-all` | Run the whole workflow, from a request or issue to a reviewed pull request |
+| Automate | `rollback` | Undo changes on the current branch (`--soft`, `--hard`, `--restore`) |
+| Automate | `cleanup` | After a merge, delete the merged branches |
+
+The [User Guide](docs/USER-GUIDE.md) has examples. Each command file in `prompts/` lists all of its options.
+
+## Typical use
+
+In Claude Code:
 
 ```bash
-# Use this repository as template on GitHub
-gh repo create my-project --template gobikom/prp-framework
-
-# Or manually copy
-cp -r prp-framework/* my-project/
-```
-
-## Available Workflows
-
-| Workflow | Description | When to Use |
-|----------|-------------|-------------|
-| **PRD** | Interactive PRD generator | Need product spec before planning |
-| **Design** | Technical design doc (optional) | Complex features needing architecture blueprint |
-| **Plan** | Implementation plan with validation | Starting a new feature |
-| **Implement** | Execute plan with validation loops | Have a plan, ready to code |
-| **Review** | `review-agents`: multi-pass PR code review (11 passes: code, security, deps, docs, tests, comments, errors, types, perf, a11y, simplify), with `--single` for one session; the R1 advisory interrogate pass is retired (agent-devops#1467). `review` is a deprecated alias for `review-agents --single` | PR created, need review |
-| **Review Fix** | Auto-fix all review issues to PR branch | After review, fix critical/high/medium/suggestions |
-| **Commit** | Smart staging + conventional commit | Code ready to commit |
-| **PR** | Create pull request | Ready to push |
-| **Rollback** | Safely undo implementation changes (--soft / --hard with stash backup / --restore) | Implementation went wrong |
-| **Project Context** | Generate PROJECT.md — compact project docs for AI + human | New project or missing docs |
-| **Cleanup** | Post-merge cleanup (delete branches, verify merge, auto-update PROJECT.md, `--all` / `--dry-run`) | After PR merged |
-| **Verify** | Requirements traceability — checks PR diff against acceptance criteria from issue or plan; runs mapped behavioural checks when a `.prp-verify/feature-map.yaml` exists (`--init` builds one, `--sync` re-proves stale entries; env-limited criteria report UNVERIFIED, never PASS) | Before merge to confirm all criteria are implemented |
-| **Done** | Issue closure gate — verifies PR merged, review artifact, verify artifact, and Vera QA before closing | After QA to formally close the issue |
-| **Run All** | Full workflow end-to-end (supports `--fast`, `--skip-plan`, `--review-single-agent`, `--resume`, `--fix-severity`, `--no-interact`, `--dry-run`, `--verify`, `--qa-delegate=<agent>`, `--done`) | Complete automation |
-
-### Feature map
-
-A project can commit `.prp-verify/feature-map.yaml`: one entry per feature with `match` keywords, product `paths`, an `exercise` (a real command) and an `expect`. When the map exists on the PR head:
-
-- `{TOOL}:verify` judges matched criteria by **running** the exercise (`scripts/prp-verify-map.sh`), not by grepping the diff; env-limited entries report **UNVERIFIED** and never PASS; stale entries are re-proved via `--sync`.
-- `run-all --merge` **forces verify** whenever the map is present on the PR head (detected on the commit, not the cwd) and refuses to merge with `criteria_unverified > 0` or a verify artifact that is not same-head PASS/PARTIAL.
-- `{TOOL}:qa` uses mapped exercises as hints and each entry's `env` as the environment requirement.
-
-Build the map with `/prp-core:verify <pr> --init`, re-prove it with `--sync`; the mechanics live in `scripts/prp-verify-map.sh` (schema: `schemas/verify-map.schema.json`).
-
-## Tool Support
-
-### Claude Code
-```bash
-# Core Workflows (/prp-core:*)
-/prp-core:prd                                              # Interactive PRD generation
-/prp-core:plan Add JWT authentication                      # Create plan (full)
-/prp-core:plan "simple bug fix" --fast                     # Create plan (fast-track)
-/prp-core:implement plan.md                                # Execute plan (one-shot)
-/prp-core:rollback                                         # Undo changes (interactive)
-/prp-core:rollback --hard                                  # Revert to origin/main (stash backup first)
-/prp-core:rollback --restore                               # Restore from rollback stash
-/prp-core:project-context                                   # Generate PROJECT.md from code + PRDs
-/prp-core:project-context --from-prd path/to/prd.md        # Generate from specific PRD
-/prp-core:cleanup                                          # Clean up branch + auto-update PROJECT.md
-/prp-core:cleanup --all --dry-run                          # Preview batch cleanup of all merged branches
-/prp-core:run-all Add JWT auth                             # Full workflow (plan→implement→commit→PR→review)
-/prp-core:run-all --issue 87 --merge                       # Issue-driven: fetch→implement→review→merge→cleanup
-/prp-core:run-all --issue 42 --merge --no-interact         # Fully autonomous issue lifecycle
-/prp-core:run-all Add JWT auth --fast                      # Full workflow with fast-track plan
-/prp-core:run-all --skip-plan                              # Select existing plan, then implement
-/prp-core:run-all Add JWT auth --resume                    # Resume from last failed step
-/prp-core:run-all Add JWT auth --review-single-agent        # Single-agent review (saves tokens)
-/prp-core:run-all Add JWT auth --fix-severity critical     # Override review-fix severity
-/prp-core:run-all --issue 55 --max-review-rounds 2 --merge # Custom review rounds (max 2) + merge
-/prp-core:run-all Add JWT auth --no-interact               # Fully unattended (no questions asked)
-/prp-core:run-all Add JWT auth --dry-run                   # Preview steps + token estimate (no execution)
-/prp-core:run-all --issue 87 --merge --verify              # Full workflow + requirements verification before merge
-/prp-core:run-all --issue 87 --merge --verify --qa-delegate=vera --done  # Full autonomous lifecycle with QA + issue closure
-/prp-core:verify 25 --issue 87                             # Check PR diff implements all acceptance criteria
-/prp-core:verify 25 --plan .prp-output/plans/feature.plan.md  # Verify against plan criteria
-/prp-core:verify 25 --init                                 # Build .prp-verify/feature-map.yaml from existing suites/CLIs
-/prp-core:verify 25 --sync                                 # Re-prove stale feature-map entries (or --sync <id> for one)
-/prp-core:done 87                                          # Close issue after all gates pass (merged, reviewed, verified, QA)
-/prp-core:done 87 --skip-vera --reason="no UI changes"     # Close issue bypassing Vera QA gate (audit-logged)
-/prp-core:review-agents 25                                 # Multi-agent PR review
-/prp-core:review-agents 25 --single                        # Single-session review (no sub-agents; not multi-agent evidence)
-/prp-core:review-agents 25 --interrogate                   # Retired (agent-devops#1467): accepted, ignored
-/prp-core:review-agents 25 --no-interrogate                # Retired (agent-devops#1467): accepted, ignored
-/prp-core:review-fix 25                                    # Count the initial review in the two-round limit
-/prp-core:review-fix 25 --single-pass                      # Fix once, exit (pre-2026-04-17 behavior)
-/prp-core:review-fix 25 --severity critical,high           # Narrow severity (implicitly single-pass)
-/prp-core:commit                                           # Smart commit
-/prp-core:pr                                               # Create PR
-```
-
-### Codex
-```bash
-$prp-prd Add usage metrics
-$prp-design .prp-output/prds/metrics-prd.md
-$prp-plan Add JWT authentication
-$prp-implement plan.md
-$prp-review-agents 25 --single
-$prp-review-fix 25
-$prp-commit
-$prp-pr
-```
-
-### OpenCode / Gemini
-```bash
-/prp:prd Add usage metrics
-/prp:design .prp-output/prds/metrics-prd.md
-/prp:plan Add JWT authentication
-/prp:implement plan.md
-/prp:review-agents 25 --single
-/prp:review-fix 25
-/prp:commit
-/prp:pr
-```
-
-### Google Antigravity
-Antigravity reads the same skills as Codex from `.agents/skills/`. Invoke a skill by its name:
-```bash
-prp-prd Add usage metrics
-prp-design .prp-output/prds/metrics-prd.md
-prp-plan Add JWT authentication
-prp-implement plan.md
-prp-review-agents 25 --single
-prp-review-fix 25
-prp-commit
-prp-pr
-```
-
-### Kimi / Other Tools
-Use natural language:
-```
-"Create a PRD for usage metrics dashboard"
-"Create a design doc for the PRD at ..."
-"Create a plan for adding JWT authentication"
-"Implement the plan at ..."
-"Fix review issues for PR #25"
-```
-
-## Architecture
-
-```
-prp-framework/
-├── prompts/                    # Source prompts (tool-agnostic)
-│   ├── prd.md
-│   ├── design.md
-│   ├── plan.md
-│   ├── implement.md
-│   ├── review-agents.md
-│   ├── review-fix.md
-│   ├── commit.md
-│   ├── pr.md
-│   ├── cleanup.md
-│   ├── run-all.md
-│   ├── debug.md
-│   ├── rollback.md
-│   ├── issue-investigate.md
-│   ├── issue-fix.md
-│   ├── feature-review.md
-│   ├── verify.md
-│   ├── done.md
-│   └── qa.md
-├── adapters/                   # Tool-specific adapters
-│   ├── claude-code/            # Claude Code core commands (20 commands, auto-generated)
-│   ├── claude-code-agents/     # Claude Code agents (16 agents)
-│   ├── claude-code-skills/     # Claude Code skills (1 skill)
-│   ├── claude-code-plugin/     # Claude Code plugin metadata
-│   ├── codex/                  # Skills for Codex and Antigravity (20 skills)
-│   ├── opencode/               # OpenCode commands (20 commands)
-│   ├── gemini/                 # Gemini commands (20 commands)
-│   ├── thclaws/                # thClaws skills (20 skills)
-│   └── generic/                # AGENTS.md for Kimi and other AI tools (natural language)
-├── docs/                       # Documentation
-│   └── SCRIPTS-REFERENCE.md   # Detailed script docs
-├── scripts/                    # Installation & utility scripts
-│   ├── install.sh             # Install PRP to target project
-│   ├── generate-adapters.py   # Generate all 5 adapters from prompts/
-│   ├── prp-validate.sh        # Parallel validation with compact JSON output
-│   ├── prp-diff.sh            # Structural diff for review (compact markdown)
-│   └── prp-state.sh           # Compact state management for run-all
-└── LICENSE
+/prp-core:prp-plan "Add user authentication"
+/prp-core:prp-implement .prp-output/plans/<name>.plan.md
+/prp-core:prp-review-agents 25            # 25 is the pull request number
+/prp-core:prp-review-fix 25
+/prp-core:prp-run-all --issue 87 --merge  # the whole workflow for issue 87, then merge
+/prp-core:prp-cleanup
 ```
 
 ## Artifacts
 
-All tools produce artifacts in `.prp-output/`:
+Commands write their results to `.prp-output/` in your project (debug and issue commands add `debug/` and `issues/`):
 
-```
-.prp-output/
-├── prds/
-│   ├── drafts/          # Draft PRDs with tool suffixes
-│   └── {name}-prd.md    # Final merged PRD
-├── designs/             # Design docs (optional reference)
-├── plans/               # Implementation plans
-│   └── completed/
-├── reports/             # Implementation reports
-└── reviews/             # PR review reports
-```
+- `prds/`: product requirements documents, with drafts in `prds/drafts/`
+- `designs/`: technical design documents
+- `plans/`: implementation plans, moved to `plans/completed/` when done
+- `reports/`: implementation reports
+- `reviews/`: review results
 
-**Tool-Specific Naming:**
-- Claude Code: `-agents` suffix (e.g., `jwt-prd-agents.md`)
-- Codex: `-codex` suffix
-- OpenCode: `-opencode` suffix
-- Gemini: `-gemini` suffix
-- Kimi/Generic: timestamp-based (e.g., `jwt-report-20260210-1430.md`)
+## Update
 
-## Updating Framework
-
-> For detailed documentation on all scripts, see [docs/SCRIPTS-REFERENCE.md](docs/SCRIPTS-REFERENCE.md).
-
-### With Submodule (Symlinks)
-
-```bash
-cd .prp && git pull --rebase origin main && cd ..
-# Command content updates automatically via symlinks!
-```
-
-**After major version updates** (re-run install to update directory structure, .gitignore, and migrate agent/hook symlinks):
+For a submodule or a local clone:
 
 ```bash
 cd .prp && git pull --rebase origin main && ./scripts/install.sh && cd ..
 ```
 
-> If agent files appear as changes in `.prp/adapters/claude-code-agents/` after updating, re-run `install.sh` — it will automatically migrate the old whole-directory symlink for `.claude/agents/` to per-file symlinks.
+If your install uses copies instead of links, `./scripts/sync.sh` (run inside `.prp`) refreshes them. It replaces whole folders, including `.claude/agents/`, so move your own files out of them first.
 
-### With Local Clone
-
-```bash
-cd .prp && git pull --rebase origin main && cd ..
-```
-
-### With Submodule (Hard Copy)
-
-```bash
-cd .prp && git pull --rebase origin main && ./scripts/sync.sh && cd ..
-```
-
-### With Template
-
-Manual update — copy new files from framework repo.
-
-### Re-install from Scratch
-
-If something is broken, force a clean re-install:
-
-```bash
-cd .prp && ./scripts/install.sh && cd ..
-```
-
-### Troubleshooting: "divergent branches" error
-
-If you see `fatal: Need to specify how to reconcile divergent branches`, your `.prp` directory has local commits. Since `.prp` is a read-only framework, reset to remote:
-
-```bash
-cd .prp && git fetch origin && git reset --hard origin/main && cd ..
-```
-
-To prevent this in future pulls:
-
-```bash
-cd .prp && git config pull.rebase true && cd ..
-```
+See the [scripts reference](docs/SCRIPTS-REFERENCE.md) and the [migration guides](docs/migration/).
 
 ## Documentation
 
-- [Getting Started Guide](docs/GETTING_STARTED.md) - Step-by-step setup
-- [User Guide](docs/USER-GUIDE.md) - Complete command reference (20 commands)
-- [Agents Guide](docs/AGENTS-GUIDE.md) - How to use 16 specialized agents with workflows
-- [Workflows Documentation](docs/WORKFLOWS.md) - Detailed workflow descriptions
-- [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
-- [Changelog](CHANGELOG.md) - Version history
+- [Getting Started](docs/GETTING_STARTED.md): setup and troubleshooting
+- [User Guide](docs/USER-GUIDE.md): command reference
+- [Agents Guide](docs/AGENTS-GUIDE.md): the 16 agents
+- [Workflows](docs/WORKFLOWS.md): what each workflow does, step by step
+- [Changelog](CHANGELOG.md): version history
+
+## Contributing
+
+Edit `prompts/`, then run `python3 scripts/generate-adapters.py`; see the [Contributing Guide](docs/CONTRIBUTING.md).
 
 ## Attribution
 
-This framework is derived from [PRPs-agentic-eng](https://github.com/Wirasm/PRPs-agentic-eng) by Wirasm.
-
-Significant modifications and enhancements by gobikom team:
-- Added Design Doc workflow
-- Cross-tool adapters (Codex, OpenCode, Gemini, thClaws, Kimi)
-- Tool-specific naming conventions for parallel generation
-- Portable submodule architecture
-- Comprehensive documentation
+This framework is derived from [PRPs-agentic-eng](https://github.com/Wirasm/PRPs-agentic-eng) by Wirasm. The gobikom team has changed and extended it, including the design document workflow and the adapters for other tools.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
+MIT License, see [LICENSE](LICENSE).
 
 Original work Copyright (c) 2024 Wirasm
 Modified work Copyright (c) 2025 gobikom
 
-## Support
+## Issues
 
-- Issues: [GitHub Issues](https://github.com/gobikom/prp-framework/issues)
-- Discussions: [GitHub Discussions](https://github.com/gobikom/prp-framework/discussions)
-- Documentation: [docs/](docs/)
+Report problems in [GitHub Issues](https://github.com/gobikom/prp-framework/issues).
