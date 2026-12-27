@@ -318,6 +318,30 @@ parent_stops() {
   done
 }
 
+# worktree_stop_is_terminal <implement file>: the STOPPED: rule follows the worktree-creation
+# fence, before the base sync, and tells the child to write nothing
+worktree_stop_is_terminal() {
+  [ -f "$1" ] || { echo "missing: $1"; return 1; }
+  awk '
+    index($0, "**Worktree creation (when on main):**") == 1 && !s { s = NR }
+    s && $0 == "```bash" && !o { o = NR }
+    o && $0 == "```" && !c { c = NR }
+    c && !r && index($0, "`STOPPED: worktree-setup — ") &&
+      index($0, "write no report and no review context") { r = NR }
+    index($0, "### 2.3 Sync with Remote") == 1 && !x { x = NR }
+    END { exit !(s && c && r && x && r < x) }
+  ' "$1" || { echo "no terminal worktree-setup rule between the fence and 2.3 in $1"; return 1; }
+}
+
+@test "E19: implement's failed worktree step is a STOPPED: result" {
+  local f
+  for f in prompts/implement.md adapters/claude-code/prp-implement.md \
+           adapters/codex/prp-implement/SKILL.md adapters/gemini/implement.toml \
+           adapters/opencode/implement.md adapters/thclaws/prp-implement/SKILL.md; do
+    worktree_stop_is_terminal "$ROOT/$f"
+  done
+}
+
 @test "E14: the three prompts carry one identical fence, before any work" {
   local prompt heading before want="" got
   for prompt in implement run-all issue-fix; do
