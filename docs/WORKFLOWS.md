@@ -29,7 +29,7 @@ GROUNDING (Technical) → DECISIONS → GENERATE → OUTPUT
 ### Output
 
 Draft PRD with tool-specific suffix:
-- `.prp-output/prds/drafts/feature-prd-agents.md` (Claude Code)
+- `.prp-output/prds/drafts/feature-prd-claude-code.md` (Claude Code)
 - `.prp-output/prds/drafts/feature-prd-codex.md` (Codex)
 - etc.
 
@@ -76,7 +76,7 @@ Technical Decisions → NFRs → Migration Strategy → GENERATE
 ### Output
 
 Design Doc with tool-specific suffix:
-- `.prp-output/designs/feature-design-agents.md`
+- `.prp-output/designs/feature-design-claude-code.md`
 - Includes: System architecture, API contracts, database schema, sequence diagrams, technical decisions, NFRs
 
 ### Usage
@@ -371,13 +371,13 @@ Quick check = type-check + lint only (fast feedback). Full suite = type-check + 
 
 ```bash
 # Claude Code — fix all issues
-/prp-core:review-fix 42
+/prp-core:prp-review-fix 42
 
 # Fix only critical and high
-/prp-core:review-fix 42 --severity critical,high
+/prp-core:prp-review-fix 42 --severity critical,high
 
 # Fix from specific artifact (skip disambiguation)
-/prp-core:review-fix .prp-output/reviews/pr-42-review-codex.md
+/prp-core:prp-review-fix .prp-output/reviews/pr-42-review-codex.md
 
 # Codex
 $prp-review-fix 42
@@ -600,10 +600,10 @@ REPORT → OUTPUT
 
 ```bash
 # Claude Code
-/prp-core:debug "Login fails with 401 after token refresh"
+/prp-core:prp-debug "Login fails with 401 after token refresh"
 
 # Quick mode (surface scan)
-/prp-core:debug "TypeError in dashboard" --quick
+/prp-core:prp-debug "TypeError in dashboard" --quick
 
 # Codex
 $prp-debug "Login fails with 401 after token refresh"
@@ -655,13 +655,13 @@ COMMIT (Save Artifact) → POST (GitHub Comment) → REPORT
 
 ```bash
 # Claude Code — from issue number
-/prp-core:issue-investigate 123
+/prp-core:prp-issue-investigate 123
 
 # From GitHub URL
-/prp-core:issue-investigate https://github.com/org/repo/issues/123
+/prp-core:prp-issue-investigate https://github.com/org/repo/issues/123
 
 # From free-form description (no GH posting)
-/prp-core:issue-investigate "API returns 500 when user has no profile"
+/prp-core:prp-issue-investigate "API returns 500 when user has no profile"
 
 # Codex
 $prp-issue-investigate 123
@@ -715,10 +715,10 @@ ARCHIVE (Move to Completed) → REPORT
 
 ```bash
 # Claude Code — from issue number (finds latest artifact)
-/prp-core:issue-fix 123
+/prp-core:prp-issue-fix 123
 
 # From specific artifact path
-/prp-core:issue-fix .prp-output/issues/issue-123-20260210-1430.md
+/prp-core:prp-issue-fix .prp-output/issues/issue-123-20260210-1430.md
 
 # Codex
 $prp-issue-fix 123
@@ -780,16 +780,16 @@ REPORT → OUTPUT
 
 ```bash
 # Claude Code — review entire package
-/prp-core:feature-review packages/web
+/prp-core:prp-feature-review packages/web
 
 # Focus on security only
-/prp-core:feature-review src/features/auth --focus security
+/prp-core:prp-feature-review src/features/auth --focus security
 
 # Focus on product ideas
-/prp-core:feature-review packages/dashboard --focus product
+/prp-core:prp-feature-review packages/dashboard --focus product
 
 # All areas (default)
-/prp-core:feature-review src/core --focus all
+/prp-core:prp-feature-review src/core --focus all
 
 # Codex
 $prp-feature-review packages/web --focus code
@@ -840,8 +840,8 @@ TIMESTAMP=$(date +%Y%m%d-%H%M)
 
 | Workflow | Artifact Path Example |
 |----------|----------------------|
-| PRD | `prds/drafts/auth-prd-agents-20260210-1430.md` |
-| Design | `designs/auth-design-agents-20260210-1430.md` |
+| PRD | `prds/drafts/auth-prd-claude-code-20260210-1430.md` |
+| Design | `designs/auth-design-claude-code-20260210-1430.md` |
 | Plan | `plans/auth-20260210-1430.plan.md` |
 | Implement | `reports/auth-report-20260210-1430.md` |
 | Debug | `debug/rca-login-error-20260210-1430.md` |
@@ -876,16 +876,16 @@ ls -t .prp-output/plans/*.plan.md | head -1
 
 ```bash
 # Interactive — shows changes and asks which mode
-/prp-core:rollback
+/prp-core:prp-rollback
 
 # Unstage only (keep files in working directory, no data loss)
-/prp-core:rollback --soft
+/prp-core:prp-rollback --soft
 
 # Full revert to origin/main (creates stash backup first)
-/prp-core:rollback --hard
+/prp-core:prp-rollback --hard
 
 # Restore from the most recent rollback stash
-/prp-core:rollback --restore
+/prp-core:prp-rollback --restore
 ```
 
 ### Modes
@@ -933,16 +933,16 @@ Prune Refs → Summary
 
 ```bash
 # Clean up current branch (must not be on it)
-/prp-core:cleanup
+/prp-core:prp-cleanup
 
 # Clean up specific branch
-/prp-core:cleanup feat/user-auth
+/prp-core:prp-cleanup feat/user-auth
 
 # Clean all merged branches
-/prp-core:cleanup --all
+/prp-core:prp-cleanup --all
 
 # Preview without deleting
-/prp-core:cleanup --all --dry-run
+/prp-core:prp-cleanup --all --dry-run
 ```
 
 ### Flags
@@ -997,7 +997,7 @@ Skipped: 1 branch(es)
 | State file corrupt | `--resume` fails | Delete `.prp-output/state/run-all.state.md`, start fresh |
 | No coverage tool | Coverage check skips | Expected — install jest/vitest/pytest for enforcement |
 | PR already exists | PR step fails | Use existing PR URL, skip to review |
-| `.prp` divergent branches | `git pull` fails with "Need to specify how to reconcile" | `cd .prp && git fetch origin && git reset --hard origin/main && cd ..` — then run `git config pull.rebase true` inside `.prp` to prevent recurrence |
+| `.prp` divergent branches | `git pull` fails with "Need to specify how to reconcile" | `cd .prp && git fetch origin && git reset --hard origin/main && cd ..` — then run `git config pull.rebase true` inside `.prp` to prevent recurrence. Note: `git reset --hard` discards any local commits and changes in `.prp` |
 
 ---
 

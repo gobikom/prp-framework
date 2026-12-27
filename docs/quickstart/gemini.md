@@ -121,7 +121,7 @@ content = "..."   # Canonical prompt content
 - **No Multi-Agent Review** -- ใช้ `/prp:review-agents --single` (session เดียว)
 - **Full Prompt Parity** -- canonical prompts เหมือนกันทุก tool
 - **Artifact Naming** -- ใช้ `-gemini` suffix (e.g., `jwt-prd-gemini.md`)
-- **Same Syntax as OpenCode** -- `/prp:command` format เหมือนกัน
+- **Same Syntax as OpenCode** -- `/prp:<command>` format เหมือนกัน
 
 ## Differences from Claude Code
 
@@ -129,7 +129,7 @@ content = "..."   # Canonical prompt content
 |---------|------------|------------|
 | Commands | 20 | 20 |
 | Parallel agents | review-agents, feature-review | review-agents, feature-review (if Agent tool supported) |
-| Command format | `/prp-core:command` | `/prp:command` |
+| Command format | `/prp-core:prp-<command>` | `/prp:<command>` |
 | Storage | `.claude/commands/` | `.gemini/commands/prp/` |
 | File format | `.md` | `.toml` |
 | Namespaces | 1 (core) | 1 (prp) |
@@ -138,11 +138,11 @@ content = "..."   # Canonical prompt content
 
 | Adapter | Format | Syntax | Commands | Storage |
 |---------|--------|--------|----------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | 20 | `.claude/commands/` |
-| Codex | `SKILL.md` | `$prp-cmd` | 20 | `.agents/skills/` |
-| OpenCode | `.md` | `/prp:cmd` | 20 | `.opencode/commands/prp/` |
-| **Gemini** | **`.toml`** | **`/prp:cmd`** | **20** | **`.gemini/commands/prp/`** |
-| Antigravity | `SKILL.md` | `prp-cmd` | 20 | `.agents/skills/` |
+| Claude Code | `.md` | `/prp-core:prp-<command>` | 20 | `.claude/commands/` |
+| Codex | `SKILL.md` | `$prp-<command>` | 20 | `.agents/skills/` |
+| OpenCode | `.md` | `/prp:<command>` | 20 | `.opencode/commands/prp/` |
+| **Gemini** | **`.toml`** | **`/prp:<command>`** | **20** | **`.gemini/commands/prp/`** |
+| Antigravity | `SKILL.md` | `prp-<command>` | 20 | `.agents/skills/` |
 
 ## Tips
 

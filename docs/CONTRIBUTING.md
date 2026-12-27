@@ -394,7 +394,7 @@ Every **major** version MUST ship with `docs/migration/vX.0-to-vY.0.md` covering
 
 ## Getting Help
 
-- **Questions:** [GitHub Discussions](https://github.com/gobikom/prp-framework/discussions)
+- **Questions:** [GitHub Issues](https://github.com/gobikom/prp-framework/issues)
 - **Bugs:** [GitHub Issues](https://github.com/gobikom/prp-framework/issues)
 - **Chat:** (if applicable)
 

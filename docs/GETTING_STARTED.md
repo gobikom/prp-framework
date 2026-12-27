@@ -71,22 +71,6 @@ cd ..
 cd .prp && git pull origin main && cd ..
 ```
 
-### Method 3: Template Repository
-
-Best for one-time setup without tracking framework updates.
-
-```bash
-# Use GitHub template
-gh repo create my-project --template gobikom/prp-framework
-cd my-project
-
-# Or manual copy
-git clone https://github.com/gobikom/prp-framework my-project
-cd my-project
-rm -rf .git
-git init
-```
-
 ## Verify Installation
 
 ### Check Files
@@ -156,7 +140,7 @@ Create `CLAUDE.md` (or equivalent) with project-specific conventions:
 
 ## AI Workflows
 
-PRP framework installed via: `.prp/` (submodule v2.0.0)
+PRP framework installed via: `.prp/` (submodule or local clone)
 
 Available commands (20 commands):
 - Development: prd, design, plan, implement, commit, pr, project-context
@@ -195,11 +179,11 @@ claude
 
 In Claude session:
 ```
-/prp-core:prd Add user authentication
+/prp-core:prp-prd Add user authentication
 ```
 
 Follow the interactive prompts. The PRD will be saved to:
-`.prp-output/prds/drafts/user-auth-prd-agents-20260210-1430.md`
+`.prp-output/prds/drafts/user-auth-prd-claude-code-20260210-1430.md`
 
 > **Note**: All artifacts use timestamp format `YYYYMMDD-HHMM` to prevent overwrites.
 
@@ -208,7 +192,7 @@ Follow the interactive prompts. The PRD will be saved to:
 After finalizing your PRD (find latest with `ls -t .prp-output/prds/*.md | head -1`):
 
 ```
-/prp-core:plan .prp-output/prds/user-auth-prd.md
+/prp-core:prp-plan .prp-output/prds/user-auth-prd.md
 ```
 
 Plan will be saved to:
@@ -217,7 +201,7 @@ Plan will be saved to:
 ### Implement the Plan
 
 ```
-/prp-core:implement .prp-output/plans/user-auth-20260210-1445.plan.md
+/prp-core:prp-implement .prp-output/plans/user-auth-20260210-1445.plan.md
 ```
 
 ### Debug Flow
@@ -225,7 +209,7 @@ Plan will be saved to:
 วิเคราะห์ root cause ของปัญหา:
 
 ```
-/prp-core:debug "Login fails after session timeout"
+/prp-core:prp-debug "Login fails after session timeout"
 ```
 
 ผลลัพธ์จะถูกบันทึกใน `.prp-output/debug/rca-{slug}-{TIMESTAMP}.md`
@@ -235,8 +219,8 @@ Plan will be saved to:
 ตรวจสอบและแก้ไข GitHub issue:
 
 ```
-/prp-core:issue-investigate 45
-/prp-core:issue-fix 45
+/prp-core:prp-issue-investigate 45
+/prp-core:prp-issue-fix 45
 ```
 
 `issue-investigate` จะวิเคราะห์ issue และสร้าง investigation report ก่อน จากนั้น `issue-fix` จะอ่าน report แล้ว implement fix ให้
@@ -246,7 +230,7 @@ Plan will be saved to:
 รัน workflow ทั้งหมดแบบอัตโนมัติ (Plan → Implement → Commit → PR → Review/Fix):
 
 ```
-/prp-core:run-all "Add dark mode toggle" --no-interact
+/prp-core:prp-run-all "Add dark mode toggle" --no-interact
 ```
 
 `--no-interact` ข้ามการถามยืนยันทุกขั้นตอน
@@ -271,10 +255,6 @@ cd .prp && git pull origin main && ./scripts/install.sh && cd ..
 ```bash
 cd .prp && git pull origin main && ./scripts/sync.sh && cd ..
 ```
-
-### With Template
-
-Manual update - copy new files from framework repo.
 
 ### Re-install from Scratch
 
@@ -396,10 +376,9 @@ rm .prp-output/state/run-all.state.md
 - Read [WORKFLOWS.md](WORKFLOWS.md) for detailed workflow documentation
 - Read per-tool quick start guides in [docs/quickstart/](quickstart/)
 - See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute improvements
-- Check [README.md](../README.md) for architecture overview
+- Check [README.md](../README.md) for the command list and supported tools
 
 ## Getting Help
 
 - **Issues:** [GitHub Issues](https://github.com/gobikom/prp-framework/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/gobikom/prp-framework/discussions)
 - **Documentation:** This docs folder

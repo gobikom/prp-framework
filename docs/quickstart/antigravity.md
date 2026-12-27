@@ -121,7 +121,7 @@ prp-review-fix 25
 | Feature | Claude Code | Antigravity |
 |---------|------------|-------------|
 | Commands | 20 | 20 |
-| Invocation | `/prp-core:command` | `prp-command` |
+| Invocation | `/prp-core:prp-<command>` | `prp-<command>` |
 | Storage | `.claude/commands/` | `.agents/skills/` |
 | File format | `.md` | `SKILL.md` |
 
@@ -129,11 +129,11 @@ prp-review-fix 25
 
 | Adapter | Format | Syntax | Storage |
 |---------|--------|--------|---------|
-| Claude Code | `.md` | `/prp-core:cmd` | `.claude/commands/` |
-| Codex | `SKILL.md` | `$prp-cmd` | `.agents/skills/` |
-| OpenCode | `.md` | `/prp:cmd` | `.opencode/commands/prp/` |
-| Gemini | `.toml` | `/prp:cmd` | `.gemini/commands/prp/` |
-| **Antigravity** | **`SKILL.md`** | **`prp-cmd`** | **`.agents/skills/`** |
+| Claude Code | `.md` | `/prp-core:prp-<command>` | `.claude/commands/` |
+| Codex | `SKILL.md` | `$prp-<command>` | `.agents/skills/` |
+| OpenCode | `.md` | `/prp:<command>` | `.opencode/commands/prp/` |
+| Gemini | `.toml` | `/prp:<command>` | `.gemini/commands/prp/` |
+| **Antigravity** | **`SKILL.md`** | **`prp-<command>`** | **`.agents/skills/`** |
 
 ## Tips
 
