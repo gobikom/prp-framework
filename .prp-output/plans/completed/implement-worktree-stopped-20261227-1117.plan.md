@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 runner: bash + python3
 mode: fast-track
 ---
