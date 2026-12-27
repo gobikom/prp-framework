@@ -148,6 +148,10 @@ The script derives `PROJECT_DIR` as the parent of the framework directory. It do
    - If it is a **real directory/file**, delete it and copy the latest version from the framework source.
    - If it **does not exist**, print a warning and skip.
 
+   Two targets can hold the project's own files, so they are treated differently:
+   - `.claude/agents/`: only the agent files the framework ships are replaced or added. Every other file and folder is left as it is, and so is a linked agent file.
+   - `AGENTS.md`: replaced only if its first line matches the framework's. Otherwise it is the project's own file (an empty file counts too); it is kept and a warning is printed.
+
 3. Synced targets include: Claude Code commands, agents, skills, plugin metadata, shared Codex/Antigravity skills (`.agents/skills/`), OpenCode commands, Gemini commands, and `AGENTS.md`.
 
 ### Examples
@@ -163,6 +167,8 @@ git pull origin main
 
 - This script is only needed for hard-copy installations. Symlinked installations stay in sync automatically.
 - Unlike `install.sh`, this script does **not** create directories, or update `.gitignore`. It only refreshes existing adapter files.
+- Edits made inside an agent file that has a framework agent's name, or inside a framework `AGENTS.md`, are still replaced.
+- Agents the framework has dropped stay in `.claude/agents/` until `install.sh` cleans them.
 - The script removes nothing that older releases installed for Codex or Antigravity; run `install.sh` once after upgrading to v4.0.0.
 
 ---

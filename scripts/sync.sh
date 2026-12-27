@@ -58,6 +58,59 @@ sync_file() {
     fi
 }
 
+# Function: Refresh only the shipped files inside a directory the project shares.
+# install.sh keeps the project's own agents next to the framework's, so the folder
+# must never be removed or replaced as a whole.
+sync_files_into_dir() {
+    local source=$1
+    local target=$2
+    local name=$3
+    local source_file target_file
+
+    if [ -L "$target" ]; then
+        echo -e "${GREEN}  ⏭️  Skipped (symlink): $name${NC}"
+        return 0
+    fi
+
+    if [ ! -d "$target" ]; then
+        echo -e "${YELLOW}  ⚠️  Not found: $target${NC}"
+        return 0
+    fi
+
+    for source_file in "$source"/*; do
+        if [ ! -f "$source_file" ]; then
+            continue
+        fi
+        target_file="$target/$(basename "$source_file")"
+        if [ -L "$target_file" ]; then
+            continue
+        fi
+        if [ -d "$target_file" ]; then
+            echo -e "${YELLOW}  ⚠️  Kept (a directory, not replaced): $target_file${NC}"
+            continue
+        fi
+        rm -f "$target_file"
+        cp "$source_file" "$target_file"
+    done
+    echo -e "${GREEN}  ✅ Synced: $name${NC}"
+}
+
+# Function: Sync the root AGENTS.md only if it is the framework's.
+# A project may keep its own file under that name; the framework's versions are
+# recognised by their first line.
+sync_agents_md() {
+    local source=$1
+    local target=$2
+    local name=$3
+
+    if [ -f "$target" ] && [ ! -L "$target" ] && [ "$(head -n 1 "$target")" != "$(head -n 1 "$source")" ]; then
+        echo -e "${YELLOW}  ⚠️  Kept (the project's own file): $name${NC}"
+        return 0
+    fi
+
+    sync_file "$source" "$target" "$name"
+}
+
 echo "📦 Syncing adapters..."
 echo ""
 
@@ -65,7 +118,7 @@ echo ""
 sync_directory "$FRAMEWORK_DIR/adapters/claude-code" "$PROJECT_DIR/.claude/commands/prp-core" "Claude Code Commands"
 
 # Sync Claude Code Agents
-sync_directory "$FRAMEWORK_DIR/adapters/claude-code-agents" "$PROJECT_DIR/.claude/agents" "Claude Code Agents"
+sync_files_into_dir "$FRAMEWORK_DIR/adapters/claude-code-agents" "$PROJECT_DIR/.claude/agents" "Claude Code Agents"
 
 # Sync Claude Code Skills
 for skill_dir in "$FRAMEWORK_DIR/adapters/claude-code-skills"/*; do
@@ -93,7 +146,7 @@ sync_directory "$FRAMEWORK_DIR/adapters/opencode" "$PROJECT_DIR/.opencode/comman
 sync_directory "$FRAMEWORK_DIR/adapters/gemini" "$PROJECT_DIR/.gemini/commands/prp" "Gemini"
 
 # Sync Generic
-sync_file "$FRAMEWORK_DIR/adapters/generic/AGENTS.md" "$PROJECT_DIR/AGENTS.md" "AGENTS.md"
+sync_agents_md "$FRAMEWORK_DIR/adapters/generic/AGENTS.md" "$PROJECT_DIR/AGENTS.md" "AGENTS.md"
 
 echo ""
 echo -e "${GREEN}✅ Sync complete!${NC}"
