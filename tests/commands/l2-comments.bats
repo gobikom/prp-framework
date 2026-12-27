@@ -329,6 +329,17 @@ runs() { local i p; for ((i = 1; i <= $1; i++)); do for p in code-reviewer secur
   [ "$(cat .prp-output/reviews/pr-7-reviewed-head)" = "$FAKE_HEAD" ]
 }
 
+@test "A3 R3: Phase 2.0 writes the round number: 1 with no earlier run, 2 after one" {
+  phase20 > p20.sh; repo_here; : > c.txt
+  FAKE_COMMENTS="$PWD/c.txt" run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]
+  [ "$(cat .prp-output/reviews/pr-7-round)" = 1 ]
+  runs 1 > c.txt
+  FAKE_COMMENTS="$PWD/c.txt" run env -u REVIEWED_HEAD_SHA bash p20.sh
+  [ "$status" -eq 0 ]
+  [ "$(cat .prp-output/reviews/pr-7-round)" = 2 ]
+}
+
 @test "Phase 2.0 refuses round 3 before writing the head or dispatching agents" {
   phase20 > p20.sh; repo_here; runs 2 > c.txt
   FAKE_COMMENTS="$PWD/c.txt" run env -u REVIEWED_HEAD_SHA bash p20.sh
@@ -1811,7 +1822,7 @@ invariants() { { printf 'head %s\n' "$HEAD_SHA"; printf '%s\n' "$@"; } > .prp-ou
 
 @test "RC9: an unfilled {ROUND_CRITICAL} prints a check-by-hand note like the unfilled Important count; a filled 0 prints none (#225 M3)" {
   roundcheck 0 '{ROUND_CRITICAL}'
-  grep -qF 'RC={ROUND_CRITICAL}' rc.sh
+  grep -qF "'{ROUND_CRITICAL}'" rc.sh
   run bash rc.sh
   [ "$status" -eq 0 ]
   [[ "$output" == *"Re-route note: check by hand (this round's Critical count was not filled in; Criticals are not compared)"* ]]
@@ -1828,6 +1839,40 @@ invariants() { { printf 'head %s\n' "$HEAD_SHA"; printf '%s\n' "$@"; } > .prp-ou
   run bash rc.sh
   [ "$status" -eq 0 ]
   [[ "$output" == *"WARNING: cannot create .prp-output/reviews — the Round Check files below may be missing, so it will say check by hand"* ]]
+}
+
+# --- review kernel A3: the Round Check calls scripts/review/round-check.sh after its .prp checks ---
+round_marker() { printf '#!/usr/bin/env bash\ntouch "$WORK/round.ran"\n' > "$1/scripts/review/round-check.sh"; }   # proves round-check.sh never started
+round_refused() { # round_refused <message>: the fence exits 1 with it and never starts round-check.sh
+  run bash rc.sh
+  [ "$status" -eq 1 ] && [[ "$output" == *"$1"* ]] && [ ! -e "$WORK/round.ran" ] || { echo "status $status: $output"; return 1; }
+}
+
+@test "A3 R1: a missing, tracked or uncheckable .prp FATALs in the Round Check fence and round-check.sh never starts" {
+  repo_here; roundcheck 0 0
+  rm .prp
+  round_refused "FATAL: .prp is not a symlink to the installed prp-framework"
+  cp -R prp .prp; round_marker .prp
+  round_refused "FATAL: .prp is not a symlink to the installed prp-framework"
+  rm -rf .prp; ln -s prp .prp; round_marker prp
+  git add -f .prp && git commit -q -m tracked
+  round_refused "FATAL: .prp is tracked by the reviewed tree"
+  printf '#!/usr/bin/env bash\nexit 128\n' > bin/git && chmod +x bin/git
+  round_refused "FATAL: cannot check whether .prp is tracked"
+}
+
+@test "A3 R2: round-check.sh refuses bad arguments with usage and exit 2, without calling gh or touching a file" {
+  printf '#!/usr/bin/env bash\ntouch "$WORK/gh.called"\nexit 1\n' > bin/gh; chmod +x bin/gh
+  rm -rf .prp-output
+  local args
+  for args in "" "7" "7 1" "7 1 0 extra" "x 1 0" "0 1 0" "07 1 0" "-1 1 0" "7;x 1 0"; do
+    run bash -c 'set -f; bash prp/scripts/review/round-check.sh $1 > out 2> err' _ "$args"
+    [ "$status" -eq 2 ] || { echo "args '$args': status $status"; return 1; }
+    grep -q '^usage: round-check.sh <PR number> <Important count> <Critical count>' err || { echo "args '$args': no usage"; return 1; }
+    [ ! -s out ]
+  done
+  [ ! -e gh.called ]
+  [ ! -e .prp-output ]
 }
 
 # ---- D-NO-FOLLOW (prp-framework#373): no review write into $D follows a symlink the reviewed tree committed ----
@@ -2026,9 +2071,9 @@ nf_idx_link() { local S; S=$(printf '%s' "$NF/e" | git hash-object -w --stdin); 
   [ -z "$(ls -A "$NF/e")" ]
 }
 
-@test "D-NO-FOLLOW E6j: every dlink definition (5 call sites) is byte-identical" {
+@test "D-NO-FOLLOW E6j: every dlink definition (4 call sites) is byte-identical" {
   n=$(grep -c 'dlink() {' "$ADAPTER")
-  [ "$n" -eq 5 ]
+  [ "$n" -eq 4 ]
   one=$(grep -o 'dlink() {.*return 1; }' "$ADAPTER" | head -n1)
   [ -n "$one" ]
   [ "$(grep -cF -- "$one" "$ADAPTER")" -eq "$n" ]
