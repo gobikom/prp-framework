@@ -187,6 +187,8 @@ if [ -n "$WORKTREE_PATH" ]; then
 fi
 ```
 
+If the fence prints `STOP:`, end this command here: do not implement, write no report and no review context (this overrides Early Abort), and make your final result line `STOPPED: worktree-setup — <the fence's STOP: text>`, because `run-all` treats only `STOPPED:` as terminal. A `FALLBACK:` line is not a stop: continue on the branch it created.
+
 After this step, ALL subsequent operations (edits, commits, builds) happen inside the worktree.
 The original working tree stays clean — other agents can work there simultaneously.
 Use **absolute paths** within the worktree for Edit/Write tool calls.
