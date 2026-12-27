@@ -347,15 +347,15 @@ all_pos() { # <ERE>
   all_pos 'echo "PRP_DIR=\$PRP_DIR SAVED_HEAD=\$SAVED_HEAD"'   # 2.1.1 prints {PRP_DIR} since #252 PR-B
 }
 
-@test "B31: the tracked-.prp guard line appears exactly 6 times in each of the 6 files (plan v2 drift pin)" {
-  # M8 pins the drop case: deleting the guard at any ONE of the 6 PRP_DIR resolution sites in the prompt (and
-  # regenerating, or not) leaves some file at 5 and this goes red. (A fifth site, 2.0c-pre, was retired by
+@test "B31: the tracked-.prp guard line appears exactly 7 times in each of the 6 files (plan v2 drift pin)" {
+  # M8 pins the drop case: deleting the guard at any ONE of the 7 PRP_DIR resolution sites in the prompt (and
+  # regenerating, or not) leaves some file at 6 and this goes red. (A fifth site, 2.0c-pre, was retired by
   # agent-devops#1467.) prompt_text decodes gemini's TOML, so the count is over the text an
   # agent actually executes, not the escaped raw file.
   local f n
   for f in $EXPECTED_FILES; do
     n="$(prompt_text "$ROOT/$f" | grep -cF -- 'TRACKED=$(git ls-files -- .prp)')" || true
-    [ "$n" -eq 6 ] || { echo "B31: $f carries the tracked-guard $n times, want 6" >&2; return 1; }
+    [ "$n" -eq 7 ] || { echo "B31: $f carries the tracked-guard $n times, want 7" >&2; return 1; }
   done
 }
 

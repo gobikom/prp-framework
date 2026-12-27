@@ -1,0 +1,2 @@
+### Changed
+- `prp-review-agents`: the Round Check now calls `scripts/review/round-check.sh <N> <important> <critical>` after the `.prp` checks, instead of carrying the bash in the prompt. Printed lines, the written file and the exit code are unchanged, with one difference: the block now needs an installed `.prp` (Phase 2.0 already refuses a run without one); if it prints FATAL, both lines are reported as "check by hand" and the verdict does not change. Covered by `tests/commands/l2-comments.bats` (`A3 R1`-`A3 R3` are new).

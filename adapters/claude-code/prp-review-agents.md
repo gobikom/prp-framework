@@ -1285,80 +1285,16 @@ After deduplication, categorize all findings:
 
 Run it in every run, after the verdict and before anything is posted (so the newest per-pass comments on the PR are the previous round's). It writes two lines into the aggregate summary — the terminal output and the local `.prp-output/reviews/` artifact — and nowhere else: it changes no per-pass comment, no footer and no marker. It is advice, not a gate; merger and safe-merge remain the gates. It is one-sided: it can show that a re-route is required, never that one is not, and it never counts clean rounds.
 
-Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text, and a name equal to the delimiter would end it early and run the remaining lines as shell): line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Phase 2.0 deletes an earlier round's file, so write it again in every round. Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`, and its Critical count in place of `{ROUND_CRITICAL}`. Run the block with bash (it uses process substitution).
+Before running it, write `.prp-output/reviews/pr-{NUMBER}-round-invariants` with the Write tool only (never a shell heredoc, quoted or not: the invariant names are untrusted PR text, and a name equal to the delimiter would end it early and run the remaining lines as shell): line 1 is `head ` plus the reviewed head saved in 2.0, then one line per Important with its `Invariant:` name without the prefix (`unstated` when it has none). Phase 2.0 deletes an earlier round's file, so write it again in every round. Put this round's Important count, from this run's own aggregation, in place of `{ROUND_IMPORTANT}`, and its Critical count in place of `{ROUND_CRITICAL}`. If the block prints FATAL, the script did not run: report the re-route line and the next-step line as "check by hand"; the verdict does not change.
 
 - **Re-route (C):** the line is exactly one of: `Re-route: n/a (this round has 0 Important)`; `RE-ROUTE REQUIRED: <invariant>`, when a tag of this round's Importants is also on an Important row of the previous run's per-pass comments (the greatest run id among this session's own comments; run ids start with a UTC timestamp, so that is the newest; comments from any other account are ignored) — the same finding family in 2 rounds means stop patching and revisit the design (re-plan with the invariant, or cut scope to a new issue); or `Re-route: check by hand (<why>)` in every other case: our own gh login unreadable, unreadable comments, a footer that is not a valid last line, no earlier run, a previous run that is not exactly the three core passes (a one-pass trivial run, or 1–2 passes posted — even when a tag matches), an invariants file not written for this head or listing more tags than this round's Important count, or no shared tag found (`unstated`, in any letter case, never matches). It never prints that there is no re-route. When this round has a Critical, one more line follows: `Re-route note: this round has <n> Critical (Criticals are not compared)`.
 - **Next step (H):** `pr-risk-tier --rounds` (from the installed ops checkout, the same way 2.0b runs the tier) gives the clean rounds the stop rule needs at the reviewed head: `1` for the normal tier, `2` for the gate tier. A missing tool, a failure or any output other than `1` means 2, and the line says why. A normal-tier round is still a full round (all three core passes, `--l2-comments`); only the number of clean rounds differs, and it has nothing to do with the one-pass trivial run of 2.0b. The line does not count clean rounds: count them from the per-pass comments by hand.
 
 ```bash
-# run with bash: the comparison below uses process substitution
-D=.prp-output/reviews; ERRF="$D/pr-{NUMBER}-rounds.err"
-# D-NO-FOLLOW (#373): a symlink the reviewed tree committed is never written through (advisory, never FATAL)
-dlink() { local p T R; for p in .prp-output .prp-output/reviews; do [ -L "$p" ] || continue; T=$(git -c core.quotepath=on ls-files -s 2>/dev/null) || { T=$(git -c core.quotepath=on ls-files -s 2>&1 >/dev/null | head -c 300); echo "WARNING: cannot check whether $p is tracked (git ls-files failed: $T) — treated as tracked" >&2; return 0; }; R=$(printf '%s\n' "$T" | awk -F'\t' -v p="$p" 'index($1, "120000 ") == 1 { q = $2; if (substr(q, 1, 1) == "\"") q = substr(q, 2, length(q) - 2); n = split(q, a, "/"); if (n != split(p, b, "/")) next; u = 0; for (i = 1; i <= n; i++) { c = tolower(a[i]); t = tolower(b[i]); if (index(c, "\\") == 0) { if (c != t) next; continue }; u = 1; gsub(/\\[0-7][0-7][0-7]/, "", c); gsub(/\\./, "", c); j = 1; for (k = 1; k <= length(c); k++) { while (j <= length(t) && substr(t, j, 1) != substr(c, k, 1)) j++; if (j > length(t)) next; j++ } }; if (u) g = 1; else f = 1 } END { print (f ? "tracked" : (g ? "folded" : "untracked")) }'); case "$R" in untracked) ;; tracked) return 0 ;; folded) echo "WARNING: the index holds a symlink whose quoted (non-ASCII or escaped) name may be a case variant of $p — treated as tracked" >&2; return 0 ;; *) echo "WARNING: cannot check whether $p is tracked (awk gave no verdict: $R) — treated as tracked" >&2; return 0 ;; esac; done; return 1; }   # refuse when ANY symlinked component (.prp-output or reviews; each is checked, none hides the other) whose own index entry is a symlink (mode 120000, any ASCII letter case: macOS folds case); a same-depth symlink whose name git quotes (a non-ASCII byte as \ooo, or ", \ or a control character) and whose remaining ASCII characters, possibly none, fit the component in order also counts (APFS/HFS+ fold non-ASCII case and ignore some code points, #441); an untracked one is the worktree link prp-implement/run-all make, even when files under it are tracked; git or awk failing counts as tracked
-if dlink; then echo "WARNING: $D or .prp-output is a symlink in the reviewed tree — pr-risk-tier errors are not saved" >&2; ERRF=/dev/null
-else
-  mkdir -p "$D" 2>/dev/null || echo "WARNING: cannot create $D — the Round Check files below may be missing, so it will say check by hand" >&2
-  [ -L "$ERRF" ] && rm -f "$ERRF"; [ -L "$ERRF" ] && { echo "WARNING: cannot remove the symlink $ERRF in the reviewed tree — pr-risk-tier errors are not saved" >&2; ERRF=/dev/null; }
-fi
-INV_F="$D/pr-{NUMBER}-round-invariants"; RI={ROUND_IMPORTANT}; RC={ROUND_CRITICAL}
-H=$(cat "$D/pr-{NUMBER}-reviewed-head" 2>/dev/null) || H=""
-trim() { sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vix 'unstated' | sort -u; }
-byhand() { echo "Re-route: check by hand ($1)"; }
-# only this session's own comments count, as in Phase 2.0 (prp-framework#228)
-TRUSTED_LOGIN=$(gh api user --jq '.login' 2>/dev/null) || TRUSTED_LOGIN=""
-export TRUSTED_LOGIN
-if [ "$RI" = 0 ]; then
-  echo "Re-route: n/a (this round has 0 Important)"
-elif ! printf '%s' "$RI" | grep -qxE '[0-9]+'; then
-  byhand "this round's Important count was not filled in"
-elif ! printf '%s' "$H" | grep -qxE '[0-9a-f]{40}' || [ "$(sed -n 1p "$INV_F" 2>/dev/null)" != "head $H" ]; then
-  byhand "$INV_F is missing or not written for this reviewed head"
-elif [ "$(sed 1d "$INV_F" | grep -c '[^[:space:]]')" -gt "$RI" ]; then
-  byhand "$INV_F lists more tags than this round's $RI Important; an earlier round's file?"
-elif [ -z "$TRUSTED_LOGIN" ]; then
-  byhand "cannot read our own gh login, so no comment can be trusted"
-elif ! ROWS=$(gh api "repos/{owner}/{repo}/issues/{NUMBER}/comments" --paginate --jq '
-    .[] | select(.user.login == env.TRUSTED_LOGIN) | .body | sub("\\s+$"; "") as $b
-    | select($b | test("(^|\n)Generated-by: prp-review-agents ")) | ($b | split("\n")) as $l
-    | ([$l[-1] | capture("^Generated-by: prp-review-agents v[^ ]+ run=(?<run>[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}) pass=(?<pass>[a-z-]+)(?<t> tier=trivial)?$")] | first) as $f
-    | if $f == null then (["U", "footer"] | @tsv) else
-      (["R", $f.run, $f.pass, (if $f.t then "trivial" else "full" end)] | @tsv),
-      ([$b | capture("### Important Issues[^\n]*\n(?<s>[\\s\\S]*?)\n### Suggestions") | .s | split("\n")[] | select(startswith("|")) | [scan("`Invariant: ([^`\n]+)`")] | first // empty | .[0]] | .[] | ["I", $f.run, .] | @tsv)
-      end'); then
-  byhand "cannot read the PR comments (gh failed)"
-elif printf '%s\n' "$ROWS" | grep -q '^U'; then
-  byhand "a comment carries a prp-review-agents footer that is not a valid last line"
-else
-  PREV=$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="R" && $2 > r {r=$2} END{print r}')   # the greatest run id, not the last row
-  PASSES=$(printf '%s\n' "$ROWS" | awk -F'\t' -v r="$PREV" '$1=="R" && $2==r {print $3 "/" $4}' | sort | tr '\n' ' ')
-  SHARED=$(comm -12 <(printf '%s\n' "$ROWS" | awk -F'\t' -v r="$PREV" '$1=="I" && $2==r {print $3}' | trim) <(sed 1d "$INV_F" | trim))
-  if [ -z "$PREV" ]; then
-    byhand "no earlier round on the PR"
-  elif [ "$PASSES" != "code-reviewer/full security-reviewer/full silent-failure-hunter/full " ]; then
-    byhand "run $PREV is not a full three-pass round: $PASSES"
-  elif [ -n "$SHARED" ]; then
-    printf '%s\n' "$SHARED" | sed 's/^/RE-ROUTE REQUIRED: /'
-  else
-    byhand "no Important invariant tag shared with run $PREV; compare the finding families"
-  fi
-fi
-if ! printf '%s' "$RC" | grep -qxE '[0-9]+'; then
-  echo "Re-route note: check by hand (this round's Critical count was not filled in; Criticals are not compared)"
-elif [ "$RC" -gt 0 ]; then
-  echo "Re-route note: this round has $RC Critical (Criticals are not compared)"
-fi
-N=2; WHY="gate tier"
-if ! command -v pr-risk-tier >/dev/null 2>&1; then
-  WHY="pr-risk-tier not installed, so 2"
-elif ! printf '%s' "$H" | grep -qxE '[0-9a-f]{40}'; then
-  WHY="no saved reviewed head, so 2"
-elif R=$(env -u PR_RISK_TIER_GH pr-risk-tier --rounds --head "$H" {NUMBER} 2>"$ERRF"); then
-  if [ "$R" = 1 ]; then N=1; WHY="normal tier"; elif [ "$R" != 2 ]; then WHY="unexpected pr-risk-tier output, so 2"; fi
-else
-  ERR1=$(head -n1 "$ERRF" 2>/dev/null); SEE=""; [ "$ERRF" = /dev/null ] || SEE=" (see $ERRF)"
-  WHY="pr-risk-tier --rounds failed${ERR1:+: $ERR1}$SEE, so 2"
-fi
-echo "Next step: $N clean round(s) needed (pr-risk-tier --rounds: $WHY). Count clean rounds from the per-pass comments by hand: this line does not count them."
+[ -L .prp ] || { echo "FATAL: .prp is not a symlink to the installed prp-framework — round cap not checkable, no agents started" >&2; exit 1; }
+PRP_DIR=$(readlink -f .prp) || { echo "FATAL: cannot resolve .prp — no agents started" >&2; exit 1; }
+TRACKED=$(git ls-files -- .prp) || { echo "FATAL: cannot check whether .prp is tracked — nothing posted" >&2; exit 1; }; [ -z "$TRACKED" ] || { echo "FATAL: .prp is tracked by the reviewed tree — refusing to run its scripts" >&2; exit 1; }
+bash "$PRP_DIR/scripts/review/round-check.sh" {NUMBER} '{ROUND_IMPORTANT}' '{ROUND_CRITICAL}'
 ```
 
 ### Summary Format

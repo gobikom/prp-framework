@@ -887,9 +887,11 @@ CLEANUP_FILE="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/adapters/cla
     refute_match -F -- "a quoted \`<<'EOF'\` heredoc" "$PROMPTS_DIR/review-agents.md"
 }
 
-@test "P2-17: Round Check says to run its block with bash (#225 L4)" {
-    grep -qF 'Run the block with bash (it uses process substitution).' "$PROMPTS_DIR/review-agents.md"
-    grep -qxF '# run with bash: the comparison below uses process substitution' "$PROMPTS_DIR/review-agents.md"
+@test "P2-17: Round Check runs its script with bash (#225 L4)" {
+    script="$PROMPTS_DIR/../scripts/review/round-check.sh"
+    [ "$(head -n1 "$script")" = '#!/usr/bin/env bash' ]
+    grep -qxF '# run with bash: the comparison below uses process substitution' "$script"
+    grep -qxF "bash \"\$PRP_DIR/scripts/review/round-check.sh\" {NUMBER} '{ROUND_IMPORTANT}' '{ROUND_CRITICAL}'" "$PROMPTS_DIR/review-agents.md"
 }
 
 @test "run-all.md: --ralph / --ralph-max-iter warn and run implement, never STOP or error (prp-framework#209)" {
