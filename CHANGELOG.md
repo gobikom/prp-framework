@@ -35,6 +35,11 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.2.1] — 2026-12-27
+
+### Fixed
+- `implement`: a `STOP:` from the worktree-creation step now ends the command with a `STOPPED: worktree-setup` result line and no report or review context, so `run-all` no longer continues past it. Test: E19 in `tests/commands/early-prp-check.bats`.
+
 ## [4.2.0] — 2026-12-27
 
 ### Added
