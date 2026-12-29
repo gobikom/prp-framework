@@ -204,7 +204,7 @@ _write_file() {
     if ! err=$(printf '%s' "$content" 2>&1 >"$tmp"); then _wf_fail "$err"; return 1; fi # fs-ok: our own temp file
     if [ -f "$t" ]; then mode=$(stat -c %a -- "$t" 2>/dev/null || stat -f %Lp -- "$t" 2>/dev/null) || mode=""; fi
     [ -n "$mode" ] || mode=$(printf '%o' $((0666 & ~$(umask))))
-    if ! err=$(chmod "$mode" -- "$tmp" 2>&1); then _wf_fail "chmod: $err"; return 1; fi
+    if ! err=$(chmod -- "$mode" "$tmp" 2>&1); then _wf_fail "chmod: $err"; return 1; fi
     if ! err=$(mv -f -T -- "$tmp" "$t" 2>&1); then # fs-ok: atomic temp-and-rename, the leaf was checked above
         # mv without -T (BSD/macOS): safe only because the leaf is no link and no directory
         if [ -L "$t" ] || [ -d "$t" ] || ! err=$(mv -f -- "$tmp" "$t" 2>&1); then # fs-ok: same, leaf re-checked

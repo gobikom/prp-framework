@@ -2707,7 +2707,7 @@ p1_sub() {
   mkdir newdir && echo 'x=1' > newdir/a.py   # --update would change the Context Map
   cp PROJECT.md before.md
   PATH="$PWD/.shim-bin:$PATH" run bash "$PLANTED" --update
-  while IFS= read -r g; do [ -z "$g" ] || chmod -R u+w -- "$g"; done <<< "$(ls -A | grep '^\.PROJECT\.md\.gen\.' || true)"
+  while IFS= read -r g; do [ -z "$g" ] || chmod -R -- u+w "$g"; done <<< "$(ls -A | grep '^\.PROJECT\.md\.gen\.' || true)"
   [ "$status" -eq 1 ]
   cmp PROJECT.md before.md
   grep -q 'could not record a subshell failure' <<< "$output"

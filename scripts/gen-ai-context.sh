@@ -947,7 +947,7 @@ _build_project_md() {
             _TMP_MD=$src
             _sub_check
             _validate_generated "$src" "" "" plain || exit 1
-            chmod 0644 -- "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
+            chmod -- 0644 "$src" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
             mv -- "$src" "$PROJECT_MD" || { log_fatal "Failed to write PROJECT.md"; exit 1; }
             _WRITTEN=1
             _TMP_MD=""; _INIT_TMP=""
@@ -1041,7 +1041,7 @@ _build_project_md() {
         exit 1
     fi
     if [ "$src" != "$PROJECT_MD" ]; then   # --init: 0644, not mktemp's 0600
-        chmod 0644 -- "$tmp_md" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
+        chmod -- 0644 "$tmp_md" || { log_fatal "cannot set the mode of the new PROJECT.md"; exit 1; }
     fi
     _sub_check   # again directly before the mv: a subshell in the validator or chmod step is covered too
     if ! mv -- "$tmp_md" "$PROJECT_MD"; then
