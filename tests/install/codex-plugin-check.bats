@@ -4,7 +4,7 @@ setup() {
     framework=$(cd "$BATS_TEST_DIRNAME/../.." && pwd)
     project="$BATS_TEST_TMPDIR/project"
     bin="$BATS_TEST_TMPDIR/bin"
-    stderr="$BATS_TEST_TMPDIR/stderr"
+    err_log="$BATS_TEST_TMPDIR/err_log"
     export HOME="$BATS_TEST_TMPDIR/home"
     export CODEX_STUB_PID="$BATS_TEST_TMPDIR/codex.pid"
     export PRP_CODEX_TIMEOUT=1 GIT_OPTIONAL_LOCKS=0
@@ -13,7 +13,7 @@ setup() {
 }
 
 install_prp() {
-    bash "$framework/scripts/install.sh" "$project" --minimal --no-inject 2>"$stderr"
+    bash "$framework/scripts/install.sh" "$project" --minimal --no-inject 2>"$err_log"
 }
 
 stub_codex() {
@@ -31,11 +31,11 @@ check_timeout() {
     [ "$((SECONDS - start))" -lt 20 ]
     [ "$status" -eq 0 ]
     shared_skills_installed
-    grep -Fq 'Codex plugin check timed out' "$stderr"
-    grep -Fq 'Installing shared skills into .agents/skills' "$stderr"
-    grep -Fq 'Codex will list each skill twice if its prp-core plugin is installed' "$stderr"
-    if grep -Eq 'Terminated|Killed' "$stderr"; then
-        cat "$stderr" >&2
+    grep -Fq 'Codex plugin check timed out' "$err_log"
+    grep -Fq 'Installing shared skills into .agents/skills' "$err_log"
+    grep -Fq 'Codex will list each skill twice if its prp-core plugin is installed' "$err_log"
+    if grep -Eq 'Terminated|Killed' "$err_log"; then
+        cat "$err_log" >&2
         return 1
     fi
     [ -s "$CODEX_STUB_PID" ]
@@ -69,7 +69,8 @@ SH
     [ "$status" -eq 0 ]
     [ ! -e "$project/.agents/skills" ]
     [[ "$output" == *"Codex prp-core plugin already installed"* ]]
-    ! grep -Fq 'Codex plugin check' "$stderr"
+    run grep -F 'Codex plugin check' "$err_log"
+    [ "$status" -eq 1 ]
 }
 
 @test "C4 not installed is not mistaken for an installed plugin" {
@@ -88,8 +89,8 @@ SH
     PATH="$bin:$PATH" run install_prp
     [ "$status" -eq 0 ]
     shared_skills_installed
-    grep -Fq 'Codex plugin check exited with code 2' "$stderr"
-    grep -Fq 'Installing shared skills into .agents/skills' "$stderr"
+    grep -Fq 'Codex plugin check exited with code 2' "$err_log"
+    grep -Fq 'Installing shared skills into .agents/skills' "$err_log"
 }
 
 @test "C6 without Codex on PATH the shared skills are installed silently" {
@@ -103,11 +104,15 @@ SH
             [ -L "$bin/$name" ] || ln -s "$tool" "$bin/$name"
         done
     done
-    ! PATH="$bin" command -v codex
+    if PATH="$bin" command -v codex; then
+        echo 'Expected codex to be absent from the test PATH' >&2
+        return 1
+    fi
     PATH="$bin" run install_prp
     [ "$status" -eq 0 ]
     shared_skills_installed
-    ! grep -Fq 'Codex plugin check' "$stderr"
+    run grep -F 'Codex plugin check' "$err_log"
+    [ "$status" -eq 1 ]
 }
 
 @test "C7 the cached plugin skips the shared skills without calling Codex" {
