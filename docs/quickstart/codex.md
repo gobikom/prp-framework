@@ -97,11 +97,28 @@ $prp-review-agents 25 --single
 $prp-review-fix 25
 ```
 
+## Running Headless (`codex exec`)
+
+ทดสอบกับ codex-cli 0.180.0 และ PRP 4.2.1 บน macOS: plan, implement และ review (multi-agent และ `--single`) ใช้งานได้
+
+```bash
+export XDG_CACHE_HOME=/abs/path/to/review-cache
+codex exec --sandbox workspace-write \
+  --add-dir /abs/path/to/review-cache \
+  -o /abs/path/to/last-message.md \
+  '$prp-review-agents 25 --no-commit' </dev/null
+```
+
+- **Single quotes** -- ใส่ prompt ใน `'...'` ไม่อย่างนั้น shell จะแทนค่า `$prp` ก่อนส่งให้ Codex
+- **`</dev/null`** -- ถ้า stdin ไม่ใช่ terminal Codex จะอ่าน stdin ต่อท้าย prompt และรอจนกว่า stdin จะปิด
+- **review-cache** -- `prp-review-agents` clone PR ไว้ใต้ `$XDG_CACHE_HOME` (ค่าเริ่มต้น `~/.cache/prp-review-<uid>`) ซึ่งอยู่นอก workspace จึงต้องเพิ่มด้วย `--add-dir`
+- **`.git` และ network** -- sandbox `workspace-write` บล็อกทั้งสองอย่าง ขั้นที่ใช้ `git commit`, `git push` หรือ `gh` จึงต้องขอรันนอก sandbox ซึ่ง Codex อนุมัติเองแบบอัตโนมัติได้โดยไม่มีคนกด ถ้าคำขอหมดเวลา ขั้นนั้นจะค้างไว้ ให้อ่านหัวข้อที่ยังไม่เสร็จในข้อความสุดท้าย
+- **ไม่ให้ออกนอก sandbox** -- เพิ่ม `-c 'approval_policy="never"'` แล้ว commit และเรียก `gh` เองข้างนอก
+
 ## Codex-Specific Notes
 
 - **Skills Storage** -- commands อยู่ใน `.agents/skills/prp-*/SKILL.md`
-- **Sequential Execution** -- ไม่มี parallel agents (ต่างจาก Claude Code)
-- **Multi-Pass Review** -- ใช้ `$prp-review-agents --single` (11 passes ใน session เดียว) แทน multi-agent dispatch
+- **Multi-Agent Review** -- `$prp-review-agents` เรียก sub-agents ของ Codex เอง ใช้ `--single` ถ้าต้องการรีวิวใน session เดียว (เร็วกว่า)
 - **Feature Review** -- `$prp-feature-review` รันทีละ pass ใน session เดียวเมื่อไม่มี Agent tool (หรือใช้ `--single`)
 - **Full Prompt Parity** -- ทุก command (plan, implement, review, review-fix, commit, pr, cleanup, run-all) มี feature parity เทียบเท่า Claude Code ตั้งแต่ v2.1.0
 - **Artifact Naming** -- ใช้ `-codex` suffix (e.g., `jwt-prd-codex.md`)
@@ -111,7 +128,7 @@ $prp-review-fix 25
 | Feature | Claude Code | Codex |
 |---------|------------|-------|
 | Commands | 20 | 20 |
-| Review architecture | Multi-agent (dispatch via Task tool) | Multi-pass (sequential, same quality) |
+| Review architecture | Multi-agent, หรือ `--single` | Multi-agent (Codex sub-agents), หรือ `--single` |
 | Command format | `/prp-core:prp-<command>` | `$prp-<command>` |
 | Storage | `.claude/commands/` | `.agents/skills/` |
 | Namespaces | 1 (core) | 1 (prp) |

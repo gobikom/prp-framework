@@ -108,11 +108,44 @@ prp-review-agents 25 --single
 prp-review-fix 25
 ```
 
+## Running Headless (`agy -p`)
+
+ทดสอบกับ agy 1.6.4 และ PRP 4.2.1 บน macOS: plan, implement และ review (multi-agent และ `--single`) ทำงานจบครบ
+
+โหมด headless ไม่มีใครกดอนุญาต agy จึงปฏิเสธทุก action ที่ไม่มี allow rule ให้สร้างไฟล์ settings สำหรับ session นั้น (ใช้ absolute path):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "command(*)",
+      "read_file(/abs/path/to/prp-framework)",
+      "read_file(/abs/path/to/prp-framework/**)",
+      "read_file(/abs/path/to/review-cache)",
+      "read_file(/abs/path/to/review-cache/**)"
+    ]
+  }
+}
+```
+
+```bash
+export XDG_CACHE_HOME=/abs/path/to/review-cache
+agy --mode accept-edits --output-format stream-json --print-timeout 20m \
+  --settings /abs/path/to/agy-prp.json \
+  --add-dir /abs/path/to/prp-framework \
+  --add-dir /abs/path/to/review-cache \
+  -p "/prp-review-agents 25 --no-commit"
+```
+
+- **review-cache** -- `prp-review-agents` clone PR ไว้ใต้ `$XDG_CACHE_HOME` (ค่าเริ่มต้น `~/.cache/prp-review-<uid>`) ถ้า agy อ่าน directory นี้ไม่ได้ multi-agent review จะหยุดกลางทาง
+- **`SUCCESS` ไม่ได้แปลว่างานเสร็จ** -- เมื่อ action ถูกปฏิเสธ agy ยังจบด้วย `SUCCESS` และ exit code 0 ให้เช็ก `denied_actions` ใน result event และเช็กว่าไฟล์ผลลัพธ์ใน `.prp-output/` มีจริง
+- **`command(*)` เปิดกว้างมาก** -- agy รันคำสั่งอะไรก็ได้ และ `--sandbox` กันไม่อยู่: คำสั่งที่ sandbox บล็อกจะถูกรันซ้ำนอก sandbox ใช้เฉพาะกับ repo และ PR ที่เชื่อถือได้
+
 ## Antigravity-Specific Notes
 
 - **Skill Storage** -- `.agents/skills/` directory (ใช้ร่วมกับ Codex)
 - **File Format** -- `SKILL.md` ในโฟลเดอร์ของแต่ละ skill (เช่น `.agents/skills/prp-plan/SKILL.md`)
-- **Skill Size** -- ยังไม่ได้ทดสอบ skill ขนาดใหญ่บน Antigravity (`prp-review-agents` ใหญ่ที่สุด ประมาณ 160 KB) `--single` อยู่ในไฟล์เดียวกัน จึงยังไม่มีทางเลือกที่เล็กกว่า (`prp-review` เป็นแค่ alias)
+- **Skill Size** -- `prp-review-agents` (ใหญ่ที่สุด ประมาณ 160 KB) ใช้งานได้ทั้งแบบ multi-agent และ `--single` agent อ่านไฟล์ทีละส่วนจนครบ
 - **Full Prompt Parity** -- canonical prompts เหมือนกันทุก tool
 - **Artifact Naming** -- ใช้ timestamp-based naming
 
