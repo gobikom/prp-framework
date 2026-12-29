@@ -103,17 +103,25 @@ $prp-review-fix 25
 
 ```bash
 export XDG_CACHE_HOME=/abs/path/to/review-cache
+OUT=.prp-output/reviews/pr-25-agents-review.md
+[ ! -e "$OUT" ] || mv "$OUT" "$OUT.old"
+rm -f /abs/path/to/last-message.md
+
 codex exec --sandbox workspace-write \
   --add-dir /abs/path/to/review-cache \
   -o /abs/path/to/last-message.md \
-  '$prp-review-agents 25 --no-commit' </dev/null
+  '$prp-review-agents 25 --no-commit' </dev/null &&
+  test -s "$OUT" && echo "review written" || echo "review NOT complete"
 ```
+
+> **ใช้กับ repo และ PR ที่เชื่อถือได้เท่านั้น** -- Codex อนุมัติคำขอรันนอก sandbox เองได้โดยไม่มีคนกด ข้อความใน PR ที่หลอก agent สำเร็จจึงอาจรันคำสั่งด้วยสิทธิ์และ `gh` login ของคุณ ถ้าต้องรีวิว PR ที่ไม่รู้ที่มา ให้รันในเครื่องหรือ container แยกที่ไม่มี credential ส่วนตัว
 
 - **Single quotes** -- ใส่ prompt ใน `'...'` ไม่อย่างนั้น shell จะแทนค่า `$prp` ก่อนส่งให้ Codex
 - **`</dev/null`** -- ถ้า stdin ไม่ใช่ terminal Codex จะอ่าน stdin ต่อท้าย prompt และรอจนกว่า stdin จะปิด
 - **review-cache** -- `prp-review-agents` clone PR ไว้ใต้ `$XDG_CACHE_HOME` (ค่าเริ่มต้น `~/.cache/prp-review-<uid>`) ซึ่งอยู่นอก workspace จึงต้องเพิ่มด้วย `--add-dir`
-- **`.git` และ network** -- sandbox `workspace-write` บล็อกทั้งสองอย่าง ขั้นที่ใช้ `git commit`, `git push` หรือ `gh` จึงต้องขอรันนอก sandbox ซึ่ง Codex อนุมัติเองแบบอัตโนมัติได้โดยไม่มีคนกด ถ้าคำขอหมดเวลา ขั้นนั้นจะค้างไว้ ให้อ่านหัวข้อที่ยังไม่เสร็จในข้อความสุดท้าย
-- **ไม่ให้ออกนอก sandbox** -- เพิ่ม `-c 'approval_policy="never"'` แล้ว commit และเรียก `gh` เองข้างนอก
+- **`.git` และ network** -- sandbox `workspace-write` บล็อกทั้งสองอย่าง ขั้นที่ใช้ `git commit`, `git push` หรือ `gh` จึงต้องขอรันนอก sandbox ถ้าคำขอหมดเวลา ขั้นนั้นจะค้างไว้
+- **เช็กว่างานเสร็จจริง** -- อย่าดูแค่ข้อความสุดท้าย ให้เช็ก exit code และไฟล์ผลลัพธ์ ย้ายไฟล์ของรอบก่อนออกก่อนรัน (ชื่อไฟล์ review ซ้ำกันทุกรอบ) แล้วอ่านหัวข้อที่ยังไม่เสร็จใน `last-message.md` แบบ `--single` เขียนไฟล์ `pr-25-review-codex.md`
+- **ไม่ให้ออกนอก sandbox** -- เพิ่ม `-c 'approval_policy="never"'` สำหรับงานที่ไม่ต้องเรียก `gh` เช่น `$prp-plan` หรือ `$prp-implement` ขั้น commit จะไม่ผ่าน ต้อง commit เองข้างนอก ใช้กับ `$prp-review-agents`, `$prp-pr` หรือ command อื่นที่ต้องเรียก `gh` ไม่ได้ เพราะ sandbox บล็อก network
 
 ## Codex-Specific Notes
 

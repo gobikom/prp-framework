@@ -267,8 +267,8 @@ Results (pass/fail, error/warning counts) are included in the review report and 
 
 ### Methodology
 
-**Claude Code:** 7 specialized agents (parallel/sequential)
-**Other Tools:** 7 sequential passes (single agent)
+**Default:** specialized agents in parallel: three core passes (code, security, silent failures) plus the ones the changed files need. Tested with Claude Code, Codex and Antigravity.
+**`--single`, or a tool without sub-agents:** the same passes one after another in one session.
 
 ### Output
 

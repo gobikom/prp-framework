@@ -130,22 +130,31 @@ prp-review-fix 25
 
 ```bash
 export XDG_CACHE_HOME=/abs/path/to/review-cache
-agy --mode accept-edits --output-format stream-json --print-timeout 20m \
+OUT=.prp-output/reviews/pr-25-agents-review.md
+[ ! -e "$OUT" ] || mv "$OUT" "$OUT.old"
+
+agy --mode accept-edits --output-format stream-json --print-timeout 60m \
   --settings /abs/path/to/agy-prp.json \
   --add-dir /abs/path/to/prp-framework \
   --add-dir /abs/path/to/review-cache \
-  -p "/prp-review-agents 25 --no-commit"
+  -p "/prp-review-agents 25 --no-commit" > /abs/path/to/agy-run.jsonl
+
+jq -e -n '[inputs | select(.event == "result") | .result]
+  | length == 1 and .[0].status == "SUCCESS" and ((.[0].denied_actions // []) | length == 0)' \
+  /abs/path/to/agy-run.jsonl && test -s "$OUT" && echo "review written" || echo "review NOT complete"
 ```
 
+- **`/prp-...`** -- `agy -p` เรียก skill ด้วยรูปแบบ `/` ตามที่ทดสอบ
+- **`--print-timeout`** -- เป็นเวลารวมของทั้งรอบ reviewer หนึ่งตัวใช้ได้ถึง 25 นาที จึงต้องตั้งให้ยาวกว่านั้น
 - **review-cache** -- `prp-review-agents` clone PR ไว้ใต้ `$XDG_CACHE_HOME` (ค่าเริ่มต้น `~/.cache/prp-review-<uid>`) ถ้า agy อ่าน directory นี้ไม่ได้ multi-agent review จะหยุดกลางทาง
-- **`SUCCESS` ไม่ได้แปลว่างานเสร็จ** -- เมื่อ action ถูกปฏิเสธ agy ยังจบด้วย `SUCCESS` และ exit code 0 ให้เช็ก `denied_actions` ใน result event และเช็กว่าไฟล์ผลลัพธ์ใน `.prp-output/` มีจริง
+- **`SUCCESS` ไม่ได้แปลว่างานเสร็จ** -- เมื่อ action ถูกปฏิเสธ agy ยังจบด้วย `SUCCESS` และ exit code 0 คำสั่ง `jq` ข้างบนเช็กว่า `denied_actions` ใน result event ว่าง และ `test -s` เช็กว่ามีไฟล์ผลลัพธ์ ต้องย้ายไฟล์ของรอบก่อนออกก่อนรัน เพราะชื่อไฟล์ซ้ำกันทุกรอบ
 - **`command(*)` เปิดกว้างมาก** -- agy รันคำสั่งอะไรก็ได้ และ `--sandbox` กันไม่อยู่: คำสั่งที่ sandbox บล็อกจะถูกรันซ้ำนอก sandbox ใช้เฉพาะกับ repo และ PR ที่เชื่อถือได้
 
 ## Antigravity-Specific Notes
 
 - **Skill Storage** -- `.agents/skills/` directory (ใช้ร่วมกับ Codex)
 - **File Format** -- `SKILL.md` ในโฟลเดอร์ของแต่ละ skill (เช่น `.agents/skills/prp-plan/SKILL.md`)
-- **Skill Size** -- `prp-review-agents` (ใหญ่ที่สุด ประมาณ 160 KB) ใช้งานได้ทั้งแบบ multi-agent และ `--single` agent อ่านไฟล์ทีละส่วนจนครบ
+- **Skill Size** -- `prp-review-agents` (ใหญ่ที่สุด ประมาณ 135 KB) ใช้งานได้ทั้งแบบ multi-agent และ `--single` agent อ่านไฟล์ทีละส่วนจนครบ
 - **Full Prompt Parity** -- canonical prompts เหมือนกันทุก tool
 - **Artifact Naming** -- ใช้ timestamp-based naming
 
