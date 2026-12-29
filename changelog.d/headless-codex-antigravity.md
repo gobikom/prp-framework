@@ -3,3 +3,4 @@
 
 ### Fixed
 - `docs/quickstart/codex.md`, `docs/WORKFLOWS.md`: Codex runs `prp-review-agents` with sub-agents; the docs said it had no parallel agents.
+- `prp-review-agents`: the Pass budget paragraph now names the word that voids a report (`timebox`, in any form and any section), so a reviewer no longer has to guess what the posting check rejects (#443).
