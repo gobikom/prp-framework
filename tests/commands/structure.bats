@@ -1065,8 +1065,10 @@ p3_pin() {
     local f total guarded
     while IFS= read -r f; do
         total="$(grep -c '^Pass budget:' "$f" || true)"
-        guarded="$(grep '^Pass budget:' "$f" | grep -F 'Only if at least one probe printed PASS-TIMEBOXED' | grep -cF 'where n is 1 or more' || true)"
-        [ "$total" -ge 1 ] || { echo "no Pass budget paragraph in $f" >&2; return 1; }
+        guarded="$(grep '^Pass budget:' "$f" | grep -F 'Only if at least one probe printed PASS-TIMEBOXED' | grep -F 'where n is 1 or more' \
+            | grep -F 'If no probe was cut, the report says nothing about the pass budget or the deadline' \
+            | grep -cF 'voids any report that contains the word timebox in any form (timeboxed, time-box, time box), in any section and in any case, the line above included: a cut pass is void by design and is dispatched again' || true)"
+        [ "$total" -eq 10 ] || { echo "$f: $total Pass budget paragraphs, want 10 (3 core + 7 conditional)" >&2; return 1; }
         [ "$guarded" -eq "$total" ] || { echo "$f: $guarded of $total Pass budget paragraphs guarded" >&2; return 1; }
         refute_match -F -- 'When it prints PASS-TIMEBOXED, or the deadline has passed, stop probing' "$f"
         refute_match -F -- 'Do not write time-box, timebox or time box' "$f"

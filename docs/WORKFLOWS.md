@@ -267,8 +267,8 @@ Results (pass/fail, error/warning counts) are included in the review report and 
 
 ### Methodology
 
-**Claude Code:** 7 specialized agents (parallel/sequential)
-**Other Tools:** 7 sequential passes (single agent)
+**Default:** specialized agents in parallel: three core passes (code, security, silent failures) plus the ones the changed files need. Tested with Claude Code, Codex and Antigravity.
+**`--single`, or a tool without sub-agents:** the same passes one after another in one session.
 
 ### Output
 
@@ -815,7 +815,11 @@ Agents รันแบบ parallel เป็น default; ใช้ `--single` �
 - ✅ WebSearch for research
 - ✅ Parallel agent execution
 
-### Codex / OpenCode / Gemini
+### Codex / Antigravity
+- ✅ Multi-agent review ด้วย sub-agents ของ tool เอง (หรือ `--single`)
+- ⚠️ Headless mode ต้องตั้ง permissions ก่อน ดู [Codex](quickstart/codex.md) และ [Antigravity](quickstart/antigravity.md)
+
+### OpenCode / Gemini
 - ✅ Same logic, sequential execution
 - ✅ Full feature parity
 - ⚠️ No parallel agents
