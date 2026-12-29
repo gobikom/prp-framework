@@ -676,6 +676,55 @@ _remove_old_target() {
     fi
 }
 
+# PRP_CODEX_TIMEOUT sets the plugin check's timeout in seconds (default: 10).
+_codex_has_prp_plugin() {
+    command -v codex >/dev/null 2>&1 || return 1
+    local limit=${PRP_CODEX_TIMEOUT:-10} tmp pid ticks=0 elapsed=0 grace rc=0 matched=1
+    local warning="" fallback="Installing shared skills into .agents/skills; Codex will list each skill twice if its prp-core plugin is installed."
+    limit=${limit#"${limit%%[!0]*}"}
+    [[ $limit =~ ^[1-9][0-9]*$ ]] || limit=10
+
+    if ! tmp=$(mktemp "${TMPDIR:-/tmp}/prp-codex.XXXXXXXX" 2>/dev/null); then # fs-ok: private temp file outside the project
+        printf '%b  ⚠️  Codex plugin check could not create a temporary file. %s%b\n' "$YELLOW" "$fallback" "$NC" >&2
+        return 1
+    fi
+
+    # Poll a PID, not a pipe: a surviving descendant may still hold stdout open.
+    # Discard Bash's asynchronous job messages as well as Codex's stderr.
+    {
+        codex plugin list -m prp-marketplace </dev/null >"$tmp" 2>/dev/null & # fs-ok: our own temp file
+        pid=$!
+        while kill -0 "$pid"; do
+            if [[ $elapsed == "$limit" ]]; then
+                kill -TERM "$pid" || true
+                for ((grace = 0; grace < 5; grace++)); do
+                    kill -0 "$pid" || break
+                    sleep 0.2
+                done
+                if kill -0 "$pid"; then kill -KILL "$pid" || true; fi
+                warning="timed out after ${limit}s"
+                break
+            fi
+            sleep 0.2
+            if ((++ticks == 5)); then ticks=0; elapsed=$((elapsed + 1)); fi
+        done
+        wait "$pid" || rc=$?
+    } 2>/dev/null
+
+    if [ -z "$warning" ]; then
+        if [ "$rc" -ne 0 ]; then
+            warning="exited with code $rc"
+        elif grep -Eq '^[[:space:]]*prp-core@prp-marketplace[[:space:]]+installed' "$tmp"; then
+            matched=0
+        fi
+    fi
+    rm -f -- "$tmp" # fs-ok: our own temp file outside the project
+    if [ -n "$warning" ]; then
+        printf '%b  ⚠️  Codex plugin check %s. %s%b\n' "$YELLOW" "$warning" "$fallback" "$NC" >&2
+    fi
+    return "$matched"
+}
+
 # Install the shared skill set (Codex + Antigravity) into .agents/skills/
 # Skip if the Codex prp-core plugin is already installed — avoids duplicate skills
 # (agent-devops#237). PRP_AGENTS_SKILLS=1 installs them anyway: Antigravity does not read
@@ -683,7 +732,7 @@ _remove_old_target() {
 _codex_plugin_installed=false
 if [ -d "$HOME/.codex/plugins/cache/prp-marketplace/prp-core" ]; then
     _codex_plugin_installed=true
-elif codex plugin list 2>/dev/null | grep -q 'prp-core.*installed'; then
+elif _codex_has_prp_plugin; then
     _codex_plugin_installed=true
 fi
 
