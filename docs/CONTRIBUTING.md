@@ -390,7 +390,17 @@ Every **major** version MUST ship with `docs/migration/vX.0-to-vY.0.md` covering
 3. Create git tag: `git tag -a v1.1.0 -m "Release v1.1.0"`
 4. Push tag: `git push origin v1.1.0`
 5. Create GitHub Release with changelog
-6. On each host that uses the Codex plugin, after the release is merged and pulled, run `python3 scripts/package-codex-plugin.py` first and then `codex plugin add prp-core@prp-marketplace`
+6. On each host that uses the Codex plugin, after the release is merged and pulled, run `python3 scripts/package-codex-plugin.py` first and then `codex plugin add prp-core@prp-marketplace`. A non-login shell (`ssh host '<command>'`) may not have `codex` on `PATH`; run it by full path there, for example `"$(npm prefix -g)/bin/codex" plugin add prp-core@prp-marketplace`.
+7. In every clone used for the release, list the local branches whose PR was merged at exactly the branch's current commit:
+
+   ```bash
+   git for-each-ref --format='%(refname:short) %(objectname)' refs/heads | while read -r b sha; do
+     gh pr list --head "$b" --state merged --json number,headRefOid \
+       --jq ".[] | select(.headRefOid == \"$sha\") | \"$b: merged as #\(.number)\"" </dev/null
+   done
+   ```
+
+   If a listed branch has a worktree, remove that worktree first, then delete the branch with `git branch -D <branch>`. `-d` refuses a squash-merged branch. If a branch is not listed, its PR is open or was closed without merging, or the branch has commits after the merge. Keep it.
 
 ## Getting Help
 
