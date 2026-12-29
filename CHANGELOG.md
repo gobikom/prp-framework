@@ -35,6 +35,15 @@ Every major version release MUST include a `docs/migration/vX.0-to-vY.0.md` file
 
 ## [Unreleased]
 
+## [4.2.2] — 2026-12-29
+
+### Changed
+- `docs/quickstart/codex.md`, `docs/quickstart/antigravity.md`: how to run the skills headless (`codex exec`, `agy -p`), the permissions they need, and what each sandbox does not stop. Tested on macOS with PRP 4.2.1, codex-cli 0.180.0 and agy 1.6.4.
+
+### Fixed
+- `docs/quickstart/codex.md`, `docs/WORKFLOWS.md`: Codex runs `prp-review-agents` with sub-agents; the docs said it had no parallel agents.
+- `prp-review-agents`: the Pass budget paragraph now names the word that voids a report (`timebox`, in any form and any section), so a reviewer no longer has to guess what the posting check rejects (#443).
+
 ## [4.2.1] — 2026-12-27
 
 ### Fixed

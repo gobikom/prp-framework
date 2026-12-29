@@ -2,7 +2,7 @@
 
 PRP (Prompt-Run-Perfect) is a set of development workflows for AI coding tools. You call a command, the tool follows a written process, and the results go into files in your project. The same workflows are available in several tools.
 
-**Latest release:** v4.2.1 — see [CHANGELOG](CHANGELOG.md)
+**Latest release:** v4.2.2 — see [CHANGELOG](CHANGELOG.md)
 
 ## What it is
 
